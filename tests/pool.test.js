@@ -189,6 +189,19 @@ test('reversing, interrupting and retargeting the tide changes the water monoton
   near(p.hour, 9.4 + (p.time * 12) / PERIOD)
 })
 
+test('a rapid ebb does not strand a large minnow behind the sand ridge', () => {
+  const p = createPool(4562)
+  const f = p.fish[7]
+  Object.assign(f, { x: -0.919, z: -1.044, yaw: 34.73 })
+  act(p, { type: 'tide', phase: 0 })
+  for (let tick = 0; tick < 300; tick++) {
+    step(p)
+    assert.ok(f.y + 0.06 * f.size <= p.level)
+    assert.ok(f.y - 0.04 * f.size >= surface(f.x, f.z))
+  }
+  assert.ok(f.z < -1.45)
+})
+
 test('only nearby animals respond to a splash and anemones reopen underwater', () => {
   const p = createPool()
   const a = p.anemones.find((a) => a.open > 0.98)

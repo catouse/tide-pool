@@ -723,7 +723,26 @@ function swim(p, f, i, shallows) {
   if (clearOfRocks(nx, nz, 0.295 * f.size) && (bottom + 0.285 * f.size < shallows || bottom < bed(f.x, f.z))) {
     f.x = nx
     f.z = nz
-  } else f.yaw = angle(f.yaw, Math.atan2(-1.3 - f.x, -2.54 - f.z), 0.24)
+  } else {
+    const home = Math.atan2(-1.3 - f.x, -2.54 - f.z)
+    let heading = home
+    if (escape) {
+      // A straight bearing to the gully can run into a shallow sand ridge.
+      // Steer round it by looking a body length ahead on both flanks.
+      let deepest = Infinity
+      for (const side of [0, -0.66, 0.66, -1.28, 1.28]) {
+        const a = home + side
+        const x = f.x + 0.33 * Math.sin(a),
+          z = f.z + 0.33 * Math.cos(a)
+        const depth = bed(x, z)
+        if (depth < deepest && clearOfRocks(x, z, 0.295 * f.size)) {
+          deepest = depth
+          heading = a
+        }
+      }
+    }
+    f.yaw = angle(f.yaw, heading, 0.24)
+  }
   const floor = bed(f.x, f.z)
   const sx = Math.sin(f.yaw) * f.size,
     sz = Math.cos(f.yaw) * f.size
