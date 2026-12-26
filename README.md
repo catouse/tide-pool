@@ -1,6 +1,6 @@
 # 潮池 · Tide Pool
 
-[在线体验潮池](https://tide.catou.se/) · [GitHub Pages](https://catouse.github.io/tide-pool/)
+[在线体验潮池](https://tide.catou.se/)
 
 在潮间带的浅水里跟拍三只寄居蟹，观察一枚螺壳如何从一只蟹转交给另一只。场景使用 Three.js 和 WebGL 2，浏览器在本地运行模拟。
 
@@ -15,7 +15,7 @@ npm run dev
 
 打开终端显示的本地地址。也可以运行 `npm run build` 后用 `npm run preview` 检查生产版本。静态文件生成在 `dist/`，通过 HTTP 提供服务即可。贴图与水声均随项目提供，水声默认关闭。
 
-每次推送到 `main`，Cloudflare Pages 和 GitHub Pages 都会独立运行测试和构建，成功后自动发布 `dist/`。
+每次推送到 `main`，Cloudflare Pages 会运行测试和构建，成功后自动发布 `dist/`。
 
 ## 观察
 
