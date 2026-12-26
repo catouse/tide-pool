@@ -125,6 +125,7 @@ export function createPool(seed = 27) {
       gait: 0,
       speed: 0,
       strain: 0,
+      groom: null,
       claw: { x, y: bed(x, z), z, weight: 0, open: 0 },
       tuck: 0,
       swaps: 0,
@@ -1179,6 +1180,7 @@ function updateCrab(p, c) {
   c.gait += travelled * 15.4
   feet(p, c, travelled, shell, target)
   if (c.state !== 'feed') sift(p, c)
+  groom(p, c)
   if (c.state !== 'exchange') {
     const worn = byId(p, c.shell)
     weather(c, worn, waterAt(p, c.x, c.z) - c.y, flow ? Math.hypot(flow.x, flow.z) : 0, travelled, STEP)
@@ -1186,6 +1188,22 @@ function updateCrab(p, c) {
       z = worn.z
     carry(c, worn)
     if (c.speed && load(c, worn) > 1.45) scrape(p, worn, worn.x - x, worn.z - z)
+  }
+}
+
+// Leave the first part of a rest free for sifting (twice at night), and
+// the last glance for noticing a shell. Reuse the individual rest duration
+// instead of advancing the random stream for a cosmetic decision.
+function groom(p, c) {
+  const quiet = c.state === 'rest' && c.tuck < 0.05 && !c.claw.weight && !c.notice
+  if (c.groom) {
+    if (!quiet) c.groom.until = Math.min(c.groom.until, p.time + 0.2)
+    if (p.time >= c.groom.until) c.groom = null
+  } else if (quiet && c.wait > 7.1) {
+    const start = 4.62 + 0.35 * (c.wait - 7.1)
+    if (c.elapsed < start || c.elapsed - STEP >= start) return
+    const part = ['eye', 'antenna', 'rim'][(Math.floor(c.wait * 5) + c.profile) % 3]
+    c.groom = { part, start: p.time, until: p.time + 2 }
   }
 }
 

@@ -34,6 +34,66 @@ test('the rendered tip of the small claw remains on the food all the way to the 
   assert.ok(held > 120)
 })
 
+test('during a long rest the small claw follows the eye stalk, antenna or worn lip without snapping', () => {
+  const p = createPool(27)
+  const shells = createShells({})
+  const basic = new MeshBasicMaterial()
+  const crabs = createCrabs(p, { matte: basic, soft: basic, wet: basic, gloss: basic }, {})
+  const checked = new Set()
+  let previous
+  while (p.tick < 4350) {
+    step(p)
+    const c = p.crabs.find((c) => c.groom)
+    if (!c) {
+      previous = null
+      continue
+    }
+    assert.equal(c.state, 'rest')
+    assert.equal(c.claw.weight, 0)
+    shells.update(p)
+    crabs.update(p, shells.models)
+    const animal = crabs.root.children[c.profile]
+    const tip = animal.getObjectByName('minor').localToWorld(new Vector3(-0.078, -0.005, 0.227))
+    if (previous) assert.ok(tip.distanceTo(previous) < c.size * 0.045, 'jump at ' + p.tick)
+    previous = tip.clone()
+    const age = p.time - c.groom.start
+    if (age < 0.51 || age > 1.49) continue
+    const part = c.groom.part
+    if (part === 'eye') {
+      animal.getObjectByName('right-eye').worldToLocal(tip)
+      assert.ok(tip.x > 0.04 && tip.x < 0.055 && tip.y > 0.05 && tip.y < 0.11)
+      assert.ok(tip.distanceTo(new Vector3(0.023, 0.148, 0.072)) > 0.037)
+    } else {
+      const target = part === 'rim' ? shells.models.get(c.shell) : animal.getObjectByName('right-antenna')
+      target.worldToLocal(tip)
+      const { attributes, userData } = target.geometry
+      const v = new Vector3()
+      let nearest = Infinity
+      const end = part === 'rim' ? userData.rim + userData.columns : attributes.position.count
+      for (let k = userData.rim || 0; k < end; k++) {
+        nearest = Math.min(nearest, tip.distanceTo(v.fromBufferAttribute(attributes.position, k)))
+      }
+      assert.ok(nearest < 0.023, part + ' at ' + p.tick)
+    }
+    checked.add(part)
+  }
+  assert.deepEqual(checked, new Set(['rim', 'eye', 'antenna']))
+})
+
+test('a splash interrupts grooming and the free claw folds back into the shell', () => {
+  const p = createPool(27)
+  const c = p.crabs[2]
+  while (p.tick < 428) step(p)
+  assert.equal(c.groom.part, 'rim')
+  act(p, { type: 'splash', x: c.x, z: c.z })
+  step(p)
+  assert.equal(c.state, 'hide')
+  assert.ok(c.groom.until - p.time < 0.21)
+  for (let i = 0; i < 16; i++) step(p)
+  assert.equal(c.groom, null)
+  assert.ok(c.tuck > 0.95)
+})
+
 test('same-species shells keep their own glaze and physical notch through a detail change', () => {
   const p = createPool(),
     models = createShells({})

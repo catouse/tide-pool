@@ -159,19 +159,25 @@ function whorls(kind, close, damage) {
 // The closed finger follows the rolled lip. While a shell is facing away,
 // brace against its near flank until the opening rotates within reach.
 const sample = new Vector3()
-export function shellContact(mesh, relative, side, motion, result, trace = 0) {
-  const { columns, rim, rows } = mesh.geometry.userData
+export function onRim(mesh, relative, u, result) {
+  const { columns, rim } = mesh.geometry.userData
   const positions = mesh.geometry.attributes.position
-  const angle = Math.atan2(-relative.elements[8], -relative.elements[10])
-  const at = (side < 0 ? 0.924 : 0.711) - 0.08 * angle + 0.027 * motion
-  // Trace the cast rim around to the fracture, going over the UV seam.
-  const u = trace ? mix(at, 1.23, trace) % 1 : at
   const k = clamp(u, 0, 0.99999) * columns
   const i = Math.floor(k)
   result
     .fromBufferAttribute(positions, rim + i)
     .lerp(sample.fromBufferAttribute(positions, rim + i + 1), k - i)
     .applyMatrix4(relative)
+}
+
+export function shellContact(mesh, relative, side, motion, result, trace = 0) {
+  const { columns, rows } = mesh.geometry.userData
+  const positions = mesh.geometry.attributes.position
+  const angle = Math.atan2(-relative.elements[8], -relative.elements[10])
+  const at = (side < 0 ? 0.924 : 0.711) - 0.08 * angle + 0.027 * motion
+  // Trace the cast rim around to the fracture, going over the UV seam.
+  const u = trace ? mix(at, 1.23, trace) % 1 : at
+  onRim(mesh, relative, u, result)
   const brace = smooth(0.65, 1.22, Math.abs(angle))
   if (!brace) return
   let total = 0,

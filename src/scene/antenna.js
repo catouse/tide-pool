@@ -87,5 +87,6 @@ export function antenna(mesh, stations, side) {
       }
     }
     position.needsUpdate = normal.needsUpdate = true
+    return curve
   }
 }

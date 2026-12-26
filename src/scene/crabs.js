@@ -4,7 +4,7 @@ import { bed } from '../sim/habitat.js'
 import { EXCHANGE, byId } from '../sim/pool.js'
 import { Instances, Patch } from './geometry.js'
 import { localWater, material } from './materials.js'
-import { shellContact } from './shells.js'
+import { onRim, shellContact } from './shells.js'
 import { antenna } from './antenna.js'
 
 const palette = [
@@ -390,8 +390,9 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
   }
   const relative = new Matrix4(),
     contact = new Vector3(),
+    brush = new Vector3(),
     tip = new Vector3()
-  function animate(c, pool, shell) {
+  function animate(c, pool, shells) {
     const time = pool.time
     const sn = Math.sin(c.yaw),
       cs = Math.cos(c.yaw)
@@ -404,6 +405,13 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     const weigh = c.wait > 3.85 ? Math.sin(Math.PI * smooth(0.46, 0.82, progress)) : 0
     const inspect = Math.sin(Math.PI * progress) ** 0.56
     const grip = smooth(0, 0.112, progress) * (1 - smooth(0.88, 1, progress))
+    const part = c.groom?.part
+    const age = part ? time - c.groom.start : 0
+    const clean = part
+      ? smooth(0, 0.5, age) * (1 - smooth(1.5, 2, age)) * smooth(0, 0.2, c.groom.until - time) * (1 - tucked)
+      : 0
+    const wipe = part ? 0.5 - 0.5 * Math.cos(TAU * (age - 0.5)) : 0
+    const shell = shells.get(grip ? c.target : c.shell)
     const exposed = c.state === 'exchange' ? Math.sin(Math.PI * smooth(0.1, 0.88, c.elapsed / EXCHANGE)) : 0
     const pulse = time * [2.73, 3.23, 3.75][index] + index
     const bob = 0.012 * c.speed * Math.sin(c.gait * 2) + 0.0035 * Math.sin(pulse)
@@ -413,7 +421,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     root.rotation.y = c.yaw
     root.scale.setScalar(c.size)
     root.translateX(0.052 * tucked * c.size)
-    if (grip) {
+    if (grip || part === 'rim') {
       root.updateMatrix()
       shell.updateMatrix()
       relative.copy(root.matrix).invert().multiply(shell.matrix)
@@ -421,9 +429,10 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     face.position.set(0, y, nose)
     face.rotation.set(
       0.24 * inspect + 0.22 * tucked - 0.24 * probe,
-      0.058 * Math.sin(pulse) - probe * 0.21 + weigh * 0.25,
+      0.058 * Math.sin(pulse) - probe * 0.21 + weigh * 0.25 + (part === 'rim' ? 0.26 * clean : 0),
       0.046 * Math.sin(c.gait) * c.speed - Math.sign(c.trialSide || 1) * c.strain * 0.14,
     )
+    if (part) face.updateMatrix()
     tail.position.set(0, y, nose)
     tail.scale.z = 0.79 + exposed * 0.32
     tail.rotation.y = exposed * 0.31
@@ -452,6 +461,16 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         scan + glance * 0.63,
         side * (0.16 * inspect - scan * 0.4) - glance * 0.23,
       )
+      if (i && part === 'eye') {
+        const eye = stalks[i]
+        eye.rotation.x += 0.47 * clean
+        eye.rotation.z -= 0.14 * clean
+        eye.updateMatrix()
+        brush
+          .set(0.047, 0.052 + 0.055 * wipe, 0.03 + 0.02 * wipe)
+          .applyMatrix4(eye.matrix)
+          .applyMatrix4(face.matrix)
+      }
       const pluck =
         c.state === 'feed' && c.elapsed > 1.32
           ? 1.42 * Math.sin(((c.elapsed - 1.71) * TAU * 3) / 0.68 + side * 0.62)
@@ -469,7 +488,21 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         'YXZ',
       )
       mesh.scale.z = 1 - 0.78 * tucked
-      if (flex) flex(pool, c)
+      if (i === 3 && part) {
+        mesh.rotation.x += (part === 'eye' ? 0.34 : 0.18) * clean
+        mesh.rotation.y -= 0.23 * clean
+      }
+      if (flex) {
+        const filament = flex(pool, c)
+        if (i === 3 && part === 'antenna') {
+          const along = 2 + 7 * smooth(0.44, 1.53, age)
+          const k = Math.floor(along)
+          brush
+            .lerpVectors(filament[k], filament[k + 1], along - k)
+            .applyMatrix4(mesh.matrix)
+            .applyMatrix4(face.matrix)
+        }
+      }
     }
     limbs.count = joints.count = tips.count = 0
     for (let i = 0; i < 4; i++) {
@@ -548,7 +581,18 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         tip.set(-0.078, -0.005, 0.227).applyQuaternion(hand.quaternion)
         hand.position.lerp(contact.addScaledVector(tip, -hand.scale.x), pinch)
       }
-      finger.rotation.x = -0.078 - 0.13 * pick - 0.42 * open
+      if (k && clean) {
+        // Guide the fixed fingertip along the moving stalk, the bent
+        // filament or the actual lip of the shell currently being worn.
+        if (part === 'rim') onRim(shell, relative, 0.149 + 0.084 * wipe, brush)
+        const yaw = part === 'rim' ? -2.28 : part === 'eye' ? -1.25 : -0.53
+        const pitch = part === 'eye' ? -0.67 : part === 'rim' ? -0.28 : -0.17
+        hand.rotation.y = mix(hand.rotation.y, yaw, clean)
+        hand.rotation.x = mix(hand.rotation.x, pitch, clean)
+        tip.set(-0.078, -0.005, 0.227).applyQuaternion(hand.quaternion)
+        hand.position.lerp(brush.addScaledVector(tip, -hand.scale.x), clean)
+      }
+      finger.rotation.x = -0.078 - 0.13 * pick - 0.42 * open - k * clean * (0.1 + 0.08 * wipe)
       finger.rotation.y = -0.13 * s * open
       p.set(0.086 * s, y - 0.051, nose + 0.064)
       r.set(0, 0, -0.054).applyQuaternion(hand.quaternion).add(hand.position)
@@ -582,7 +626,7 @@ export function createCrabs(pool, mat, shared) {
       return eye.localToWorld(point.set(side * 0.023, 0.148, 0.072))
     },
     update(p, shells) {
-      p.crabs.forEach((c, i) => crabs[i].animate(c, p, shells.get(c.target)))
+      p.crabs.forEach((c, i) => crabs[i].animate(c, p, shells))
     },
   }
 }

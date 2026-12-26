@@ -228,6 +228,9 @@ function actionText(pool, c) {
       return c.y > waterAt(pool, c.x, c.z) ? '爬向浅水' : '在沙地上觅食'
     default:
       if (c.claw.weight > 0.18) return '用小螯翻找沙里的食物'
+      if (c.groom?.part === 'eye') return '低下眼柄，用小螯轻轻擦拭'
+      if (c.groom?.part === 'antenna') return '用小螯梳理触角'
+      if (c.groom?.part === 'rim') return '回身清理壳口'
       return '停在' + (c.y > waterAt(pool, c.x, c.z) ? '湿沙上' : '浅水中') + '休息'
   }
 }
