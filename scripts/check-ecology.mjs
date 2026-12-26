@@ -3,7 +3,7 @@ import { act, byId, createPool, HIGH, LOW, MAX_SHELLS, PERIOD, step, STEP } from
 import { clearOfRocks, surface } from '../src/sim/habitat.js'
 import { distance, randomStream } from '../src/sim/math.js'
 
-const days = 2
+const days = process.argv.includes('--long') ? 6 : 2
 const ticks = Math.round((days * 2 * PERIOD) / STEP)
 
 function check(seed, mode) {
@@ -16,11 +16,12 @@ function check(seed, mode) {
   const moved = p.crabs.map((c) => ({ x: c.x, z: c.z, time: 0 }))
   function fail(what, obj) {
     throw new Error(
-      `seed=${seed} step=${p.tick} ${what} ${obj?.id ?? ''} (shells ${p.shells.length}/${start + received + p.arrivals})`,
+      `seed=${seed} step=${p.tick} ${what} ${obj?.id ?? ''} (shells ${p.shells.length}/${start + received + p.arrivals - p.departures})`,
     )
   }
   function position(o) {
-    if (!Number.isFinite(o.x + o.y + o.z) || Math.abs(o.x) > 7 || Math.abs(o.z) > 7) fail('invalid position', o)
+    if (!Number.isFinite(o.x + o.y + o.z) || Math.abs(o.x) > 7 || Math.abs(o.z) > 7)
+      fail('invalid position', o)
   }
   for (let t = 0; t < ticks; t++) {
     if (interact) {
@@ -64,8 +65,10 @@ function check(seed, mode) {
       position(s)
       if (s.y !== surface(s.x, s.z) || !(s.active >= 0 && s.active <= 1)) fail('snail detached', s)
     }
-    if (p.shells.length !== start + received + p.arrivals || p.shells.length > MAX_SHELLS) fail('shell balance')
-    if (p.shells.filter((s) => s.washedIn).length !== p.arrivals) fail('lost arrival')
+    if (p.shells.length + p.departures !== start + received + p.arrivals || p.shells.length > MAX_SHELLS)
+      fail('shell balance')
+    if (p.arrivals > 3 + p.departures || new Set(p.shells.map((s) => s.id)).size !== p.shells.length)
+      fail('shell supply')
     const { supplied, lost, crab, fish, anemone } = p.meals
     let remaining = 0
     for (const f of p.food) {
@@ -95,6 +98,7 @@ function check(seed, mode) {
     }
     for (const s of p.shells) {
       position(s)
+      if (!(s.wear >= 0 && s.wear <= 1) || (s.outgoing && (s.owner || s.claimed))) fail('invalid vacancy', s)
       if (s.owner && (s.claimed || byId(p, s.owner)?.shell !== s.id)) fail('invalid owner', s)
       if (s.claimed && (s.falling || byId(p, s.claimed)?.target !== s.id)) fail('invalid claim', s)
       if (s.y < surface(s.x, s.z)) fail('shell buried', s)
@@ -105,7 +109,8 @@ function check(seed, mode) {
       if (!clearOfRocks(c.x, c.z, 0.35 * c.size)) fail('crab inside rock', c)
       if (!Number.isFinite(c.yaw + c.gait + c.tuck)) fail('invalid pose', c)
       const s = byId(p, c.shell)
-      if (s?.owner !== c.id || (c.target && byId(p, c.target)?.claimed !== c.id)) fail('lost shell or claim', c)
+      if (s?.owner !== c.id || (c.target && byId(p, c.target)?.claimed !== c.id))
+        fail('lost shell or claim', c)
       for (const b of p.shells) {
         if (b !== s && !b.falling && distance(s, b) < 0.3 * (s.size + b.size)) fail('overlap with ' + b.id, s)
       }
@@ -134,6 +139,7 @@ function check(seed, mode) {
     ticks,
     received,
     arrivals: p.arrivals,
+    departures: p.departures,
     shells: p.shells.length,
     swaps: p.crabs.map((c) => c.swaps).join('/'),
     bites: [p.meals.crab, p.meals.fish, p.meals.anemone].join('/'),

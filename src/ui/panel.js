@@ -170,6 +170,8 @@ function actionText(pool, c) {
     if (c.retreat || c.open < 0.42) return '海葵缩起触手'
     return c.open > 0.9 ? '海葵随水流舒展' : '海葵慢慢展开触手'
   }
+  if (c.outgoing) return names[c.kind] + ' · 随回流滚向深水沟'
+  if (c.wear > 0.6 && !c.chipped && !c.nicked && !c.owner) return names[c.kind] + ' · 壳沿已磨薄'
   if (c.owner !== undefined)
     return (
       names[c.kind] +
@@ -198,6 +200,9 @@ function actionText(pool, c) {
       return '倒退钻进' + names[s.kind]
     case 'settle':
       if (c.returned) return '换回了原来的' + names[byId(pool, c.shell).kind]
+      if (c.preference === 'wear') return '换下了壳沿磨薄的旧壳'
+      if (c.preference === 'sand') return '换上更轻的' + names[byId(pool, c.shell).kind]
+      if (c.preference === 'surf') return '换好新壳，在水流中站稳'
       return '换壳成功 · ' + names[byId(pool, c.shell).kind]
     case 'decline':
       return rejections[c.reason]
@@ -553,7 +558,7 @@ export function createPanel(player) {
     }
     control('review').hidden = !ready
     control('relay').hidden = !chain
-    control('old').hidden = !ready || chain || !c.previousShell || c.returned || c.state === 'decline'
+    control('old').hidden = !ready || chain || !byId(pool, c.previousShell) || c.returned || c.state === 'decline'
     if (replay) {
       write(
         $('#review > span'),

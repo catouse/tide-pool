@@ -198,7 +198,7 @@ export function createShells(shared) {
   function model(s, close) {
     if (!types.has(s.kind)) types.set(s.kind, {})
     const type = types.get(s.kind)
-    const damage = s.chipped ? 0.104 : s.nicked ? 0.042 : 0
+    const damage = s.chipped ? 0.104 : s.nicked ? 0.042 : s.wear > 0.78 ? 0.022 : 0
     const key = (close ? 'near' : 'far') + damage
     const geometry = (type[key] ??= whorls(s.kind, close, damage))
     const mesh = models.get(s.id)
@@ -217,26 +217,32 @@ export function createShells(shared) {
         type: s.kind,
         ridges,
         phase: (number * 2.39996) % TAU,
-        patina: s.chipped ? 1 : 0.47 + 0.34 * Math.sin(number * 5.2),
+        patina: 0,
       }),
     )
     created.scale.setScalar(s.size)
+    created.userData.patina = s.chipped ? 1 : 0.47 + 0.34 * Math.sin(number * 5.2)
     created.name = s.id
     models.set(s.id, created)
     root.add(created)
     return created
   }
   function update(pool, camera) {
-    if (models.size > pool.shells.length) {
-      for (const model of models.values()) model.visible = false
-    }
+    for (const mesh of models.values()) mesh.visible = false
     for (const s of pool.shells) {
       const close = !camera || camera.position.distanceToSquared(s) < (5.4 * s.size) ** 2
       const mesh = model(s, close)
       mesh.visible = true
-      mesh.position.set(s.x, s.y, s.z)
+      mesh.material.uniforms.patina.value = mesh.userData.patina + s.wear * 0.61
+      mesh.position.set(s.x, s.y - (s.dive ?? 0) * s.size, s.z)
       mesh.rotation.set(s.pitch, s.yaw, 0, 'YXZ')
       mesh.userData.id = s.owner ?? s.id
+    }
+    for (const [id, mesh] of models) {
+      if (mesh.visible) continue
+      root.remove(mesh)
+      mesh.material.dispose()
+      models.delete(id)
     }
   }
   return { root, models, update }

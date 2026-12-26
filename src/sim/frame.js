@@ -24,7 +24,17 @@ export function createFrame(pool) {
   view.snails = pool.snails.map((s) => track(s, [...xyz, 'yaw', 'active']))
   view.anemones = pool.anemones.map((a) => track(a, ['open']))
   view.shells = []
+  const shellStart = poses.length
+  let departures = pool.departures
   function additions() {
+    if (departures !== pool.departures) {
+      for (let i = view.shells.length - 1; i >= 0; i--) {
+        if (pool.shells.some((s) => s.id === view.shells[i].id)) continue
+        view.shells.splice(i, 1)
+        poses.splice(shellStart + i, 1)
+      }
+      departures = pool.departures
+    }
     while (view.shells.length < pool.shells.length) {
       view.shells.push(track(pool.shells[view.shells.length], [...xyz, 'yaw', 'pitch']))
     }

@@ -1,7 +1,7 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
 import { basins, bed, clearOfRocks, surface, waterAt } from './habitat.js'
 import { ledges, runoff } from './runoff.js'
-import { offerings, assess, cost, load, unwieldy } from './choice.js'
+import { offerings, assess, cost, load, unwieldy, weather, advantage } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
@@ -49,7 +49,9 @@ const walkers = [
 
 function addShell(pool, x, z, yaw, size, kind, owner = null) {
   const shell = {
-    id: 'shell-' + (pool.shells.length + 1),
+    id: 'shell-' + (pool.shells.length + pool.departures + 1),
+    wear: 0,
+    born: pool.time,
     x,
     z,
     yaw,
@@ -80,6 +82,7 @@ export function createPool(seed = 27) {
     change: null,
     shells: [],
     arrivals: 0,
+    departures: 0,
     nextArrival: PERIOD * 0.8,
     crabs: [],
     ripples: [],
@@ -102,6 +105,8 @@ export function createPool(seed = 27) {
       id,
       size,
       profile: pool.crabs.length,
+      haul: 0,
+      surge: 0,
       x,
       z,
       y: bed(x, z),
@@ -241,7 +246,8 @@ function clearPath(p, a, b, stop = 0) {
   }
   const radius = turnRadius(p, a)
   for (const s of p.shells) {
-    if (!s.owner && s !== b && (s.claimed || b.id || !a.detour) && crosses(s, radius + 0.38 * s.size)) return false
+    if (!s.owner && s !== b && (s.claimed || b.id || !a.detour) && crosses(s, radius + 0.38 * s.size))
+      return false
   }
   for (let i = 1; i <= count; i++) {
     const d = (length * i) / count
@@ -269,7 +275,7 @@ function offer(p, c, style) {
     return false
   if (p.shells.some((s) => s.falling && s.offeredTo === c.id)) return false
   if (style && !Object.hasOwn(offerings, style)) return false
-  const count = p.shells.length - 6 - p.arrivals
+  const count = p.shells.length + p.departures - 6 - p.arrivals
   const type = offerings[style] ?? offerings[['roomy', 'light', 'heavy', 'chipped'][count % 4]]
   const newSize = c.size * type.scale
   for (let i = 0; i < 32; i++) {
@@ -279,6 +285,7 @@ function offer(p, c, style) {
       z = c.z + radius * Math.cos(yaw)
     if (!freeSpot(p, { x, z }, c, newSize * 0.52)) continue
     const s = addShell(p, x, z, yaw + Math.PI - 0.85, newSize, type.kind)
+    if (p.shells.length === MAX_SHELLS) p.nextEbb ??= p.time + PERIOD
     s.chipped = !!type.chipped
     s.y = Math.max(s.y, waterAt(p, x, z)) + 1.3
     s.falling = true
@@ -431,16 +438,31 @@ const offshore = [
   { size: 0.589, spread: 0.049, kind: 2, damage: 0.08 },
 ]
 function washIn(p) {
-  const type = offshore[p.arrivals]
-  if (!type || p.time < p.nextArrival || p.trend < 0 || p.level < 0.35 || p.shells.length >= MAX_SHELLS) return
+  if (
+    p.arrivals - p.departures >= offshore.length ||
+    p.time < p.nextArrival ||
+    p.trend < 0 ||
+    p.level < 0.35 ||
+    p.shells.length >= MAX_SHELLS
+  )
+    return
   const rng = randomStream(p.seed + (p.arrivals + 1) * 4903)
+  // Later floods sample a different shape in each size band. Nothing is
+  // sized to fit a particular crab, or added until the ebb frees space.
+  const type = offshore[p.arrivals] ?? {
+    size: [1.03, 0.755, 0.59][p.arrivals % 3],
+    spread: 0.103,
+    kind: Math.floor(rng() * 5),
+    damage: 0.12,
+  }
   const size = type.size + type.spread * rng()
   const mouth = [
     { x: -1.62, z: -4.1 },
     { x: -0.21, z: -3.72 },
   ].find(
     (pt) =>
-      clearOfRocks(pt.x, pt.z, size * 0.44) && p.shells.every((s) => distance(s, pt) > 0.43 * (s.size + size)),
+      clearOfRocks(pt.x, pt.z, size * 0.44) &&
+      p.shells.every((s) => distance(s, pt) > 0.43 * (s.size + size)),
   )
   if (!mouth) return
   const { x, z } = mouth
@@ -453,7 +475,58 @@ function washIn(p) {
   s.rolling = true
   p.nextArrival = p.time + PERIOD * 0.77
   p.arrivals++
+  if (p.arrivals === offshore.length) p.nextEbb ??= p.time + PERIOD * 1.24
   log(p, 'wash', null, s)
+}
+
+// Only a long-idle vacancy can be picked up by the ebb. Guide it through
+// the deep channel with the same collision solver as an incoming shell.
+const inlet = { x: -0.84, z: -4.28 }
+function undertow(p) {
+  if (p.nextEbb == null || p.time < p.nextEbb || p.trend >= 0 || p.level < 0.99 || p.phase < 0.56) return
+  p.nextEbb = p.time + 0.86 * PERIOD
+  let best,
+    near = 5.3
+  for (const s of p.shells) {
+    if (s.owner || s.claimed || s.falling || s.rolling || p.time - (s.lastVisit?.time ?? s.born) < PERIOD)
+      continue
+    if (p.crabs.some((c) => c.watching === s.id || (c.state === 'trial' && c.previousShell === s.id)))
+      continue
+    const d = distance(inlet, s)
+    if (d >= near || p.level < s.y + 0.18 || Math.abs(s.x) > 2.9) continue
+    best = s
+    near = d
+  }
+  if (!best) return
+  best.rolling = best.outgoing = true
+  log(p, 'ebb', null, best)
+}
+
+function recede(p, s) {
+  const d = distance(inlet, s)
+  if (s.dive || d < 0.12) {
+    s.dive = Math.min(1, (s.dive ?? 0) + STEP * 0.82)
+    if (s.dive === 1) {
+      log(p, 'depart', null, s)
+      p.departures++
+      p.shells.splice(p.shells.indexOf(s), 1)
+    }
+    return
+  }
+  if (p.trend >= 0 || p.level < s.y + 0.05 || p.phase > 0.78) {
+    s.outgoing = s.rolling = false
+    s.pitch = -0.15
+    return
+  }
+  const run = (STEP * (0.4 + 0.15 * Math.sin(p.time * 3.5))) / Math.max(0.7, s.size)
+  const dx = ((inlet.x - s.x) * run) / d,
+    dz = ((inlet.z - s.z) * run) / d
+  const x = s.x,
+    z = s.z
+  roll(p, s, dx, dz)
+  s.vx = (s.x - x) / STEP
+  s.vz = (s.z - z) / STEP
+  s.pitch = -0.15 + 0.11 * Math.sin(d * 14)
 }
 
 function rideCrest(p, s) {
@@ -479,8 +552,15 @@ function rideCrest(p, s) {
 }
 
 function looseShells(p) {
-  for (const s of p.shells) {
+  undertow(p)
+  for (let i = 0; i < p.shells.length; i++) {
+    const s = p.shells[i]
     if (!mobile(p, s)) continue
+    if (s.outgoing) {
+      recede(p, s)
+      if (s.dive === 1) i--
+      continue
+    }
     if (s.rolling) {
       rideCrest(p, s)
       continue
@@ -578,14 +658,24 @@ function findShell(p, c) {
   let best = null,
     score = 0,
     watch = null
-  const oldFit = Math.abs(byId(p, c.shell).size / c.size - 1.07)
+  const worn = byId(p, c.shell)
+  const oldFit = Math.abs(worn.size / c.size - 1.07)
   for (const s of p.shells) {
     if (s.falling || s.rolling || (c.avoid === s.id && p.time < c.retryAt)) continue
+    // A deliberate trial may reverse immediately. Otherwise leave a freshly
+    // vacated shell to the neighbours until conditions have had time to change.
+    if (s.lastVisit?.owner === c.id && p.time - s.lastVisit.time < PERIOD * 0.5) continue
     const moved = movedSinceVisit(p, s)
-    if (!moved && s.rejected?.includes(c.id)) continue
+    const ratio = s.size / c.size
+    const better = ratio >= 0.93 && ratio <= 1.24 && !s.owner && !s.claimed && advantage(c, worn, s) > 0.057
+    if (
+      !moved &&
+      s.rejected?.includes(c.id) &&
+      (!better || !s.lastVisit || p.time - s.lastVisit.time < PERIOD || s.chipped)
+    )
+      continue
     const d = distance(s, c),
       offered = s.offeredTo === c.id
-    const ratio = s.size / c.size
     const fit = Math.abs(ratio - 1.07)
     // A rival can keep an eye on either side of an exchange. Only the
     // first crab to approach holds a claim. Watching never reserves a shell.
@@ -593,7 +683,9 @@ function findShell(p, c) {
       const other = byId(p, s.owner || s.claimed)
       if (
         other !== c &&
-        (other.state === 'inspect' || other.state === 'exchange' || (s.claimed && other.state === 'approach')) &&
+        (other.state === 'inspect' ||
+          other.state === 'exchange' ||
+          (s.claimed && other.state === 'approach')) &&
         d < 2.85 &&
         d > c.size &&
         ratio >= 0.91 &&
@@ -605,14 +697,18 @@ function findShell(p, c) {
         watch = s
       continue
     }
-    const novel = (s.washedIn || moved) && d < 3.4
+    const novel = (s.washedIn || moved || better) && d < 3.4
     // Up close, an unfamiliar flared lip invites a probe even if the
     // cavity inside turns out to be too small for this crab.
     const probe = novel && !s.lastVisit && d < 1.55 * c.size && ratio >= 0.76
     if (!offered && ((!probe && ratio < 0.93) || ratio > 1.24 || (!novel && fit + 0.055 > oldFit) || d > 3.6))
       continue
-    if (p.crabs.some((other) => other !== c && distance(s, other) < turnRadius(p, other) + 0.36 * s.size)) continue
-    if (!clearPath(p, c, s, novel ? reach(c, s) : carryDistance(s.size)) || !clearOfRocks(s.x, s.z, 0.49 * s.size))
+    if (p.crabs.some((other) => other !== c && distance(s, other) < turnRadius(p, other) + 0.36 * s.size))
+      continue
+    if (
+      !clearPath(p, c, s, novel ? reach(c, s) : carryDistance(s.size)) ||
+      !clearOfRocks(s.x, s.z, 0.49 * s.size)
+    )
       continue
     const value = (offered ? 16 : 10) - fit * 8 - d
     if (value > score) {
@@ -791,7 +887,7 @@ function transfer(p, c, current, next) {
   )
   if (t >= 1) {
     current.owner = null
-    current.lastVisit = { x: current.x, z: current.z, time: p.time }
+    current.lastVisit = { x: current.x, z: current.z, time: p.time, owner: c.id }
     c.previousShell = current.id
     next.owner = c.id
     next.offeredTo = null
@@ -854,6 +950,8 @@ function tryShell(p, c, shell) {
   const old = byId(p, c.previousShell)
   if (
     (unwieldy(c, shell) || (c.comparing && cost(c, shell) > cost(c, old))) &&
+    old &&
+    !old.rolling &&
     !old.owner &&
     !old.claimed &&
     distance(c, old) < 1.6 * c.size &&
@@ -891,7 +989,8 @@ function updateCrab(p, c) {
           x: c.x - Math.sin(c.yaw + turn) * carryDistance(shell.size),
           z: c.z - Math.cos(c.yaw + turn) * carryDistance(shell.size),
         }
-        if (p.shells.every((o) => o === shell || distance(rear, o) > 0.39 * (o.size + shell.size))) c.yaw += turn
+        if (p.shells.every((o) => o === shell || distance(rear, o) > 0.39 * (o.size + shell.size)))
+          c.yaw += turn
       }
       if (!other || (s.owner && !other.target) || c.elapsed >= c.wait) {
         c.watching = null
@@ -955,7 +1054,9 @@ function updateCrab(p, c) {
       // Lever the lip off the sand before turning over the shell.
       const lift = Math.sin(Math.PI * smooth(0.15, 0.94, progress))
       target.y =
-        bed(target.x, target.z) + shellLift(target.size) + (0.067 * c.size * lift) / Math.max(1, load(c, target))
+        bed(target.x, target.z) +
+        shellLift(target.size) +
+        (0.067 * c.size * lift) / Math.max(1, load(c, target))
       target.pitch = -0.15 + 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU)
       if (progress >= 1) {
         const reason = c.returning ? null : assess(c, shell, target)
@@ -982,6 +1083,12 @@ function updateCrab(p, c) {
           setState(c, 'decline', 2.4)
           break
         }
+        c.preference = null
+        if (!c.returning && advantage(c, shell, target) > 0.057) {
+          if (shell.wear - target.wear > 0.45) c.preference = 'wear'
+          else if (c.haul > c.surge && load(c, target) < load(c, shell)) c.preference = 'sand'
+          else if (c.surge > 0.42) c.preference = 'surf'
+        }
         c.startYaw = c.yaw
         c.arc = -0.265 * c.size
         const x = mix(c.x, target.x, 0.25),
@@ -1000,7 +1107,8 @@ function updateCrab(p, c) {
       transfer(p, c, shell, target)
       break
   }
-  const brace = p.breaker && !c.target ? currentAt(p, c.x, c.z, drift).crest * 0.32 : 0
+  const flow = p.breaker || p.strokes.length ? currentAt(p, c.x, c.z, drift) : null
+  const brace = flow && !c.target ? flow.crest * 0.32 : 0
   const hidden = c.state === 'hide' ? 1 - smooth(2.1, 3.35, c.elapsed) : brace
   c.tuck += (hidden - c.tuck) * 0.25
   if (c.tuck < 0.0001) c.tuck = 0
@@ -1011,6 +1119,7 @@ function updateCrab(p, c) {
   if (c.state !== 'feed') sift(p, c)
   if (c.state !== 'exchange') {
     const worn = byId(p, c.shell)
+    weather(c, worn, waterAt(p, c.x, c.z) - c.y, flow ? Math.hypot(flow.x, flow.z) : 0, travelled, STEP)
     const x = worn.x,
       z = worn.z
     carry(c, worn)

@@ -121,7 +121,7 @@ export class Lens {
 
   compose() {
     const c = byId(this.pool, this.follow)
-    if (!c) return
+    if (!c) return this.home()
     const worn = byId(this.pool, c.shell)
     const target = byId(this.pool, c.target) ?? this.pool.shells.find((s) => s.offeredTo === c.id && s.falling)
     const lift = target?.falling ? Math.max(0, target.y - bed(target.x, target.z) - 0.32 * target.size) : 0

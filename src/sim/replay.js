@@ -25,7 +25,13 @@ export function exchanges(live) {
   }
 
   function advance() {
+    const before = live.departures
     step(live)
+    if (before !== live.departures) {
+      const id = live.events.findLast((event) => event.type === 'depart').shell
+      vacancies.delete(id)
+      saved.delete(id)
+    }
     for (const c of live.crabs) {
       if (c.elapsed || c.state === 'exchange' || c.state === 'trial' || c.returning) continue
       if (c.state === 'inspect') {
