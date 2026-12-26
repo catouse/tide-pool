@@ -615,7 +615,7 @@ function findShell(p, c) {
 function findMeal(p, c) {
   if (p.time < c.fedUntil || p.shells.some((s) => s.falling && s.offeredTo === c.id)) return false
   let best = null,
-    near = 1.46 + c.size * 0.68
+    near = 1.46 + c.size * 0.68 + (1 - p.day) * (c.profile === 1 ? 0.58 : 0.29)
   for (const f of p.food) {
     if (!f.bites || !f.grounded || f.heldBy || (c.avoid === f.id && p.time < c.retryAt)) continue
     const d = distance(f, c)
@@ -987,7 +987,9 @@ function updateCrab(p, c) {
 // inward stroke. An interrupted reach folds back into the normal gait.
 function sift(p, c) {
   const claw = c.claw
-  const t = c.elapsed - 0.31
+  // In a long night rest, probe a second patch rather than holding still.
+  const again = c.wait > 4.8 && p.day < 0.36 && c.elapsed > 2.86
+  const t = c.elapsed - (again ? 2.86 : 0.31)
   if (c.state !== 'rest' || c.wait < 2.65 || !c.gait || t < 0 || t > 1.61 || c.tuck > 0.05) {
     claw.weight = Math.max(0, claw.weight - STEP * 7)
     return
@@ -995,7 +997,7 @@ function sift(p, c) {
   const sn = Math.sin(c.yaw),
     cs = Math.cos(c.yaw)
   const pull = smooth(0.49, 1.03, t)
-  const side = (0.181 - 0.087 * pull) * c.size,
+  const side = ((again ? 0.265 : 0.181) - 0.087 * pull) * c.size,
     forward = (0.56 - 0.121 * pull) * c.size
   const x = c.x + cs * side + sn * forward,
     z = c.z + cs * forward - sn * side

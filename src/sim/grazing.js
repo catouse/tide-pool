@@ -66,7 +66,7 @@ export function graze(p, dt) {
       z = v(i, s.z + Math.cos(s.yaw) * s.size * 0.28)
     const eaten = map[pixel(x, z)] / 255
     const pace = clamp(0.71 + 0.31 * Math.sin(p.time * 0.64 + i) + 0.18 * Math.sin(p.time * 1.72 + i), 0.05, 1)
-    s.angle += dt * s.active * (0.039 + 0.036 * eaten) * pace
+    s.angle += dt * s.active * (0.039 + 0.036 * eaten) * pace * (1.34 - 0.34 * p.day)
     pose(s, i)
     if (s.active > 0.78 && p.tick % 15 === 0) rasp(map, x, z)
   }

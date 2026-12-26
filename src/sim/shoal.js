@@ -120,7 +120,7 @@ function exitBearing(p, f, shallows, home) {
 function spot(p, f, shallows) {
   if (f.fear > 0.08 || p.time < f.fedUntil || p.level - shallows > 0.13) return null
   let food = null,
-    best = 1.74 * f.size
+    best = (1.09 + 0.65 * p.day) * f.size
   for (const m of p.food) {
     if (!m.bites || m.heldBy || m.grounded || m.y > p.level) continue
     const d = distance(f, m) + 0.33 * Math.abs(m.y - f.y)
@@ -140,18 +140,22 @@ export function swim(p, f, i, shallows, dt) {
   const t = p.time * 0.33,
     a = t + i * 0.36
   const ebb = 1 - smooth(0.19, 0.75, shallows)
-  const flood = smooth(0.84, 1.47, shallows)
+  // In darkness keep a tighter school in the deeper inlet. Startled fish
+  // and fish with a flake in sight still respond to the immediate stimulus.
+  const light = 0.52 + 0.48 * p.day
+  const flood = smooth(0.84, 1.47, shallows) * light
   const food = spot(p, f, shallows)
   f.chasing = food?.id ?? null
-  const x = -1.1 - 0.25 * ebb + (1.3 - 0.37 * ebb) * Math.sin(t) + 0.49 * Math.cos(a * 2.7) + 0.43 * flood
-  const z = -1.96 - 0.34 * ebb + (0.84 - 0.31 * ebb) * Math.cos(t) + 0.28 * Math.sin(a * 3.76) + flood
+  const x =
+    -1.1 - 0.25 * ebb + light * ((1.3 - 0.37 * ebb) * Math.sin(t) + 0.49 * Math.cos(a * 2.7)) + 0.43 * flood
+  const z = -1.96 - 0.34 * ebb + light * ((0.84 - 0.31 * ebb) * Math.cos(t) + 0.28 * Math.sin(a * 3.76)) + flood
   let dx = (food?.x ?? x) - f.x,
     dz = (food?.z ?? z) - f.z
   const chase = food ? smooth(0.15, 0.58, Math.hypot(dx, dz)) : 0
   for (const other of p.fish) {
     if (other === f) continue
     const d = distance(f, other)
-    const room = food ? 0.23 : 0.32
+    const room = food ? 0.23 : 0.26 + 0.06 * p.day
     if (d < room) {
       dx += (f.x - other.x) * (room - d) * 36
       dz += (f.z - other.z) * (room - d) * 36

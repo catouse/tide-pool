@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { act, createPool } from '../src/sim/pool.js'
+import { act, createPool, PERIOD, STEP } from '../src/sim/pool.js'
 import { exchanges } from '../src/sim/replay.js'
 
 const state = ({ inputs, random, ...world }) => world
@@ -82,12 +82,17 @@ test('watching never takes ownership and the relay follows physical shell IDs', 
   refusal.seek(Infinity)
   assert.equal(refusal.pool.crabs[0].state, 'decline')
   assert.equal(rec.open(first.id).end, a.end)
-  while (pool.tick < 18000) rec.advance()
-  assert.notEqual(rec.open(second.id).end, b.end)
+  // A later wave brings the next candidate. Its route depends on the school
+  // and on where the crab went for food during the night.
+  while (second.swaps < 2 && pool.tick < (3 * PERIOD) / STEP) rec.advance()
+  const liveTick = pool.tick
+  assert.equal(second.swaps, 2)
+  assert.equal(rec.open(second.id).end, liveTick)
+  assert.ok(liveTick > b.end)
   assert.deepEqual(rec.relay(second.id), [first.id, second.id, third.id])
   const archived = rec.open(second.id, true)
   assert.equal(archived.start, b.start)
   archived.seek(Infinity)
   assert.equal(archived.pool.crabs[1].previousShell, rec.open(third.id, true).pool.crabs[2].target)
-  assert.equal(pool.tick, 18000)
+  assert.equal(pool.tick, liveTick)
 })
