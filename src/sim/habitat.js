@@ -10,6 +10,7 @@ export const basins = [
 ]
 
 const radius2 = (b, x, z) => ((x - b.x) / b.w) ** 2 + ((z - b.z) / b.d) ** 2
+export const hollowAt = (x, z) => basins.find((b) => radius2(b, x, z) < 1)
 export const highestLip = Math.max(...basins.map((b) => b.lip))
 
 export function waterAt(p, x, z) {

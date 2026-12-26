@@ -90,6 +90,26 @@ test('a minnow can swim round an advancing occupied shell during a slow ebb', ()
   assert.ok(f.z < 0)
 })
 
+test('a minnow skirts a shell on the lip of the east pool before the water cuts it off', () => {
+  const p = createPool(55)
+  const f = p.fish[3]
+  Object.assign(f, { x: 2.0555, z: 0.1429, y: 0.71, yaw: 86.012, beat: 9033.39 })
+  p.fish = [f]
+  p.shells = [
+    { x: 2.247, y: 0.784, z: -0.448, size: 1.089 },
+    { x: 1.064, y: 0.731, z: -0.772, size: 1.077 },
+  ]
+  for (let i = 0; i < 800; i++) {
+    p.day = 1
+    p.time = (73680 + i) * STEP
+    p.level = 0.7895 - 0.000555 * i
+    swim(p, f, 3, p.level, STEP)
+    assert.ok(f.y + 0.06 * f.size < p.level)
+    assert.ok(p.shells.every((s) => distance(s, f) > 0.5 * s.size))
+  }
+  assert.ok(f.x < 0 && f.z < -1)
+})
+
 test('squeezing out of a shell pile leaves room under water for the beating tail', () => {
   // A splash and a receding wave push this fish between two vacant shells
   // on the edge of the sand ridge. Its centre stays in deeper water.

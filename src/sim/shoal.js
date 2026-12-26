@@ -1,5 +1,5 @@
 import { angle, clamp, distance, smooth } from './math.js'
-import { bed, clearOfRocks } from './habitat.js'
+import { bed, clearOfRocks, hollowAt } from './habitat.js'
 import { currentAt } from './current.js'
 import { bite } from './food.js'
 const drift = {}
@@ -73,7 +73,12 @@ function clearShells(p, f, shallows, sx, sz, beat) {
     // otherwise wedge a fish against another, especially in a fast ebb.
     const d = Math.min(0.038, -room + 0.003)
     const floor = bed(f.x, f.z)
-    const urgent = 1 - smooth(0.24, 0.41, (shallows - floor) / f.size)
+    // While a body still fits over the lip, clear the shell first. Seeking
+    // the local low point too early pins fish inside a draining hollow.
+    const depth = (shallows - floor) / f.size
+    const bowl = hollowAt(f.x, f.z)
+    const leaving = bowl && sx * (f.x - bowl.x) + sz * (f.z - bowl.z) > 0
+    const urgent = 1 - (leaving ? smooth(0.18, 0.285, depth) : smooth(0.24, 0.41, depth))
     // The deeper side is attractive on an ebb, but a shell over that
     // slope must steer the fish along its rim before it descends.
     const slope = urgent * (1.3 + 3.7 * smooth(-0.09, -0.03, room / f.size))
