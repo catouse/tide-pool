@@ -92,10 +92,46 @@ function seaStar(p, x, z, size, rotation, palette, random, [dx, dz, duration]) {
   }
 }
 
-function urchin(p, x, z, r, random) {
-  const y = surface(x, z)
+export const urchins = [
+  [-3.5, -1.28, 0.34],
+  [-3.41, -0.97, 0.24],
+  [-1.93, -2.95, 0.22],
+  [1.71, -1.86, 0.31],
+  [2.24, -1.36, 0.21],
+  [-2.98, 1.83, 0.35],
+  [-3.63, 0.53, 0.29],
+  [3.18, -0.86, 0.25],
+  [3.74, 2.04, 0.22],
+].map(([x, z, r]) => [x, surface(x, z) + r * 0.16, z, r])
+
+// Project a passing shoal onto the crowns using the light that renders the
+// shadows. A glancing shadow only recruits the spines on that side.
+export function shadeSpines(p, sun, shade) {
+  shade.fill(0)
+  if (!p.day) return
+  for (let i = 0; i < urchins.length; i++) {
+    const [x, y, z, r] = urchins[i]
+    for (const f of p.fish) {
+      const height = f.y - y - r * 0.5
+      if (height <= 0) continue
+      const dx = f.x - x - (sun.x / sun.y) * height
+      const dz = f.z - z - (sun.z / sun.y) * height
+      const reach = r + f.size * 0.21
+      const d2 = dx * dx + dz * dz
+      if (d2 >= reach * reach) continue
+      const strength = p.day * smooth(0, 0.2, height) * (1 - smooth(0, reach * reach, d2))
+      shade[i * 3] += (dx / reach) * strength
+      shade[i * 3 + 1] += (dz / reach) * strength
+      shade[i * 3 + 2] += strength
+    }
+  }
+}
+
+function urchin(p, index, random) {
+  const [x, origin, z, r] = urchins[index]
   const hues = [0x301831, 0x412047, 0x301732, 0x16111e, 0x51264c]
-  p.oval(x, y + 0.19 * r, z, 0.56 * r, 0.49 * r, 0.56 * r, 0x170e22, 14, 9)
+  p.oval(x, origin + 0.03 * r, z, 0.56 * r, 0.49 * r, 0.56 * r, 0x170e22, 14, 9)
+  const first = p.uv.length
   for (let i = 0; i < 255; i++) {
     const a = i * 2.4,
       t = random() * 1.66,
@@ -103,8 +139,7 @@ function urchin(p, x, z, r, random) {
     const dx = Math.cos(a) * Math.sin(t) * r,
       dy = Math.cos(t) * r,
       dz = Math.sin(a) * Math.sin(t) * r
-    const c = pick(hues, random),
-      origin = y + r * 0.16
+    const c = pick(hues, random)
     p.tube(
       [
         [x + 0.34 * dx, origin + 0.35 * dy, z + 0.34 * dz, r * 0.042, 0x17091b],
@@ -114,6 +149,8 @@ function urchin(p, x, z, r, random) {
       5,
     )
   }
+  // Reserve [0, 1) for the rigid body. V is zero at each spine's pivot.
+  for (let k = first; k < p.uv.length; k += 2) p.uv[k] = index + 1
 }
 
 function shellBed(p, random) {
@@ -351,23 +388,13 @@ export function createReef(mat) {
     seaStar(stars, -2.36, -2.64, 0.46, -0.14, [0xee6734, 0xb93c22, 0xffae55], random, [0.31, 0.26, 1190]),
   ]
   shellBed(armour, random)
-  for (const [x, z, r] of [
-    [-3.5, -1.28, 0.34],
-    [-3.41, -0.97, 0.24],
-    [-1.93, -2.95, 0.22],
-    [1.71, -1.86, 0.31],
-    [2.24, -1.36, 0.21],
-    [-2.98, 1.83, 0.35],
-    [-3.63, 0.53, 0.29],
-    [3.18, -0.86, 0.25],
-    [3.74, 2.04, 0.22],
-  ]) {
-    urchin(spines, x, z, r, random)
-  }
+  for (let i = 0; i < urchins.length; i++) urchin(spines, i, random)
   const weeds = wrack(mat, random)
   const rays = stars.mesh(mat.wet)
   rays.userData.excursion = new Vector3(0.68, 0.6, 0.55)
-  root.add(rays, armour.mesh(mat.wet), spines.mesh(mat.soft), weeds)
+  const urchinBed = spines.mesh(mat.spines)
+  urchinBed.userData.excursion = new Vector3(0.11, 0.11, 0.11)
+  root.add(rays, armour.mesh(mat.wet), urchinBed, weeds)
   const points = rays.geometry.attributes.position
   const rest = points.array.slice()
   let last = 0

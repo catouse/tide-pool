@@ -13,7 +13,7 @@ import {
 import { coastVisibility } from '../src/scene/coast.js'
 import { Patch } from '../src/scene/geometry.js'
 import { Lens } from '../src/scene/lens.js'
-import { createReef } from '../src/scene/reef.js'
+import { createReef, shadeSpines, urchins } from '../src/scene/reef.js'
 import { createShore } from '../src/scene/shore.js'
 import { createPool } from '../src/sim/pool.js'
 import { surface } from '../src/sim/habitat.js'
@@ -43,6 +43,24 @@ test('sea stars creep across the relief and rewind without drifting or moving th
   reef.update({ time: 0 })
   assert.deepEqual(points.array, rest)
   assert.equal(bed.geometry.attributes.position.version, 0)
+})
+
+test('only a passing daylight shadow above the crown raises the nearby spines', () => {
+  const [x, y, z, r] = urchins[2]
+  const light = new Vector3(0.8, 1, -0.5).normalize()
+  const shade = new Float32Array(3 * urchins.length)
+  const fish = { x: x + 0.9, y: y + 0.5 * r + 1, z: z - 0.5, size: 1 }
+  const p = { fish: [fish], day: 1 }
+  shadeSpines(p, light, shade)
+  assert.ok(shade[6] > 0 && Math.abs(shade[7]) < 1e-6 && shade[8] > 0.8)
+  assert.ok(shade.every((v, i) => (i >= 6 && i < 9) || !v))
+  shadeSpines({ ...p, day: 0 }, light, shade)
+  assert.ok(shade.every((v) => !v))
+  fish.x = x
+  fish.z = z
+  fish.y = y
+  shadeSpines(p, light, shade)
+  assert.equal(shade[8], 0)
 })
 
 test('a swaying frond can enter the frame even when its rest pose is outside', () => {

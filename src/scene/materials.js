@@ -2,6 +2,7 @@ import { DoubleSide, RepeatWrapping, ShaderMaterial, TextureLoader } from 'three
 import { WIDTH, HEIGHT } from '../sim/current.js'
 import { basins, highestLip } from '../sim/habitat.js'
 import { sites, SPAN } from '../sim/grazing.js'
+import { urchins } from './reef.js'
 
 export const localWater = /* glsl */ `
   uniform vec4 basins[${basins.length}];
@@ -37,6 +38,10 @@ const vertex = /* glsl */ `
   #ifdef SHOAL
     uniform float beats[8];
   #endif
+  #ifdef SPINES
+    uniform vec4 crowns[${urchins.length}];
+    uniform vec3 spineShade[${urchins.length}];
+  #endif
   void main() {
     vec3 p = position;
     #ifdef SHOAL
@@ -61,8 +66,23 @@ const vertex = /* glsl */ `
     #endif
     P = (modelMatrix * vec4(p,1.)).xyz;
     N = normalize(mat3(modelMatrix) * n);
-    #if defined(ANEMONE) || defined(FRONDS)
+    #if defined(ANEMONE) || defined(FRONDS) || defined(SPINES)
       vec2 current=(255.*texture2D(currentMap,.5+P.xz/vec2(${WIDTH / 5},${HEIGHT / 5})).rg-128.)/76.;
+    #endif
+    #ifdef SPINES
+      if (uv.x >= 1. && uv.y > 0.) {
+        int id = int(uv.x) - 1;
+        vec4 crown = crowns[id];
+        vec3 shade = spineShade[id];
+        vec3 stem = P - crown.xyz;
+        vec3 axis = normalize(stem);
+        float alert = clamp(shade.z + 1.4 * dot(axis.xz, shade.xy), 0., 1.);
+        vec2 push = current * .087 * smoothstep(-.06, .06, water - P.y);
+        vec3 lean = vec3(push.x, .23 * alert, push.y);
+        vec3 tilt = normalize(axis + lean) - axis;
+        P += tilt * max(0., length(stem) - .34 * crown.w);
+        N = normalize(N - axis * dot(tilt, N));
+      }
     #endif
     #ifdef ANEMONE
       float flex = uv.y*uv.y * open * length(instanceMatrix[0].xyz);
@@ -276,7 +296,7 @@ const solid = /* glsl */ `
 export function material(shared, body, extra = {}, defines = {}) {
   return new ShaderMaterial({
     // Deforming geometry uses the same vertex program for its silhouette.
-    allowOverride: !(defines.FRONDS || defines.SHOAL || defines.ANEMONE),
+    allowOverride: !(defines.FRONDS || defines.SHOAL || defines.ANEMONE || defines.SPINES),
     vertexShader: vertex,
     fragmentShader: common + body,
     side: DoubleSide,
@@ -309,6 +329,7 @@ export async function materials(shared) {
     plant: material(shared, solid, { gloss: 62, spec: 0.15 }, { FRONDS: 1 }),
     fish: material(shared, solid, { gloss: 70, spec: 0.63, beats: new Float32Array(8) }, { SHOAL: 1 }),
     anemone: material(shared, solid, { gloss: 63, spec: 0.29 }, { ANEMONE: 1 }),
+    spines: material(shared, solid, { gloss: 30, spec: 0.08, crowns: urchins.flat() }, { SPINES: 1 }),
     soft: material(shared, solid, { gloss: 30, spec: 0.08 }),
   }
 }

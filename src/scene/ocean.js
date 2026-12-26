@@ -25,6 +25,7 @@ import { clamp, ease, mix, randomStream } from '../sim/math.js'
 import { WIDTH, HEIGHT, writeCurrent } from '../sim/current.js'
 import { basins, waterAt } from '../sim/habitat.js'
 import { localWater } from './materials.js'
+import { shadeSpines, urchins } from './reef.js'
 
 function waves() {
   const n = 256,
@@ -370,6 +371,7 @@ export function createOcean(canvas) {
     shadowMapSun: { value: shadow.depthTexture },
     shadowPass: { value: false },
     sun: { value: sun },
+    spineShade: { value: new Float32Array(3 * urchins.length) },
     sunPV: { value: new Matrix4() },
     water: { value: 0 },
     basins: { value: basins.map((b) => new Vector4(b.x, b.z, 1 / b.w, 1 / b.d)) },
@@ -459,6 +461,7 @@ export function createOcean(canvas) {
       const arc = ((p.hour - 12) * Math.PI) / 12
       const height = Math.cos(arc) ** 2
       sun.set(0.86 * Math.sin(arc), 0.59 + 0.45 * height, -0.38 - 0.1 * height).normalize()
+      shadeSpines(p, sun, shared.spineShade.value)
       light.position.copy(sun).multiplyScalar(15)
       light.lookAt(0, 0, 0)
       light.updateMatrixWorld()
