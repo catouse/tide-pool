@@ -368,7 +368,7 @@ header {
 #activity button:has(~ button:not([hidden])) {
   margin-right: -4px;
 }
-@media (max-width: 500px) {
+@media (max-width: 620px) {
   #activity {
     max-width: calc(100vw - 18px);
     gap: 5px;
@@ -578,8 +578,13 @@ dd {
   overflow: auto;
 }
 #guidebook {
-  max-height: calc(100dvh - 145px);
+  max-height: calc(100dvh - var(--bottom) - 168px);
   overflow: auto;
+}
+@media (max-height: 650px) {
+  #guidebook dl {
+    row-gap: 9px;
+  }
 }
 .range-label {
   display: flex;
@@ -811,8 +816,7 @@ dd {
     padding: 6px 12px;
   }
   #guidebook {
-    max-height: calc(100vh - 86px);
-    overflow: auto;
+    max-height: calc(100dvh - var(--bottom) - 84px);
   }
   #clock {
     display: none;
@@ -832,7 +836,7 @@ dd {
     bottom: calc(var(--bottom) + 58px);
   }
   #guidebook {
-    max-height: calc(100vh - 142px);
+    max-height: calc(100dvh - var(--bottom) - 132px);
   }
   #activity {
     bottom: calc(100% + 16px);
@@ -843,14 +847,17 @@ dd {
     bottom: calc(100% + 65px);
   }
 }
-@media (min-width: 501px) and (max-width: 625px) {
+@media (min-width: 501px) and (max-width: 739px) {
   #chart {
     width: 105px;
   }
   .measurement svg:first-child {
     display: none;
   }
-  #activity {
+  /* Keep the handoff controls between the graph and the help button. */
+  #ui:has(#review[hidden]) #activity {
+    left: calc(50% + 36px);
+    max-width: calc(100vw - 220px);
     font-size: 12px;
   }
 }
