@@ -3,6 +3,7 @@ import { names } from '../scene/shells.js'
 import { offerings } from '../sim/choice.js'
 import { waterAt } from '../sim/habitat.js'
 import { icon } from './icons.js'
+import { Soundscape } from './sound.js'
 
 const button = (id, symbol, label, text = '', style = '') =>
   '<button type="button" data-action="' +
@@ -234,11 +235,9 @@ export function createPanel(player) {
   const timeline = $('#review input')
   const playback = control('play'),
     clock = $('#clock')
-  const audio = new Audio()
-  audio.loop = true
-  audio.preload = 'none'
-  audio.src = import.meta.env.BASE_URL + 'shore.mp3'
+  const audio = new Soundscape(import.meta.env.BASE_URL + 'shore.mp3')
   let sound = false,
+    audioRequest = 0,
     reviewId,
     feeding = false,
     notice = '',
@@ -340,15 +339,13 @@ export function createPanel(player) {
     if (sound) playAudio()
   }
   async function playAudio() {
-    if (!sound || document.hidden || player.paused) {
-      audio.pause()
-      return
-    }
+    const request = ++audioRequest
     try {
-      await audio.play()
+      await audio.play(sound && !document.hidden && !player.paused)
     } catch (e) {
-      if (e.name === 'AbortError') return
+      if (request !== audioRequest || e.name === 'AbortError') return
       sound = false
+      audio.play(false).catch(() => {})
       inform('当前浏览器无法播放水声')
       sync()
     }
@@ -616,7 +613,6 @@ export function createPanel(player) {
     $('#progress rect').setAttribute('width', x)
     syncTarget(pool)
     if (popup === phases) tideNames.forEach((n, i) => control('phase-' + i).classList.toggle('active', n === tide))
-    audio.volume = (0.44 + 0.26 * pool.level) * (1 - 0.18 * lens.closeUp)
   }
   function hover(hit, x, y) {
     const obj = byId(pool, hit?.id)
@@ -632,6 +628,7 @@ export function createPanel(player) {
   }
   sync()
   return {
+    audio,
     run,
     select,
     sync,

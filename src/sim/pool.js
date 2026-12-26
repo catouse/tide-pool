@@ -533,6 +533,11 @@ function looseShells(p) {
         const d = Math.hypot(dx, dz)
         if (d >= min - 0.00001 || d < 0.00001) continue
         const push = (min - d) / d
+        if (pass === 0 && d < min - 0.0008) {
+          // Resting pressure in a pile is not a series of fresh impacts.
+          if (p.tick - (s.lastPush ?? -60) > 9) s.knock = p.tick
+          s.lastPush = p.tick
+        }
         if (d < min - 0.002) crowded = true
         if (canA && canB) {
           const split = other.size / (s.size + other.size)

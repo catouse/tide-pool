@@ -160,6 +160,7 @@ async function start() {
     }
     if (!replay && !player.paused) player.observer.update(dt)
     const moving = player.paused && lens.flight ? false : lens.update(dt)
+    if (ui.audio.active) ui.audio.update(pool, lens)
     const high = player.paused && !moving
     if (high !== still) {
       still = high
