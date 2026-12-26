@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Vector3 } from 'three'
+import { MeshBasicMaterial, Vector3 } from 'three'
+import { createCrabs } from '../src/scene/crabs.js'
+import { createShells } from '../src/scene/shells.js'
 import { Lens } from '../src/scene/lens.js'
 import { createReef } from '../src/scene/reef.js'
 import { act, advanceSteps, byId, createPool, step, STEP } from '../src/sim/pool.js'
@@ -8,6 +10,39 @@ import { delta } from '../src/sim/math.js'
 
 const canvas = (width, height) => ({ getBoundingClientRect: () => ({ width, height, top: 0, left: 0 }) })
 const { cover } = createReef({})
+
+test('macro focus travels from both eyes to the lip and back without jumping at transfer', () => {
+  const p = createPool()
+  const lens = new Lens(p, canvas(1280, 720), cover)
+  const shells = createShells({}), base = new MeshBasicMaterial()
+  const crabs = createCrabs(p, { matte: base, gloss: base, soft: base }, {})
+  const point = new Vector3()
+  lens.select('crab-1')
+  lens.update(0, true)
+  let previous
+  while (p.tick < 700) {
+    step(p)
+    lens.update(STEP)
+    if (p.tick < 319) continue
+    shells.update(p)
+    crabs.update(p, shells.models)
+    const { x: depth, y: band } = lens.autofocus(crabs, shells.models)
+    const view = lens.camera.matrixWorldInverse
+    if (previous) assert.ok(Math.abs(depth - previous) < .028, 'jump on tick ' + p.tick)
+    if (p.tick < 330 || p.tick >= 689) {
+      const left = -crabs.eyePoint(0, -1, point).applyMatrix4(view).z
+      const right = -crabs.eyePoint(0, 1, point).applyMatrix4(view).z
+      assert.ok(Math.abs((left + right) / 2 - depth) < 1e-6)
+      assert.ok(Math.abs(left - depth) <= band && Math.abs(right - depth) <= band)
+    }
+    if (p.tick > 470 && p.tick < 575) {
+      const next = shells.models.get('shell-4')
+      const lip = next.localToWorld(point.copy(next.geometry.userData.mouth)).applyMatrix4(view)
+      assert.ok(Math.abs(lip.z + depth) < 1e-6)
+    }
+    previous = depth
+  }
+})
 
 for (const [width, height] of [
   [1280, 720],

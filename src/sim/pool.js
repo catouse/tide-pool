@@ -882,6 +882,7 @@ function updateCrab(p, c) {
         const reason = c.returning ? null : assess(c, shell, target)
         if (reason) {
           c.reason = reason
+          c.declined = target.id
           ;(target.rejected ??= []).push(c.id)
           if (target.offeredTo === c.id) target.offeredTo = null
           log(p, 'decline', c, target)

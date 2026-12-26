@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Vector3 } from 'three'
 import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
-import { byId, EXCHANGE } from '../sim/pool.js'
+import { byId, EXCHANGE, INSPECT } from '../sim/pool.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
 
 const origin = new Vector3(0, 0.34, 0)
@@ -13,6 +13,7 @@ export class Lens {
   camera = new PerspectiveCamera(43, 1, 0.035, 54)
   center = origin.clone()
   target = origin.clone()
+  focus = new Vector3()
   follow = null
   yaw = 0
   tilt = 0.984
@@ -219,6 +220,46 @@ export class Lens {
     cam.updateMatrixWorld()
     this.closeUp = 1 - smooth(3.5, 8.4, this.radius * Math.min(1, this.camera.aspect * 1.42))
     return moving
+  }
+
+  // Axial depths from the actual rendered pose. Avoid a time-based focus
+  // filter: a still frame must look the same after scrubbing in either direction.
+  autofocus(crabs, shells) {
+    const object = byId(this.pool, this.follow)
+    if (!object || this.closeUp < 0.01) return this.focus.set(this.radius, 0.42, 1.36)
+    const view = this.camera.matrixWorldInverse
+    const size = object.size
+    const aperture = (id) => {
+      const mesh = shells.get(id)
+      return -mesh.localToWorld(eye.copy(mesh.geometry.userData.mouth)).applyMatrix4(view).z
+    }
+    if (!object.shell) {
+      return this.focus.set(mix(this.radius, aperture(object.id), 0.78), 0.22 * size, 1.1 * size)
+    }
+    const index = this.pool.crabs.indexOf(object)
+    const left = -crabs.eyePoint(index, -1, eye).applyMatrix4(view).z
+    const right = -crabs.eyePoint(index, 1, eye).applyMatrix4(view).z
+    const eyes = (left + right) * 0.5
+    let weight = 0,
+      target = eyes
+    if (object.state === 'inspect' || object.state === 'exchange') {
+      weight =
+        object.state === 'inspect'
+          ? smooth(0.045, 0.65, object.elapsed / INSPECT)
+          : 1 - smooth(0.31, 1, object.elapsed / EXCHANGE)
+      target = aperture(object.target)
+    } else if (object.state === 'decline' && object.elapsed < 0.67 && object.declined) {
+      weight = 1 - smooth(0, 0.67, object.elapsed)
+      target = aperture(object.declined)
+    } else if (object.claw.weight > 0) {
+      weight = object.claw.weight * 0.68
+      target = -eye.copy(object.claw).applyMatrix4(view).z
+    }
+    const band =
+      0.145 * size +
+      0.49 * Math.abs(right - left) +
+      (0.24 + 0.36 * (1 - weight)) * weight * Math.abs(eyes - target)
+    return this.focus.set(mix(eyes, target, weight), band, 1.04 * size)
   }
 
   take() {

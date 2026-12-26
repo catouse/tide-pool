@@ -152,7 +152,7 @@ function whorls(kind, close, chipped) {
     geo.add(point(0), point(1), point(2) + 0.014 * Math.sin(v * Math.PI), 0xffffff, u, 0)
   })
   const geometry = geo.geometry()
-  geometry.userData = { columns, rim: edge + 2 * (columns + 1), rows }
+  geometry.userData = { columns, rim: edge + 2 * (columns + 1), rows, mouth: new Vector3(cx, cy, 0.291) }
   return geometry
 }
 

@@ -538,7 +538,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     joints.flush()
     tips.flush()
   }
-  return { root, animate }
+  return { root, animate, stalks }
 }
 
 export function createCrabs(pool, mat, shared) {
@@ -550,6 +550,10 @@ export function createCrabs(pool, mat, shared) {
   for (const crab of crabs) root.add(crab.root)
   return {
     root,
+    eyePoint(index, side, point) {
+      const eye = crabs[index].stalks[side > 0 ? 1 : 0]
+      return eye.localToWorld(point.set(side * 0.023, 0.148, 0.072))
+    },
     update(p, shells) {
       p.crabs.forEach((c, i) => crabs[i].animate(c, p, shells.get(c.target)))
     },

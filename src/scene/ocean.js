@@ -108,7 +108,8 @@ const ocean = /* glsl */ `
   varying vec3 ray;
   uniform vec3 from, sun;
   uniform vec2 clip, pixel, spread;
-  uniform float time, water, day, warmth, focus, closeUp, flow;
+  uniform float time, water, day, warmth, closeUp, flow;
+  uniform vec3 focus;
   ${localWater}
   uniform mat4 eye;
   uniform sampler2D colorMap, depthMap, grain, caustic, currentMap;
@@ -121,14 +122,23 @@ const ocean = /* glsl */ `
   }
   vec3 seabed(vec2 uv, float z) {
     vec3 c = texture2D(colorMap,uv).rgb;
-    float blur = smoothstep(.42, 1.78, abs(z-focus)) * closeUp;
-    if (blur>.022) {
-      vec2 d = pixel * blur*2.9;
-      c = (c * 2. + texture2D(colorMap,uv+vec2(d.x,.5*d.y)).rgb
-        + texture2D(colorMap,uv+vec2(-d.x,-.5*d.y)).rgb
-        + texture2D(colorMap,uv+vec2(-.55*d.x,d.y)).rgb
-        + texture2D(colorMap,uv+vec2(.55*d.x,-d.y)).rgb
-        + texture2D(colorMap,uv+d*.42).rgb + texture2D(colorMap,uv-d*.42).rgb)*.125;
+    float blur = smoothstep(focus.y,focus.y+focus.z,abs(z-focus.x))*closeUp;
+    if (blur>.04) {
+      // Depth-aware pupil samples keep an in-focus antenna or lip from
+      // leaking across the out-of-focus sand behind it.
+      float radius=blur*clamp(.0051/pixel.y,2.3,6.);
+      float sum = 1.;
+      vec2 axis = vec2(1.,0.);
+      mat2 spin=mat2(-.737,.676,-.676,-.737);
+      for(int i=0;i<8;i++){
+        vec2 sampleUV=uv+pixel*axis*radius*sqrt((float(i)+.5)*.125);
+        float z2=depth(sampleUV);
+        float weight = 1.-smoothstep(.06*focus.z,.42*focus.z,z-z2);
+        c+=texture2D(colorMap,sampleUV).rgb*weight;
+        sum+=weight;
+        axis=spin*axis;
+      }
+      c/=sum;
     }
     return c;
   }
@@ -362,7 +372,7 @@ export function createOcean(canvas) {
     rings: { value: Array.from({ length: 6 }, () => new Vector4()) },
     ringCount: { value: 0 },
     closeUp: { value: 0 },
-    focus: { value: 1 },
+    focus: { value: new Vector3() },
   }
   const quad = new Mesh(
     new PlaneGeometry(2, 2),
@@ -413,7 +423,7 @@ export function createOcean(canvas) {
     uniforms.eye.value.copy(camera.matrixWorld)
     uniforms.clip.value.set(camera.near, camera.far)
     uniforms.spread.value.set(1 / camera.projectionMatrix.elements[0], 1 / camera.projectionMatrix.elements[5])
-    uniforms.focus.value = focus
+    uniforms.focus.value.copy(focus)
     uniforms.closeUp.value = closeUp
     // During playback several interpolated poses can share one simulation
     // tick. Resolve the light maps at the exact pose when the camera stops.

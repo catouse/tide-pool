@@ -98,7 +98,7 @@ async function start() {
     crabs.update(view, shells.models)
     animals.update(view)
     grounding.update(view)
-    ocean.draw(view, lens.camera, lens.radius, lens.closeUp, still)
+    ocean.draw(view, lens.camera, lens.autofocus(crabs, shells.models), lens.closeUp, still)
   }
   window.addEventListener('resize', () => {
     player.lens.resize()
