@@ -21,7 +21,7 @@ import {
   WebGLRenderer,
   WebGLRenderTarget,
 } from 'three'
-import { clamp, ease, mix, randomStream } from '../sim/math.js'
+import { clamp, ease, mix, randomStream, smooth } from '../sim/math.js'
 import { WIDTH, HEIGHT, writeCurrent } from '../sim/current.js'
 import { basins, waterAt } from '../sim/habitat.js'
 import { localWater } from './materials.js'
@@ -109,7 +109,9 @@ const ocean = /* glsl */ `
   varying vec3 ray;
   uniform vec3 from, sun;
   uniform vec2 clip, pixel, spread;
-  uniform float time, water, day, warmth, closeUp, flow;
+  uniform float time, water, day, warmth, dawn, closeUp, flow;
+  uniform highp sampler2DShadow shadowMapSun;
+  uniform mat4 sunPV;
   uniform vec3 focus;
   ${localWater}
   uniform mat4 eye;
@@ -264,9 +266,16 @@ const ocean = /* glsl */ `
       vec2 causticUV = (world.xz + sub*sun.xz*.79)*.255 + wave.xy*.006;
       causticUV += (texture2D(grain,world.xz*.114).rg-.5)*.038;
       float rays = texture2D(caustic,causticUV).r;
+      float direct = 1.;
+      if (dawn > 0.) {
+        // Only the wave crests that have cleared the reef catch the sun.
+        vec3 q = (sunPV * vec4(hit.x,surface,hit.y,1.)).xyz*.5+.5;
+        float lit = texture(shadowMapSun,q);
+        direct = mix(1., .12 + .88*lit, dawn);
+      }
       float causticGain = (rays-.158)*(.55+.63*day)*smoothstep(.015,.34,sub);
       float bright = smoothstep(.13,.67,floorColor.g);
-      floorColor *= 1.+causticGain*(.30+.70*bright)*(1.-.9*still);
+      floorColor *= 1.+direct*causticGain*(.30+.70*bright)*(1.-.9*still);
       vec3 deep = mix(vec3(.012,.18,.24),vec3(.003,.315,.344),day);
       rgb = floorColor * transmit + deep * (1.-transmit);
       rgb.g += min(.132,path*.172)*(.36+.64*day)*(1.-.41*closeUp);
@@ -290,7 +299,7 @@ const ocean = /* glsl */ `
       float visible = near*(1.-(.94-.39*still)*closeUp)*above;
       float sheen = (fresnel+.115*glare+.24*still)*visible + bankHit*above*near*.27*(1.-.61*closeUp);
       rgb = mix(rgb,reflection,min(.8,sheen));
-      rgb += (glints+glitter)*visible*tint*(.44+.56*day)*(1.-.86*bankHit)*(1.-.65*rgb);
+      rgb += direct*(glints+glitter)*visible*tint*(.44+.56*day)*(1.-.86*bankHit)*(1.-.65*rgb);
       rgb += min(1.,wake)*above*near*.18*tint;
       if(crest>.02 && above>.1) {
         vec2 laceCoord = hit*vec2(.97,1.7) - time*vec2(.22,.58);
@@ -340,6 +349,16 @@ function target(size) {
   return t
 }
 
+// A low grazing angle at first light lets the actual ridge cast a long
+// shadow. Keep the higher fill angle through the rest of the night.
+export function sunDirection(hour, sun) {
+  const arc = ((hour - 12) * Math.PI) / 12
+  const height = Math.cos(arc) ** 2
+  const low = smooth(3.65, 5.11, hour) * (1 - smooth(7.8, 8.65, hour))
+  const rise = 0.135 + 0.57 * smooth(5.55, 8.45, hour)
+  return sun.set(0.86 * Math.sin(arc), mix(0.59 + 0.45 * height, rise, low), -0.38 - 0.1 * height).normalize()
+}
+
 export function createOcean(canvas) {
   const renderer = new WebGLRenderer({ canvas, alpha: false, powerPreference: 'high-performance' })
   renderer.info.autoReset = false
@@ -381,6 +400,7 @@ export function createOcean(canvas) {
     time: { value: 0 },
     day: { value: 1 },
     warmth: { value: 0 },
+    dawn: { value: 0 },
     flow: { value: 0 },
   }
   const uniforms = {
@@ -436,6 +456,7 @@ export function createOcean(canvas) {
     shared.damp.value = p.wet
     shared.day.value = p.day
     shared.warmth.value = 4 * p.day * (1 - p.day)
+    shared.dawn.value = p.hour < 12 ? shared.warmth.value : 0
     shared.time.value = p.time
     for (let i = 0; i < p.crabs.length; i++) {
       const c = p.crabs[i]
@@ -469,9 +490,7 @@ export function createOcean(canvas) {
     // During playback several interpolated poses can share one simulation
     // tick. Resolve the light maps at the exact pose when the camera stops.
     if (still || previous !== p.tick || shellCount !== p.shells.length) {
-      const arc = ((p.hour - 12) * Math.PI) / 12
-      const height = Math.cos(arc) ** 2
-      sun.set(0.86 * Math.sin(arc), 0.59 + 0.45 * height, -0.38 - 0.1 * height).normalize()
+      sunDirection(p.hour, sun)
       shadeSpines(p, sun, shared.spineShade.value)
       light.position.copy(sun).multiplyScalar(15)
       light.lookAt(0, 0, 0)

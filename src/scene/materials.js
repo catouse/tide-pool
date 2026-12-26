@@ -121,7 +121,7 @@ const vertex = /* glsl */ `
 const common = /* glsl */ `
   varying vec3 P, N, C, local;
   varying vec2 UV;
-  uniform float time, water, damp, day, warmth;
+  uniform float time, water, damp, day, warmth, dawn;
   uniform sampler2D grain;
   uniform highp sampler2DShadow shadowMapSun;
   uniform mat4 sunPV;
@@ -153,12 +153,13 @@ const common = /* glsl */ `
     float up = max(0., n.y * .5 + .5);
     float clear = castShadow(n);
     vec3 sky = mix(vec3(.14,.125,.09),vec3(.376,.514,.612),up);
-    vec3 ambient = mix(vec3(.116,.217,.392)*(.5+.5*up),sky,day);
+    vec3 ambient = mix(vec3(.116,.217,.392)*(.5+.5*up),sky,day*(1.-.24*dawn));
     // Sand bounce and light transmitted through shallow water onto downward-facing planes.
     ambient += (1.-up)*mix(vec3(.17,.116,.07),vec3(.06,.18,.16),
                            smoothstep(-.11,.41,water-P.y))*(.24+.76*day);
     vec3 key = mix(vec3(.48,.75,1.15),vec3(1.82,1.55,1.19),day);
     key *= mix(vec3(1.),vec3(1.56,.74,.36),warmth);
+    key *= mix(vec3(1.),vec3(1.52,1.18,.84),dawn);
     float fresnel = pow(1.-nv,4.);
     float specular = pow(max(0.,dot(n,H)),gloss) * spec;
     vec3 reflected = reflect(-V,n);

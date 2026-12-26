@@ -1,11 +1,38 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { Vector3 } from 'three'
 import { act, createPool, step, STEP } from '../src/sim/pool.js'
 import { surface, waterAt } from '../src/sim/habitat.js'
 import { suspendedSand } from '../src/scene/silt.js'
+import { sunDirection } from '../src/scene/ocean.js'
 import { graze } from '../src/sim/grazing.js'
 import { swim, WAKE_SAMPLES } from '../src/sim/shoal.js'
 import { distance } from '../src/sim/math.js'
+
+test('at dawn the ridge clears the sun before the sand and the deeper inlet', () => {
+  const sun = new Vector3()
+  function illuminated(x, z) {
+    const y = surface(x, z)
+    for (let d = 0.08; d < 14; d += 0.08) {
+      if (surface(x + sun.x * d, z + sun.z * d) > y + sun.y * d + 0.015) return false
+    }
+    return true
+  }
+  const light = (hour) => {
+    sunDirection(hour, sun)
+    return [illuminated(1.86, -2.55), illuminated(1.3, 0.91), illuminated(-1.1, -1.9)]
+  }
+  assert.deepEqual(light(5.75), [true, false, false])
+  assert.deepEqual(light(6.5), [true, true, false])
+  assert.deepEqual(light(7.75), [true, true, true])
+  assert.deepEqual(light(5.75), [true, false, false])
+  const previous = sunDirection(0, new Vector3())
+  for (let i = 1; i <= 1440; i++) {
+    sunDirection(i / 60, sun)
+    assert.ok(sun.y > 0 && sun.angleTo(previous) < 0.013)
+    previous.copy(sun)
+  }
+})
 
 test('in the same high water, darkness tightens the shoal and speeds up grazing', () => {
   function sample(day) {
