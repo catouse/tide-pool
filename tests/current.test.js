@@ -102,6 +102,27 @@ test('a crab pinned at the end of a sidestep rests even a fraction short of the 
   }
 })
 
+test('a crab cannot push a loose shell through another one pinned against the east ledge', () => {
+  const p = createPool(1009)
+  const c = p.crabs[2],
+    worn = byId(p, c.shell),
+    front = p.shells[3],
+    pinned = p.shells[4]
+  const yaw = Math.PI / 4
+  const along = (d) => ({ x: 3.586 - d * Math.sin(yaw), z: 2.152 - d * Math.cos(yaw) })
+  Object.assign(pinned, along(0), { size: 0.828 })
+  Object.assign(front, along(0.57), { size: 0.75 })
+  for (const s of [front, pinned]) s.y = bed(s.x, s.z) + 0.32 * s.size
+  Object.assign(c, along(1.18), { yaw, check: 5, state: 'walk', detour: true, goal: along(0.81) })
+  Object.assign(worn, along(1.18 + 0.363 * worn.size))
+  for (let i = 0; i < 150; i++) {
+    step(p)
+    assert.ok(distance(front, pinned) >= 0.3 * (front.size + pinned.size))
+  }
+  assert.ok(distance(c, along(1.18)) > 0.05)
+  assert.ok(distance(pinned, along(0)) < 0.01)
+})
+
 test('an incoming crest crosses the inlet before the beach, with no tide discontinuity', () => {
   const p = createPool()
   assert.ok(act(p, { type: 'wave' }))

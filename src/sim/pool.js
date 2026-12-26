@@ -413,11 +413,15 @@ function roll(p, s, dx, dz) {
     else if (clearOfRocks(s.x, s.z + dz, 0.4 * s.size)) dx = 0
     else return
   }
-  // A pile pressing on a wall must stop instead of squeezing through an
-  // animal on the other side. Reject motion into its occupied footprint.
+  // Leave the contact solver some give at the lip, but never push the
+  // solid whorl through a neighbour that cannot roll away from a rock.
+  const blocks = (x, z, r) => (x + dx) ** 2 + (z + dz) ** 2 < Math.min(r * r, x * x + z * z)
+  for (const other of p.shells) {
+    if (other === s || other.owner || other.falling) continue
+    if (blocks(s.x - other.x, s.z - other.z, 0.32 * (s.size + other.size))) return
+  }
   for (const c of p.crabs) {
     const worn = byId(p, c.shell)
-    const blocks = (x, z, r) => (x + dx) ** 2 + (z + dz) ** 2 < Math.min(r * r, x * x + z * z)
     if (blocks(s.x - c.x, s.z - c.z, 0.42 * c.size + 0.35 * s.size)) return
     const d = carryDistance(worn.size)
     if (blocks(s.x - c.x + Math.sin(c.yaw) * d, s.z - c.z + Math.cos(c.yaw) * d, 0.35 * (worn.size + s.size)))
