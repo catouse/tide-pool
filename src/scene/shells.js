@@ -17,20 +17,21 @@ const forms = [
 
 const glaze = /* glsl */ `
   uniform vec3 ivory, ink, lip;
-  uniform float type, ridges;
+  uniform float type, ridges, phase, patina;
   void main() {
     vec3 n = normalize(N);
-    if (dot(n,cameraPosition - P) < 0.) n = -n;
+    vec3 view = normalize(cameraPosition-P);
+    if (dot(n,view) < 0.) n = -n;
     float a = UV.x * 6.2831853;
     float t = abs(UV.y);
-    vec2 tex = vec2(cos(a)+sin(a)*.36, t*4.);
+    vec2 tex = vec2(cos(a)+sin(a)*.36, t*4.)+vec2(.62,.31)*phase;
     float grit = texture2D(grain,tex*2.45).a;
     float marbling = field(tex*.58);
     float fine = field(tex*4.82);
-    float ring = a * 15. + .45 * marbling;
-    float growth = t*720. + 2.3*sin(a) + 1.2*marbling;
+    float ring = a * 15. + .45 * marbling + phase;
+    float growth = t*720. + 2.3*sin(a) + 1.2*marbling + phase;
     float detail = 1. - smoothstep(.65,3.14,fwidth(growth));
-    float turn = t*6.2831853*ridges+1.09*sin(a*2.)+1.4*(fine-.5)+1.13*sin(a+1.);
+    float turn = t*6.2831853*ridges+1.09*sin(a*2.+phase*.19)+1.4*(fine-.5)+1.13*sin(a+1.)+phase;
     float fleck = smoothstep(.17,.57,sin(turn + .85*sin(4.*a)+marbling*2.));
     float line = smoothstep(.41,.68,.48 + .37*sin(a*6.+.6)+.24*marbling);
     float whorl = .5+.5*cos(a*3.+.6*t);
@@ -44,23 +45,47 @@ const glaze = /* glsl */ `
     float spots = smoothstep(.81,.95,.61*edge + .39*sin(turn*2.4));
     marking += .28*spots + .075*sin(a*9.+.18*sin(turn));
     vec3 enamel = mix(ivory,ink,clamp(marking,0.,1.));
-    float grooves = sin(ring*2.6+t*.75+marbling)*.046 + sin(turn*4.6)*.047;
-    grooves += detail*(.059*sin(growth) + .038*sin(growth*.61+marbling));
+    float grooves = sin(ring*2.6+t*.75+marbling)*.055 + sin(turn*4.6)*.047;
+    float seam = smoothstep(.5,.98,cos(growth*.33+fine*1.3));
+    grooves += detail*(.087*sin(growth) + .047*sin(growth*.61+marbling)-.09*seam);
     float err = (fine - .5)*.39 + (grit-.5)*.26;
     enamel *= 1. + grooves + err + .24*(marbling-.5);
+    // Worn bands reveal chalky underlayers along the growth ribs. The older
+    // spire shelters small islands of algal film, away from the polished lip.
+    vec2 q = local.xz*vec2(5.1,2.8) + local.y*vec2(1.8,4.9) + phase*.57;
+    vec4 etch = texture2D(grain,q);
+    float scars = smoothstep(.58,.85,etch.b+.32*(fine-.5)) * (.21+.79*detail);
+    float scrape = smoothstep(.74,.96,sin(turn*2.+phase+marbling))*scars;
+    float wear = min(.76, patina*(.53*scars+.47*scrape+.32*seam*detail));
+    enamel = mix(enamel,vec3(.79,.65,.47),wear);
+    float algae = smoothstep(.61,.78,.52*marbling+.36*etch.b+.22*fine+.08*(grit-.5))
+      * smoothstep(.19,.97,t)*patina;
+    enamel = mix(enamel,vec3(.115,.168,.069)*(.55+.79*fine),.78*algae);
     float rim = 1.-smoothstep(.003,.034,t);
-    vec3 nacre = mix(lip, vec3(1.,.89,.69), .21+.32*marbling);
+    float grazing = 1.-max(0.,dot(n,view));
+    vec3 pearl = .5+.5*cos(8.6*grazing+18.*t+marbling*3.2+vec3(0.,2.08,4.19));
+    vec3 nacre = mix(lip, vec3(.98,.91,.76),.34+.29*marbling)*(.84+.27*pearl);
     enamel = mix(enamel,nacre,rim);
     if(UV.y<0.) {
-      enamel = mix(nacre,vec3(.39,.103,.047),smoothstep(.012,.19,t));
-      enamel *= exp(-t*10.) * (.95+.1*fine);
-      enamel += vec3(.021,.012,.01)*smoothstep(.06,.19,t);
+      enamel = mix(nacre,vec3(.37,.154,.103),smoothstep(.026,.283,t));
+      enamel *= exp(-t*7.6) * (.89+.17*fine+.055*sin(112.*t+sin(a*3.)));
+      enamel += vec3(.024,.014,.011)*smoothstep(.06,.19,t);
+      algae = 0.;
+      wear = 0.;
     }
     vec2 etched = texture2D(grain,tex*1.6).rg-.5;
-    float relief = detail*.033*cos(growth) + .014*cos(turn*4.6);
-    n = normalize(n + vec3(etched,.4*grooves)*.11 + relief*vec3(0.,.36,1.));
-    float gloss = mix(.295,0.,smoothstep(0.,.135,-UV.y));
-    gl_FragColor = vec4(shade(enamel,n,118.,gloss+.17*rim,C.r),1.);
+    float relief = detail*.062*cos(growth) + .023*cos(turn*4.6);
+    // Derive the ridge normal from the projected whorl, so it turns with
+    // the shell even while the animal is holding it upside down.
+    vec3 axis = dFdx(P)*dFdy(UV.x)-dFdy(P)*dFdx(UV.x);
+    axis *= inversesqrt(max(1.e-16,dot(axis,axis)));
+    n = normalize(n + vec3(etched,.4*grooves)*(.11+.13*wear) + axis*relief);
+    float inner = 1.-smoothstep(.0,.225,-UV.y);
+    float gloss = (.28+.23*rim+.095*grazing)*inner*(1.-.62*algae-.32*wear);
+    vec3 color = shade(enamel,n,mix(157.,64.,wear),gloss,C.r);
+    float lustre = max(rim,smoothstep(.0,.041,-UV.y)*inner);
+    color += (.038+.094*grazing)*lustre*pearl*(.53+.47*day);
+    gl_FragColor = vec4(color,1.);
   }
 `
 
@@ -171,18 +196,7 @@ export function createShells(shared) {
     models = new Map(),
     types = new Map()
   function model(s, close) {
-    if (!types.has(s.kind)) {
-      const [base, pattern, lip, , , , ridges] = forms[s.kind]
-      types.set(s.kind, {
-        glaze: material(shared, glaze, {
-          ivory: new Color(base),
-          ink: new Color(pattern),
-          lip: new Color(lip),
-          type: s.kind,
-          ridges,
-        }),
-      })
-    }
+    if (!types.has(s.kind)) types.set(s.kind, {})
     const type = types.get(s.kind)
     const key = (close ? 'near' : 'far') + (s.chipped ? 'Chip' : '')
     const geometry = (type[key] ??= whorls(s.kind, close, s.chipped))
@@ -191,7 +205,20 @@ export function createShells(shared) {
       mesh.geometry = geometry
       return mesh
     }
-    const created = new Mesh(geometry, type.glaze)
+    const [base, pattern, lip, , , , ridges] = forms[s.kind]
+    const number = Number(s.id.split('-')[1])
+    const created = new Mesh(
+      geometry,
+      material(shared, glaze, {
+        ivory: new Color(base),
+        ink: new Color(pattern),
+        lip: new Color(lip),
+        type: s.kind,
+        ridges,
+        phase: (number * 2.39996) % TAU,
+        patina: s.chipped ? 1 : 0.47 + 0.34 * Math.sin(number * 5.2),
+      }),
+    )
     created.scale.setScalar(s.size)
     created.name = s.id
     models.set(s.id, created)

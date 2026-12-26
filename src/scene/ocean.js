@@ -288,6 +288,8 @@ const ocean = /* glsl */ `
         float streak = smoothstep(.53,.75,fleck.a+.27*(lace-.5));
         float bubbles = lip*(.16+.24*foam)+fringe*foam*streak*(.55+.21*abs(flow))*(1.-.93*still);
         bubbles += still*(1.-smoothstep(.0,.012,abs(sub-.007)))*(.17+.28*lace);
+        // Bright foam should not read as a luminous seam inside a shell.
+        bubbles *= mix(1.,.21+.79*smoothstep(.04,.34,floorColor.g),closeUp);
         rgb = mix(rgb,vec3(.893,.989,1.)*(.37+.63*day),
                   clamp(bubbles,0.,.89)*above*(1.-closeUp*(.78-.46*still)));
       }

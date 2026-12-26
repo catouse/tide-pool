@@ -3,8 +3,29 @@ import assert from 'node:assert/strict'
 import { MeshBasicMaterial, Vector3 } from 'three'
 import { createCrabs } from '../src/scene/crabs.js'
 import { createShells } from '../src/scene/shells.js'
-import { createPool, step, byId, INSPECT } from '../src/sim/pool.js'
+import { createPool, step, byId, INSPECT, act } from '../src/sim/pool.js'
 import { delta } from '../src/sim/math.js'
+
+test('same-species shells keep their own glaze and physical notch through a detail change', () => {
+  const p = createPool(),
+    models = createShells({})
+  const item = act(p, { type: 'offer', id: 'crab-1', style: 'chipped' })
+  const check = () => {
+    const whole = models.models.get('shell-1')
+    const worn = models.models.get(item.id)
+    assert.notEqual(whole.material.uniforms.phase.value, worn.material.uniforms.phase.value)
+    const { columns, rim } = worn.geometry.userData
+    const j = rim + Math.round(0.23 * columns)
+    assert.ok(whole.geometry.attributes.position.getZ(j) - worn.geometry.attributes.position.getZ(j) > 0.07)
+    return worn.material
+  }
+  models.update(p)
+  const original = check()
+  models.update(p, { position: new Vector3(0, 20, 0) })
+  assert.equal(check(), original)
+  models.update(p)
+  assert.equal(check(), original)
+})
 
 test('both pincers stay on the turning shell lip without snapping across the mouth', () => {
   const p = createPool()
