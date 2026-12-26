@@ -73,14 +73,15 @@ async function start() {
     replay: null,
     hasReplay: history.has,
     relay: history.relay,
+    sequence: history.sequence,
     review(id, chain = false) {
       if (!history.has(id)) return
       Object.assign(live, { debt: this.debt, rate: this.rate, paused: this.paused })
-      this.startClip(chain ? history.relay(id) : [id], 0)
+      this.startClip(chain ? history.relay(id) : history.sequence(id), 0, chain)
     },
-    startClip(ids, index) {
+    startClip(ids, index, relay) {
       const id = ids[index]
-      const replay = history.open(id, ids.length > 1)
+      const replay = history.open(id, relay, ids[index + 1])
       replay.ids = ids
       replay.index = index
       const rate = index ? this.rate : 1
@@ -150,7 +151,7 @@ async function start() {
         player.debt -= STEP
         if (replay && pool.tick === replay.end) {
           if (replay.index + 1 < replay.ids.length) {
-            player.startClip(replay.ids, replay.index + 1)
+            player.startClip(replay.ids, replay.index + 1, replay.relay)
             ui.sync()
             return requestAnimationFrame(animate)
           }

@@ -146,6 +146,7 @@ test('a heavy shell is tried on, walked in and returned through a second physica
   clip.seek(Infinity)
   assert.equal(clip.pool.crabs[0].shell, old.id)
   assert.equal(clip.pool.crabs[0].returned, true)
+  assert.deepEqual(history.sequence(c.id), [c.id])
 })
 
 test('a different crab keeps the thick shell and a disturbed trial cannot steal back an old shell', () => {

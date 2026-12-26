@@ -333,7 +333,7 @@ export function createPanel(player) {
       replay.index > 0 &&
       replay.index === replay.ids.length - 1
     ) {
-      player.startClip(replay.ids, 0)
+      player.startClip(replay.ids, 0, replay.relay)
       if (sound) playAudio()
       return
     }
@@ -549,7 +549,11 @@ export function createPanel(player) {
       player.hasReplay(reviewId)
     const chain = ready && c.shell && player.relay(c.id).length > 1
     if (ready) {
-      const label = reviewId.startsWith('shell-') ? '回看试壳' : '回看换壳'
+      const label = reviewId.startsWith('shell-')
+        ? '回看试壳'
+        : player.sequence(reviewId).length > 1
+          ? '回看选壳'
+          : '回看换壳'
       control('review').title = label
       control('review').setAttribute('aria-label', label)
       write(control('review').querySelector('span'), label)
@@ -561,7 +565,7 @@ export function createPanel(player) {
       write(
         $('#review > span'),
         replay.ids.length > 1
-          ? '接力 ' + (replay.index + 1) + ' / ' + replay.ids.length
+          ? (replay.relay ? '接力 ' : '选壳 ') + (replay.index + 1) + ' / ' + replay.ids.length
           : replay.declined
             ? '试壳回放'
             : '换壳回放',

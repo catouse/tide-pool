@@ -1,11 +1,11 @@
-import { act, step } from './pool.js'
+import { act, byId, PERIOD, step, STEP } from './pool.js'
 import { clamp } from './math.js'
 
 function copy({ random, inputs, ...state }) {
   return { ...structuredClone(state), random: random.copy(), inputs: [] }
 }
 
-// Keep just the start of each inspection and the inputs up to the swap.
+// Keep just the start of each inspection and its position in the input log.
 // An interrupted attempt must not replace an earlier successful exchange.
 export function exchanges(live) {
   const pending = new Map()
@@ -34,50 +34,69 @@ export function exchanges(live) {
       }
       const attempt = pending.get(c.id)
       if (attempt && (c.state === 'settle' || c.state === 'decline')) {
-        const clip = {
-          subject: c.id,
-          start: attempt.start,
-          inputs: live.inputs.slice(attempt.index),
-          end: live.tick,
-        }
+        const clip = { ...attempt, subject: c.id, end: live.tick }
         if (c.state === 'decline') {
           // The empty shell owns this clip. Keep the crab's last successful
           // exchange available independently, even after a refusal.
           saved.set(c.declined, clip)
         } else {
-          clip.freed = c.previousShell
-          clip.took = c.shell
           saved.set(c.id, clip)
-          if (!c.returned) link(c.id, clip)
+          if (!c.returned) {
+            clip.freed = c.previousShell
+            clip.took = c.shell
+            link(c.id, clip)
+          }
         }
       }
       pending.delete(c.id)
     }
   }
 
-  function open(id, relay = false) {
-    const clip = (relay ? chain : saved).get(id)
+  // Only pair two decisions about the same vacancy. A previous owner or
+  // an old rejection from a different tide does not belong to this story.
+  function sequence(id) {
+    const clip = saved.get(id)
+    if (!clip) return []
+    const prior = saved.get(clip.took)
+    if (
+      prior &&
+      prior.subject !== id &&
+      prior.end < clip.start.tick &&
+      clip.start.tick - prior.end <= PERIOD / STEP &&
+      byId(clip.start, clip.took).rejected?.includes(prior.subject)
+    )
+      return [clip.took, id]
+    return [id]
+  }
+
+  function open(id, relay = false, nextId) {
+    const source = relay ? chain : saved
+    const clip = source.get(id)
     if (!clip) return null
-    const { start, inputs, end, subject } = clip
+    const { start, subject } = clip
+    // Keep the decision visible before a cut, using the real moments that
+    // followed it. Never play into the next inspection or past the live tick.
+    const cut = source.get(nextId)?.start.tick ?? clip.end
+    const end = Math.max(clip.end, Math.min(cut, clip.end + Math.round(1.5 / STEP)))
     const pool = copy(start)
-    let index = 0
+    let index = clip.index
     function next() {
       if (pool.tick >= end) return
-      while (inputs[index]?.tick === pool.tick) act(pool, inputs[index++])
+      while (live.inputs[index]?.tick === pool.tick) act(pool, live.inputs[index++])
       step(pool)
     }
     function seek(offset) {
       const tick = clamp(start.tick + Math.round(offset), start.tick, end)
       if (tick < pool.tick) {
         Object.assign(pool, copy(start))
-        index = 0
+        index = clip.index
       }
       while (pool.tick < tick) next()
     }
-    return { pool, next, seek, start: start.tick, end, subject, declined: id !== subject }
+    return { pool, next, seek, start: start.tick, end, subject, relay, declined: id !== subject }
   }
   function relay(id) {
     return chain.has(id) ? [...chain.keys()] : saved.has(id) ? [id] : []
   }
-  return { advance, open, relay, has: (id) => saved.has(id) }
+  return { advance, open, relay, sequence, has: (id) => saved.has(id) }
 }
