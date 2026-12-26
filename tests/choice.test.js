@@ -113,6 +113,25 @@ test('a familiar shell in deep water can be tried, kept or returned without a ne
   assert.deepEqual(replay.pool.crabs[0], back.c)
 })
 
+test('the same light offering is worth carrying after walking over exposed sand', () => {
+  function offerAt(tick) {
+    const p = advanceSteps(createPool(27), tick)
+    const c = p.crabs[0]
+    assert.equal(c.shell, 'shell-4')
+    const light = act(p, { type: 'offer', style: 'light', id: c.id })
+    assert.ok(light)
+    for (let i = 0; i < 850 && c.state !== 'settle' && c.state !== 'decline'; i++) step(p)
+    return { c, light }
+  }
+  const early = offerAt(700)
+  const low = offerAt(6670)
+  assert.equal(early.light.size, low.light.size)
+  assert.equal(early.c.reason, 'keep')
+  assert.equal(early.light.owner, null)
+  assert.equal(low.c.preference, 'sand')
+  assert.equal(low.light.owner, low.c.id)
+})
+
 test('the smallest crab turns down a heavy spire but accepts a light shell', () => {
   const a = offer('heavy', 2),
     b = offer('light', 2)
