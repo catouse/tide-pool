@@ -372,6 +372,7 @@ export function createOcean(canvas) {
     shadowPass: { value: false },
     sun: { value: sun },
     spineShade: { value: new Float32Array(3 * urchins.length) },
+    walkers: { value: [new Vector4(), new Vector4(), new Vector4()] },
     sunPV: { value: new Matrix4() },
     water: { value: 0 },
     basins: { value: basins.map((b) => new Vector4(b.x, b.z, 1 / b.w, 1 / b.d)) },
@@ -436,6 +437,16 @@ export function createOcean(canvas) {
     shared.day.value = p.day
     shared.warmth.value = 4 * p.day * (1 - p.day)
     shared.time.value = p.time
+    for (let i = 0; i < p.crabs.length; i++) {
+      const c = p.crabs[i]
+      const d = (0.13 - c.tuck * 0.14) * c.size
+      shared.walkers.value[i].set(
+        c.x + d * Math.sin(c.yaw),
+        c.y + 0.035 * c.size,
+        c.z + d * Math.cos(c.yaw),
+        1 / c.size,
+      )
+    }
     uniforms.finger.value.set(press?.x ?? 0, press?.z ?? 0, press?.age ?? -1)
     uniforms.flow.value = clamp((p.surge || 0) * 540, -1, 1)
     uniforms.ringCount.value = p.ripples.length

@@ -42,6 +42,9 @@ const vertex = /* glsl */ `
     uniform vec4 crowns[${urchins.length}];
     uniform vec3 spineShade[${urchins.length}];
   #endif
+  #ifdef FRONDS
+    uniform vec4 walkers[3];
+  #endif
   void main() {
     vec3 p = position;
     #ifdef SHOAL
@@ -98,6 +101,18 @@ const vertex = /* glsl */ `
       P.xz += .24 * current * sway * immersed;
       P.y -= .08*min(1.2,length(current))*sway*immersed;
       P.y -= sway * (1. - immersed) * .21;
+      // The carapace presses soft blades flat and parts their free ends.
+      // Leave the holdfasts pinned and the high canopy undisturbed.
+      for (int i=0; i<3; i++) {
+        vec3 gap = (P - walkers[i].xyz) * walkers[i].w;
+        float overlap = 1. - smoothstep(.115, .53, dot(gap.xz,gap.xz));
+        if (overlap > 0. && gap.y > 0.) {
+          float press = overlap * smoothstep(0.,.19,UV.y) * (1.-smoothstep(1.,1.43,gap.y));
+          P.y -= press * min(.62, P.y - walkers[i].y);
+          P.xz += .27 * press * gap.xz;
+          N = normalize(mix(N,vec3(0.,sign(N.y),0.),.66*press));
+        }
+      }
     #endif
     gl_Position = projectionMatrix * viewMatrix * vec4(P,1.);
   }

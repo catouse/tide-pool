@@ -25,8 +25,8 @@ function partition(mesh) {
   }
   const tiles = cells.filter((t) => t.count)
   let start = 0
-  // Maximum current plus sway in the FRONDS vertex shader.
-  const sway = material.defines?.FRONDS ? new Vector3(0.57, 0.21, 0.49) : mesh.userData.excursion
+  // Include the free ends of blades bent by both water and passing crabs.
+  const sway = material.defines?.FRONDS ? new Vector3(0.72, 0.84, 0.64) : mesh.userData.excursion
   if (sway) geometry.boundingSphere.radius += sway.length()
   for (const tile of tiles) {
     if (sway) tile.box.expandByVector(sway)
