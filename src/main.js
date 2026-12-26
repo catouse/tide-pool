@@ -1,3 +1,4 @@
+import { coastVisibility } from './scene/coast.js'
 import { contacts } from './scene/contact.js'
 import { createAnimals } from './scene/animals.js'
 import { createReef } from './scene/reef.js'
@@ -58,7 +59,9 @@ async function start() {
   const shells = createShells(ocean.shared)
   const crabs = createCrabs(view, mat, ocean.shared)
   const animals = createAnimals(view, mat)
-  ocean.scene.add(animals.root, createShore(mat), reef.root, shells.root, crabs.root)
+  const shore = createShore(mat)
+  ocean.scene.add(animals.root, shore, reef.root, shells.root, crabs.root)
+  ocean.scene.onBeforeRender = coastVisibility(shore, reef.root)
   const grounding = contacts(view, ocean.shared)
   ocean.scene.add(grounding.mesh)
 
