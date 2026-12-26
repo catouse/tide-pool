@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Vector3 } from 'three'
 import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
-import { byId, EXCHANGE } from '../sim/pool.js'
+import { byId, EXCHANGE, groomingStart } from '../sim/pool.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
 import { ledges } from '../sim/runoff.js'
 
@@ -104,10 +104,13 @@ export class Lens {
   // Pick a side once, when the subject or the intended shell changes.
   // Check sight lines to both the crab and the shell at its landing point.
   clearAngle(direction, c, shell) {
+    // Look across the small claw when a long rest leaves time for grooming.
+    const start = groomingStart(c)
+    const side = c.groom || (Number.isFinite(start) && c.elapsed < start) ? 1 : -1
     const offsets = shell
       ? [-1.69, -1.38, -1.91, 1.55, 1.87, 1.27]
       : c.shell
-        ? [-0.72, 0.72, 0, -1.38, 1.38]
+        ? [side * 0.72, -side * 0.72, 0, side * 1.38, -side * 1.38]
         : c.species === 'snail'
           ? [-1.09, 1.09, -0.52, 0.52, 0]
           : [-0.41, 0.41, 0]

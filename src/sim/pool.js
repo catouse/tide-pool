@@ -1192,6 +1192,10 @@ function updateCrab(p, c) {
   }
 }
 
+export function groomingStart(c) {
+  return c.state === 'rest' && c.wait > 7.1 ? 4.62 + 0.35 * (c.wait - 7.1) : Infinity
+}
+
 // Leave the first part of a rest free for sifting (twice at night), and
 // the last glance for noticing a shell. Reuse the individual rest duration
 // instead of advancing the random stream for a cosmetic decision.
@@ -1200,8 +1204,8 @@ function groom(p, c) {
   if (c.groom) {
     if (!quiet) c.groom.until = Math.min(c.groom.until, p.time + 0.2)
     if (p.time >= c.groom.until) c.groom = null
-  } else if (quiet && c.wait > 7.1) {
-    const start = 4.62 + 0.35 * (c.wait - 7.1)
+  } else if (quiet) {
+    const start = groomingStart(c)
     if (c.elapsed < start || c.elapsed - STEP >= start) return
     const part = ['eye', 'antenna', 'rim'][(Math.floor(c.wait * 5) + c.profile) % 3]
     c.groom = { part, start: p.time, until: p.time + 2 }

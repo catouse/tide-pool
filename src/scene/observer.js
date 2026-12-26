@@ -1,4 +1,4 @@
-import { byId } from '../sim/pool.js'
+import { byId, groomingStart } from '../sim/pool.js'
 import { ANEMONE_BITE_INTERVAL, feedingTimeLeft, withinReach } from '../sim/food.js'
 import { currentAt } from '../sim/current.js'
 import { surface } from '../sim/habitat.js'
@@ -155,12 +155,19 @@ export class Observer {
         ['forage', 'feed', 'inspect', 'exchange', 'trial'].includes(choice?.state))
     const hold = this.reduced ? 8 : best >= 72 ? 3.6 : best > 67 ? 4.12 : 5.6
     if (locked || choice === subject || (!redirect && (lens.flight || this.age < hold))) return
+    if (subject?.groom && best < 72) return
     if (subject?.species === 'snail' && this.age < 16 && best < 68) return
     if (!choice) {
       if (!subject && p.time < 1.5) return
       if ((subject && this.age < 12) || (!subject && this.age < 7.5)) return
       if (!subject) {
+        // Let the sun cross the sand during an unhurried establishing shot.
+        if (p.hour >= 5.95 && p.hour < 7.15) return
         const snail = p.snails.find((s) => s.active > 0.68)
+        const resting = p.crabs.find((c) => {
+          const until = groomingStart(c) - c.elapsed
+          return c.id !== this.last && Number.isFinite(until) && until > 2.6 * rate && c.tuck < 0.05
+        })
         const stills = [
           p.crabs.find((c) => c.state === 'walk'),
           p.fish[2],
@@ -168,6 +175,7 @@ export class Observer {
           snail,
         ].filter((o) => o && o.id !== this.last)
         if (snail && snail.id !== this.last && p.trend < 0 && p.level < 0.75) choice = snail
+        else if (resting) choice = resting
         else if (stills.length) choice = stills[this.quiet++ % stills.length]
       }
     }

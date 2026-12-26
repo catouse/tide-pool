@@ -121,6 +121,23 @@ test('a watcher enters the background, the camera anticipates a catch and linger
   assert.ok(drip && grazing > 12 / STEP)
 })
 
+test('early sun crosses the wide shot before the camera settles on a grooming crab', () => {
+  const { p, frame, lens } = setup()
+  advanceSteps(p, 15192)
+  const c = p.crabs[1]
+  let seen = 0
+  while (p.tick < 15960) {
+    frame()
+    if (p.hour < 7.15) assert.equal(lens.follow, null)
+    if (!c.groom) continue
+    assert.equal(c.groom.part, 'antenna')
+    assert.equal(lens.follow, c.id)
+    assert.equal(lens.flight, null)
+    seen++
+  }
+  assert.ok(seen > 110)
+})
+
 test('tenfold time does not accelerate camera travel or carry it underground', () => {
   const { frame, lens } = setup(false, 390, 844)
   const position = lens.camera.position.clone()
