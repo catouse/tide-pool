@@ -1,10 +1,11 @@
 import { Color, Group, Matrix4, Quaternion, Vector3 } from 'three'
-import { randomStream, TAU, smooth, mix, clamp } from '../sim/math.js'
+import { randomStream, TAU, smooth, mix, clamp, bearing, delta, distance } from '../sim/math.js'
 import { bed } from '../sim/habitat.js'
-import { EXCHANGE, INSPECT } from '../sim/pool.js'
+import { EXCHANGE, INSPECT, byId } from '../sim/pool.js'
 import { Instances, Patch } from './geometry.js'
 import { localWater, material } from './materials.js'
 import { shellContact } from './shells.js'
+import { antenna } from './antenna.js'
 
 const palette = [
   [0xd2370d, 0xf35216, 0x8a210b, 0xff742d, 0xfad998],
@@ -66,6 +67,7 @@ function carapace(mat, skin, colors, rng) {
   const g = new Group(),
     shell = new Patch(),
     stalks = [],
+    palps = [],
     detail = new Patch()
   shell.oval(0, 0.004, -0.012, 0.164, 0.114, 0.197, red, 28, 16)
   shell.oval(0, 0.028, 0.069, 0.151, 0.099, 0.131, orange, 22, 14)
@@ -93,13 +95,15 @@ function carapace(mat, skin, colors, rng) {
     )
     eyes.oval(0.099 * s, 0.19, 0.217, 0.033, 0.036, 0.032, 0x1e130c, 20, 13)
     const eye = eyes.mesh(mat.gloss)
+    eye.name = s < 0 ? 'left-eye' : 'right-eye'
     eye.position.set(0.076 * s, 0.042, 0.145)
     eye.geometry.translate(-eye.position.x, -eye.position.y, -eye.position.z)
     stalks.push(eye)
     g.add(eye)
+    const brush = new Patch()
     for (let i = 0; i < 7; i++) {
       const x = s * (0.013 + i * 0.008)
-      detail.tube(
+      brush.tube(
         [
           [x, -0.036, 0.166, 0.009, rust],
           [x * 1.37, -0.02, 0.207, 0.007, orange],
@@ -108,6 +112,12 @@ function carapace(mat, skin, colors, rng) {
         5,
       )
     }
+    const palp = brush.mesh(mat.soft)
+    palp.position.set(0.035 * s, -0.036, 0.166)
+    palp.geometry.translate(-palp.position.x, -palp.position.y, -palp.position.z)
+    palp.name = s < 0 ? 'left-palp' : 'right-palp'
+    g.add(palp)
+    palps.push(palp)
     for (let i = 0; i < 40; i++) {
       const a = rng() * Math.PI,
         b = rng() * Math.PI * 0.48,
@@ -118,7 +128,7 @@ function carapace(mat, skin, colors, rng) {
     }
   }
   g.add(shell.mesh(skin), detail.mesh(mat.soft))
-  return { face: g, stalks }
+  return { face: g, stalks, palps }
 }
 
 function abdomen(mat, colors) {
@@ -152,6 +162,7 @@ function abdomen(mat, colors) {
 
 function feeler(side, mat, color, small) {
   const p = new Patch()
+  const stations = []
   if (small) {
     p.tube(
       [
@@ -171,9 +182,8 @@ function feeler(side, mat, color, small) {
       6,
     )
   } else {
-    const stations = []
-    for (let i = 0; i <= 12; i++) {
-      const t = i / 12
+    for (let i = 0; i <= 18; i++) {
+      const t = i / 18
       stations.push([
         side * (0.19 * t + 0.082 * Math.sin(t * 2.3)),
         0.08 * Math.sin(t * 3.2) + 0.038 * t,
@@ -186,7 +196,8 @@ function feeler(side, mat, color, small) {
   }
   const mesh = p.mesh(mat.soft)
   mesh.position.set(side * (small ? 0.037 : 0.113), small ? 0.046 : 0.024, small ? 0.185 : 0.126)
-  return mesh
+  if (!small) mesh.name = side < 0 ? 'left-antenna' : 'right-antenna'
+  return { mesh, flex: small ? null : antenna(mesh, stations, side) }
 }
 
 function claw(side, skin, colors, rng) {
@@ -342,7 +353,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     [red, orange, deep, rust, cream] = colors
   const rng = randomStream(1326 + index)
   const root = new Group()
-  const { face, stalks } = carapace(mat, skin, colors, rng)
+  const { face, stalks, palps } = carapace(mat, skin, colors, rng)
   const tail = abdomen(mat, colors)
   const limbs = new Instances(geo, skin, 30)
   const joints = new Instances(hinge.shape, hinge.mat, 16)
@@ -357,7 +368,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     for (const small of [true, false]) {
       const a = feeler(s, mat, orange, small)
       feelers.push(a)
-      face.add(a)
+      face.add(a.mesh)
     }
   }
   root.add(face, tail, limbs, joints, tips)
@@ -380,7 +391,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
   const relative = new Matrix4(),
     contact = new Vector3(),
     tip = new Vector3()
-  function animate(c, time, shell) {
+  function animate(c, pool, shell) {
+    const time = pool.time
     const sn = Math.sin(c.yaw),
       cs = Math.cos(c.yaw)
     const tucked = c.tuck
@@ -407,25 +419,38 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     tail.scale.z = 0.79 + exposed * 0.32
     tail.rotation.y = exposed * 0.31
     tail.rotation.x = 0.065 * Math.sin(pulse * 2.12) * exposed
+    const disturbance = pool.ripples.at(-1)
+    const nearby = disturbance && time - disturbance.time < 1.5 && distance(c, disturbance) < 2.1
+    const interest = byId(pool, c.target || c.watching) || (nearby ? disturbance : null)
+    const aiming = interest && c.state !== 'exchange' ? smooth(0, 0.4, c.elapsed) * (1 - tucked) : 0
+    const glance = aiming ? clamp(delta(c.yaw, bearing(c, interest)), -1, 1) * aiming : 0
     for (let i = 0; i < stalks.length; i++) {
       const side = i ? 1 : -1
-      const scan = Math.sin(pulse * 1.48 + i) * 0.11 + Math.sin(time * 1.73 + i * 3) * 0.12
+      const pause = smooth(0.17, 0.77, Math.sin(pulse * 0.82 + i * 3.1))
+      const scan =
+        (0.18 * Math.sin(time * (i ? 2.3 : 2.84) + i * 2.9) + 0.083 * Math.sin(time * 5.12 + side)) *
+        (0.21 + 0.79 * pause) *
+        (1 - 0.61 * aiming)
       stalks[i].rotation.set(
-        0.13 * inspect + scan * 0.36 - tucked * 0.81,
-        scan,
-        side * (0.16 * inspect - scan * 0.21),
+        0.16 * inspect + scan * 0.64 - tucked * 0.81 + 0.047 * pause,
+        scan + glance * 0.63,
+        side * (0.16 * inspect - scan * 0.4) - glance * 0.23,
       )
+      const pluck = Math.sin(time * 16.8 + side * 1.26 + 2.3 * Math.sin(pulse)) * (0.54 + 0.46 * pause)
+      palps[i].rotation.set(0.18 * pluck, side * (0.16 * pluck - 0.11), 0.12 * side * pluck)
     }
     for (let i = 0; i < feelers.length; i++) {
+      const { mesh, flex } = feelers[i]
       const s = i < 2 ? -1 : 1
       const scan = Math.sin(time * (i % 2 ? 2.68 : 6.3) + i * 2.6)
-      feelers[i].rotation.set(
+      mesh.rotation.set(
         (i % 2 ? 0.13 : -0.16) + 0.12 * scan + 0.24 * inspect,
-        s * (0.115 + 0.2 * scan + 0.095 * Math.sin(time * 3.2 + i) - 0.275 * inspect),
+        s * (0.115 + 0.2 * scan + 0.095 * Math.sin(time * 3.2 + i) - 0.275 * inspect) + glance * 0.24,
         -0.16 * s,
         'YXZ',
       )
-      feelers[i].scale.z = 1 - 0.78 * tucked
+      mesh.scale.z = 1 - 0.78 * tucked
+      if (flex) flex(pool, c)
     }
     limbs.count = joints.count = tips.count = 0
     for (let i = 0; i < 4; i++) {
@@ -514,7 +539,7 @@ export function createCrabs(pool, mat, shared) {
   return {
     root,
     update(p, shells) {
-      p.crabs.forEach((c, i) => crabs[i].animate(c, p.time, shells.get(c.target)))
+      p.crabs.forEach((c, i) => crabs[i].animate(c, p, shells.get(c.target)))
     },
   }
 }

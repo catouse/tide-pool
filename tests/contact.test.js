@@ -5,6 +5,8 @@ import { createCrabs } from '../src/scene/crabs.js'
 import { createShells } from '../src/scene/shells.js'
 import { createPool, step, byId, INSPECT, act } from '../src/sim/pool.js'
 import { delta } from '../src/sim/math.js'
+import { surface } from '../src/sim/habitat.js'
+import { exchanges } from '../src/sim/replay.js'
 
 test('same-species shells keep their own glaze and physical notch through a detail change', () => {
   const p = createPool(),
@@ -63,4 +65,53 @@ test('both pincers stay on the turning shell lip without snapping across the mou
     }
   }
   assert.equal(checked.size, 4)
+})
+
+test('antennae slide around the lip, stay above the bed and bend the same way on rewind', () => {
+  const p = createPool(),
+    history = exchanges(p)
+  for (let i = 0; i < 700; i++) history.advance()
+  const clip = history.open('crab-1'),
+    live = clip.pool,
+    basic = new MeshBasicMaterial()
+  const shells = createShells({}),
+    crabs = createCrabs(live, { gloss: basic, soft: basic, matte: basic }, {})
+  const first = crabs.root.children[0],
+    right = first.getObjectByName('right-antenna')
+  function pose(tick) {
+    clip.seek(tick)
+    shells.update(live)
+    crabs.update(live, shells.models)
+    first.updateMatrixWorld(true)
+    return right.geometry.attributes.position.array.slice()
+  }
+  const initial = pose(48)
+  let nearest = Infinity
+  for (let t = 0; t < 216; t += 3) {
+    pose(t)
+    const target = byId(live, live.crabs[0].target)
+    for (const side of ['left', 'right']) {
+      const mesh = first.getObjectByName(side + '-antenna'),
+        positions = mesh.geometry.attributes.position
+      const at = new Vector3(),
+        seg = new Vector3(),
+        prev = new Vector3()
+      for (let i = 0; i < positions.count; i += 6) {
+        at.set(0, 0, 0)
+        for (let j = 0; j < 6; j++) at.add(seg.fromBufferAttribute(positions, i + j))
+        at.divideScalar(6).applyMatrix4(mesh.matrixWorld)
+        assert.ok(at.y >= surface(at.x, at.z))
+        if (i) assert.ok(at.distanceTo(prev) < 0.06)
+        nearest = Math.min(nearest, at.distanceTo(target) / target.size)
+        prev.copy(at)
+      }
+    }
+  }
+  assert.ok(nearest >= 0.3 && nearest < 0.41)
+  assert.notDeepEqual(pose(128), initial)
+  assert.deepEqual(pose(48), initial)
+  assert.notEqual(first.getObjectByName('left-eye').rotation.y, first.getObjectByName('right-eye').rotation.y)
+  const before = first.getObjectByName('left-palp').rotation.x
+  pose(56)
+  assert.notEqual(before, first.getObjectByName('left-palp').rotation.x)
 })
