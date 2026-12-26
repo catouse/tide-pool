@@ -4,6 +4,7 @@ import { material } from './materials.js'
 import { bed } from '../sim/habitat.js'
 import { MAX_SHELLS, MAX_TRACKS } from '../sim/pool.js'
 import { clamp } from '../sim/math.js'
+import { suspendedSand } from './silt.js'
 
 // Soft ambient contact under a shell complements its sharper sun shadow.
 // Drape the footprint over the same sloping sand as the walkers.
@@ -60,7 +61,9 @@ export function contacts(pool, shared) {
   )
   mesh.frustumCulled = false
   mesh.layers.set(1)
-  const drop = material(shared, `
+  const drop = material(
+    shared,
+    `
     void main() {
       vec3 n = normalize(N), v = normalize(cameraPosition - P);
       float edge = pow(max(0.,1.-dot(n,v)),1.6);
@@ -68,13 +71,15 @@ export function contacts(pool, shared) {
       vec3 sky = mix(vec3(.03,.17,.21),vec3(.91,.99,1.),smoothstep(-.2,.6,n.y));
       gl_FragColor = vec4(mix(sky,vec3(1.),glint)*(.48+.52*day), .19+.66*edge+.74*glint);
     }
-  `)
+  `,
+  )
   drop.side = FrontSide
   drop.transparent = true
   drop.depthWrite = false
   const drops = new Instances(new SphereGeometry(1, 9, 6), drop, 6 * 14)
   drops.layers.set(1)
-  mesh.add(drops)
+  const silt = suspendedSand(shared)
+  mesh.add(drops, silt.mesh)
   let index = 0
   function draw(x, z, r, strength) {
     for (const q of kernel) {
@@ -86,17 +91,22 @@ export function contacts(pool, shared) {
   }
   function track(mark, day) {
     const { x, y, z, size, yaw, life } = mark
-    const sn = Math.sin(yaw), cs = Math.cos(yaw)
-    const dx = (bed(x + 0.03, z) - y) / 0.03, dz = (bed(x, z + 0.03) - y) / 0.03
-    const strength = Math.sqrt(life) * (0.19 + 0.21 * day)
+    const sn = Math.sin(yaw),
+      cs = Math.cos(yaw)
+    const dx = (bed(x + 0.03, z) - y) / 0.03,
+      dz = (bed(x, z + 0.03) - y) / 0.03
+    const strength = Math.sqrt(life) * (0.19 + 0.21 * day) * (mark.drag ? 0.54 : 1)
+    const w = mark.drag ? 0.092 : 0.038,
+      h = mark.drag ? 0.135 : 0.068
     for (const q of kernel) {
-      const u = (q.x * cs * 0.038 + q.z * sn * 0.068) * size
-      const v = (q.z * cs * 0.068 - q.x * sn * 0.038) * size
+      const u = (q.x * cs * w + q.z * sn * h) * size
+      const v = (q.z * cs * h - q.x * sn * w) * size
       positions.setXYZ(index, x + u, y + 0.006 + u * dx + v * dz, z + v)
       opacity.setX(index++, q.mark * strength)
     }
   }
   function update(p) {
+    silt.update(p)
     // Each impact throws a few droplets. Derive their flight from the
     // simulation clock so they also freeze and reverse when scrubbing.
     drops.count = 0
@@ -111,8 +121,14 @@ export function contacts(pool, shared) {
         const d = (hit.strength > 1 ? 0.24 : 0.036) + t * (0.81 + 0.52 * Math.cos(i * 2.1))
         const w = (0.01 + 0.006 * Math.sin(i * 3.6)) * hit.strength
         drops.place(
-          hit.x + Math.sin(a) * d, p.level + h, hit.z + Math.cos(a) * d,
-          w, w * (1 + 0.41 * Math.abs(vy - 11.2 * t)), w, 0, 0xffffff,
+          hit.x + Math.sin(a) * d,
+          p.level + h,
+          hit.z + Math.cos(a) * d,
+          w,
+          w * (1 + 0.41 * Math.abs(vy - 11.2 * t)),
+          w,
+          0,
+          0xffffff,
         )
       }
     }

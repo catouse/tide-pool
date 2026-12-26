@@ -49,6 +49,10 @@ export function stroke(p, { x, z, dx, dz }) {
   return true
 }
 
+export function waveFront(p, x) {
+  return ((p.time - p.breaker.start) * 2.22 - 6.5 - x * 0.42 - 0.055 * x * x) / 0.91
+}
+
 function sample(p, cell, x, z, out) {
   const wet = smooth(-0.03, 0.1, p.level - cell.h)
   // A crest enters through the north inlet, fans out over the sand and
@@ -56,7 +60,7 @@ function sample(p, cell, x, z, out) {
   let crest = 0,
     back = 0
   if (p.breaker) {
-    const d = 6.5 + x * 0.42 + z * 0.91 + 0.055 * x * x - (p.time - p.breaker.start) * 2.22
+    const d = (z - waveFront(p, x)) * 0.91
     crest = 1 - smooth(0.03, 1.15, Math.abs(d))
     back = 1 - smooth(0, 2.55, Math.abs(d + 2.38))
   }

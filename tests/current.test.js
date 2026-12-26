@@ -4,6 +4,7 @@ import { createPool, act, advanceSteps, byId, step } from '../src/sim/pool.js'
 import { currentAt, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
 import { distance } from '../src/sim/math.js'
 import { bed } from '../src/sim/habitat.js'
+import { MAX_PLUMES } from '../src/sim/silt.js'
 
 test('a chosen shell drifts until contact, then a directed wash cannot pull it through the claws', () => {
   const p = advanceSteps(createPool(), 130),
@@ -70,4 +71,20 @@ test('a hand sweep cannot wedge a loose shell under the body when the crab withd
     assert.ok(distance(worn, s) > 0.3 * (s.size + worn.size))
   }
   assert.ok(distance(c, s) < 0.72)
+})
+
+test('sand is raised under water, advected, bounded and redeposited', () => {
+  const p = createPool()
+  for (let i = 0; i < 80; i++) act(p, { type: 'splash', x: -0.44, z: -0.54 })
+  assert.equal(p.silt.length, MAX_PLUMES)
+  const puff = p.silt[0],
+    before = { ...puff }
+  act(p, { type: 'stroke', x: puff.x, z: puff.z, dx: 0.29, dz: 0.05 })
+  advanceSteps(p, 35)
+  assert.ok(puff.x > before.x + 0.05)
+  assert.ok(puff.y > bed(puff.x, puff.z))
+  advanceSteps(p, 130)
+  assert.ok(!p.silt.includes(puff))
+  for (const s of p.silt) assert.ok(s.y <= p.level)
+  assert.ok(p.tracks.some(t => t.drag))
 })

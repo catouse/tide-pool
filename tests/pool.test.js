@@ -293,8 +293,8 @@ test('display poses interpolate the short arc, follow stable IDs, and cannot mov
 
 test('a foot leaves one print on landing, and water washes it out faster than air', () => {
   const p = createPool()
-  while (!p.tracks.length && p.tick < 200) step(p)
-  const first = p.tracks[0]
+  while (!p.tracks.some(mark=>!mark.drag) && p.tick < 200) step(p)
+  const first = p.tracks.find(mark=>!mark.drag)
   assert.ok(first)
   assert.equal(first.time, p.time)
   const foot = p.crabs.flatMap((c) => c.feet).find((f) => f.x === first.x && f.z === first.z)

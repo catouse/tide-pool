@@ -324,6 +324,7 @@ export function createOcean(canvas) {
   const currents = new DataTexture(new Uint8Array(WIDTH * HEIGHT * 4), WIDTH, HEIGHT)
   currents.magFilter = currents.minFilter = LinearFilter
   const shared = {
+    screenHeight: { value: 1 },
     currentMap: { value: currents },
     grain: { value: waves() },
     shadowMapSun: { value: shadow.depthTexture },
@@ -436,6 +437,7 @@ export function createOcean(canvas) {
     if (w === color.width && h === color.height) return
     renderer.setSize(w, h, false)
     color.setSize(w, h)
+    shared.screenHeight.value = h
     uniforms.pixel.value.set(1 / w, 1 / h)
   }
   return { renderer, scene, shared, draw, resize }

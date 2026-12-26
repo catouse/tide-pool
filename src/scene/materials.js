@@ -129,6 +129,10 @@ const sand = /* glsl */ `
     float wet = 1. - smoothstep(damp-.06,damp+.084,height);
     float shore = smoothstep(water-.063,water+.052,P.y);
     float film = wet*shore*(1.-smoothstep(.016,.33,height-water));
+    // Narrow streaks of coarser grains on the draining side of the bank.
+    float wash = dot(p,vec2(.84,-.54))+.153*field(p*.69);
+    float furrows=field(vec2(wash*3.14,p.y*.48));
+    base *= 1. + wet*shore*.39*(furrows-.5)*smoothstep(.27,.83,mixin+.15);
     base *= mix(vec3(1.05,1.015,.94),vec3(.72,.73,.72),wet*shore);
     n = normalize(mix(n,vec3(0.,1.,0.),film*.56));
     vec3 light = shade(base * base, n, mix(48.,137.,film), .025 + wet*shore*.09 + .44*film, .48+.52*C.r);

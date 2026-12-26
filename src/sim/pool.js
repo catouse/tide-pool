@@ -2,6 +2,7 @@ import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU 
 import { bed, clearOfRocks, surface } from './habitat.js'
 import { offerings, assess, load, unwieldy } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
+import { scour, settle } from './silt.js'
 
 export const STEP = 1 / 60
 export const PERIOD = 144
@@ -76,6 +77,7 @@ export function createPool(seed = 27) {
     crabs: [],
     ripples: [],
     tracks: [],
+    silt: [],
     events: [],
     inputs: [],
     ...makeCurrent(seed),
@@ -173,7 +175,10 @@ function ripple(p, x, z, strength) {
 // and cannot be cancelled halfway, when the soft abdomen is already out of the shell.
 function disturb(p, x, z) {
   const pt = { x, z }
-  if (surface(x, z) < p.level) ripple(p, x, z, 1)
+  if (surface(x, z) < p.level) {
+    ripple(p, x, z, 1)
+    scour(p, x, z, 0.62)
+  }
   for (const c of p.crabs) {
     if (distance(c, pt) > 1.23 || c.state === 'exchange') continue
     log(p, 'startle', c, byId(p, c.target))
@@ -281,7 +286,10 @@ export function act(p, input) {
   else if (input.type === 'stroke') {
     result = stroke(p, input)
     const last = p.ripples.at(-1)
-    if (result && (!last || p.time - last.time > 0.13)) ripple(p, input.x, input.z, 0.47)
+    if (result && (!last || p.time - last.time > 0.13)) {
+      ripple(p, input.x, input.z, 0.47)
+      scour(p, input.x, input.z, 0.73)
+    }
   } else if (input.type === 'offer') result = offer(p, byId(p, input.id), input.style)
   else if (input.type === 'tide') {
     // Reflect the phase around high tide to reverse the current without
@@ -309,6 +317,7 @@ function environment(p) {
   p.surge = p.level - old
   p.trend = Math.sign(p.level - old)
   updateCurrent(p)
+  settle(p, STEP)
   p.wet = Math.max(p.level + 0.04, p.wet - STEP * 0.014)
   p.hour = (9.4 + (p.time * 12) / PERIOD) % 24
   p.day = smooth(5.2, 8, p.hour) * (1 - smooth(16.9, 19.7, p.hour))
@@ -334,6 +343,7 @@ function environment(p) {
     if (s.y <= ground) {
       s.falling = false
       s.y = ground
+      scour(p, s.x, s.z, s.size)
       const c = byId(p, s.offeredTo)
       if (c.state === 'rest') c.wait = 0
       log(p, 'land', c, s)
@@ -364,7 +374,18 @@ function roll(p, s, dx, dz) {
   s.x += dx
   s.z += dz
   s.y = bed(s.x, s.z) + shellLift(s.size)
+  scrape(p, s, dx, dz)
   s.yaw += (dx * Math.cos(s.yaw) - dz * Math.sin(s.yaw)) / (0.44 * s.size)
+}
+
+function scrape(p, s, dx, dz) {
+  s.run = (s.run ?? 0) + Math.hypot(dx, dz)
+  if (s.run < 0.064 * s.size) return
+  s.run = 0
+  const { x, z, size } = s
+  if (p.tracks.length >= MAX_TRACKS) p.tracks.shift()
+  p.tracks.push({ x, z, y: bed(x, z), size, yaw: Math.atan2(dx, dz), life: 1, time: p.time, drag: true })
+  scour(p, x, z, 0.48 * size)
 }
 
 const drift = {}
@@ -798,7 +819,13 @@ function updateCrab(p, c) {
   const travelled = Math.hypot(c.x - wasX, c.z - wasZ) / c.size + 0.31 * Math.abs(delta(wasYaw, c.yaw))
   c.gait += travelled * 15.4
   feet(p, c, travelled, shell, target)
-  if (c.state !== 'exchange') carry(c, byId(p, c.shell))
+  if (c.state !== 'exchange') {
+    const worn = byId(p, c.shell)
+    const x = worn.x,
+      z = worn.z
+    carry(c, worn)
+    if (c.speed && load(c, worn) > 1.45) scrape(p, worn, worn.x - x, worn.z - z)
+  }
 }
 
 // Keep a swinging leg on the near side of either lip while the body
@@ -868,6 +895,7 @@ function feet(pool, c, travelled, shell, target) {
     if (f.phase === 1) {
       f.phase = 0
       if (c.tuck || f.y > bed(f.x, f.z) + 0.002) continue
+      scour(pool, f.x, f.z, (turning ? 0.35 : 0.17) * c.size)
       const marks = pool.tracks
       if (marks.length === MAX_TRACKS) marks.shift()
       const yaw = Math.atan2(f.x - f.x0, f.z - f.z0) + side * 0.54
