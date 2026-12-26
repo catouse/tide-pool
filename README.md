@@ -1,5 +1,7 @@
 # 潮池 · Tide Pool
 
+[在线体验潮池](https://catouse.github.io/tide-pool/)
+
 在潮间带的浅水里跟拍三只寄居蟹，观察一枚螺壳如何从一只蟹转交给另一只。场景使用 Three.js 和 WebGL 2，浏览器在本地运行模拟。
 
 ## 启动
