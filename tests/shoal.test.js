@@ -12,6 +12,17 @@ function centre(p) {
   }
 }
 
+test('sub-pixel steering noise cannot change who eats the incoming kelp', () => {
+  const a = createPool(27),
+    b = createPool(27)
+  b.fish[3].yaw += 1e-14
+  for (const p of [a, b]) advanceSteps(p, 3100)
+  assert.ok(a.meals.fish && a.meals.crab && a.meals.anemone)
+  assert.deepEqual(b.fish, a.fish)
+  assert.deepEqual(b.meals, a.meals)
+  assert.deepEqual(b.crabs, a.crabs)
+})
+
 test('the shoal scatters from a splash and reforms over several seconds', () => {
   for (const seed of [27, 21, 55, 421, 3123]) {
     const p = advanceSteps(createPool(seed), 700)

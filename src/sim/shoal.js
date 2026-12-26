@@ -4,6 +4,12 @@ import { currentAt } from './current.js'
 import { bite } from './food.js'
 const drift = {}
 
+// The fish steer from one another's headings. Tiny differences in native
+// trig functions can amplify until a different fish eats the first flake,
+// changing a crab's route and the shell relay. Keep sub-micron precision
+// at each tick boundary, without rounding the contact calculations.
+const stable = (n) => Math.round(n * 1e7) / 1e7
+
 // A fast shell can outrun a minnow. Scatter across its path before it
 // arrives. In deep water fish can instead swim above a resting shell.
 function avoid(p, f, shallows) {
@@ -262,4 +268,10 @@ export function swim(p, f, i, shallows, dt) {
       f.beat += 0.65
     }
   }
+  f.x = stable(f.x)
+  f.y = stable(f.y)
+  f.z = stable(f.z)
+  f.yaw = stable(f.yaw)
+  f.beat = stable(f.beat)
+  f.fear = stable(f.fear)
 }
