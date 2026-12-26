@@ -24,7 +24,8 @@ export const unwieldy = (c, s) => load(c, s) * balance[c.profile].load > 1.3
 export function cost(c, s) {
   const { ideal, load: sensitivity } = balance[c.profile]
   const space = (cavity[s.kind] * s.size) / c.size
-  return Math.abs(space - ideal) + (s.chipped ? 0.26 : 0) + sensitivity * Math.max(0, load(c, s) - 1.3) * 0.12
+  const damage = s.chipped ? 0.26 : s.nicked ? 0.032 : 0
+  return Math.abs(space - ideal) + damage + sensitivity * Math.max(0, load(c, s) - 1.3) * 0.12
 }
 
 export function assess(c, old, shell) {

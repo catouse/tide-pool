@@ -444,6 +444,9 @@ function washIn(p) {
   const { x, z } = mouth
   const s = addShell(p, x, z, (p.time * 1.71) % TAU, size, type.kind)
   s.chipped = rng() < type.damage
+  // Thin-walled shells can lose a little of the outer flare without a
+  // fracture through the mouth. The usable opening is still worth testing.
+  s.nicked = !s.chipped && s.kind === 4 && rng() < 0.5
   s.washedIn = p.time
   s.rolling = true
   p.nextArrival = p.time + PERIOD * 0.77
@@ -601,7 +604,11 @@ function findShell(p, c) {
       continue
     }
     const novel = (s.washedIn || moved) && d < 3.4
-    if (!offered && (ratio < 0.93 || ratio > 1.24 || (!novel && fit + 0.055 > oldFit) || d > 3.6)) continue
+    // Up close, an unfamiliar flared lip invites a probe even if the
+    // cavity inside turns out to be too small for this crab.
+    const probe = novel && !s.lastVisit && d < 1.55 * c.size && ratio >= 0.76
+    if (!offered && ((!probe && ratio < 0.93) || ratio > 1.24 || (!novel && fit + 0.055 > oldFit) || d > 3.6))
+      continue
     if (p.crabs.some((other) => other !== c && distance(s, other) < turnRadius(p, other) + 0.36 * s.size)) continue
     if (!clearPath(p, c, s, novel ? reach(c, s) : carryDistance(s.size)) || !clearOfRocks(s.x, s.z, 0.49 * s.size))
       continue
@@ -792,7 +799,7 @@ function transfer(p, c, current, next) {
     release(p, c)
     c.returned = returning
     if (returning) current.rejected = [c.id]
-    if (!returning && (c.comparing || load(c, next) > 1.74)) {
+    if (!returning && (c.comparing || next.nicked || load(c, next) > 1.74)) {
       // Walk across the line between the shells. The discarded shell stays
       // free to roll or be taken until the crab actually turns back for it.
       log(p, 'try', c, next)

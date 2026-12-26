@@ -178,7 +178,10 @@ function actionText(pool, c) {
     return c.open > 0.9 ? '海葵随水流舒展' : '海葵慢慢展开触手'
   }
   if (c.owner !== undefined)
-    return names[c.kind] + (c.rolling ? ' · 随浪滚入' : c.chipped ? ' · 壳口有缺损' : ' · 空壳')
+    return (
+      names[c.kind] +
+      (c.rolling ? ' · 随浪滚入' : c.chipped ? ' · 壳口有缺损' : c.nicked ? ' · 壳沿有小缺口' : ' · 空壳')
+    )
   if (pool.shells.some((s) => s.offeredTo === c.id && s.falling)) return '等待空壳落底'
   const s = byId(pool, c.target)
   if (c.returning && c.state !== 'exchange') return '背着太重，回头检查原壳'

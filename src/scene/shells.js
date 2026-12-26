@@ -89,7 +89,7 @@ const glaze = /* glsl */ `
   }
 `
 
-function whorls(kind, close, chipped) {
+function whorls(kind, close, damage) {
   const [, , , rate, height, lean, ribs] = forms[kind]
   const geo = new Patch()
   const axis = new Vector3(lean, Math.sqrt(1 - lean * lean), -0.23).normalize()
@@ -128,7 +128,7 @@ function whorls(kind, close, chipped) {
       mouth * 0.99,
     )
     const light = 0.35 + 0.65 * smooth(-0.48, 0.66, Math.cos(b)) - 0.15 * (1 - s)
-    const chip = chipped ? 0.104 * (1 - smooth(0, 0.054, Math.abs(u - 0.23))) * (1 - smooth(0, 0.085, t)) : 0
+    const chip = damage * (1 - smooth(0, 0.054, Math.abs(u - 0.23))) * (1 - smooth(0, 0.085, t))
     geo.add(x, y, z - chip, ao.setRGB(light, 1, 1), u, t)
   })
 
@@ -198,8 +198,9 @@ export function createShells(shared) {
   function model(s, close) {
     if (!types.has(s.kind)) types.set(s.kind, {})
     const type = types.get(s.kind)
-    const key = (close ? 'near' : 'far') + (s.chipped ? 'Chip' : '')
-    const geometry = (type[key] ??= whorls(s.kind, close, s.chipped))
+    const damage = s.chipped ? 0.104 : s.nicked ? 0.042 : 0
+    const key = (close ? 'near' : 'far') + damage
+    const geometry = (type[key] ??= whorls(s.kind, close, damage))
     const mesh = models.get(s.id)
     if (mesh) {
       mesh.geometry = geometry

@@ -132,6 +132,8 @@ test('runoff beads detach from wet rock and strike open water once', () => {
 test('later floods roll new shells through the inlet, allowing refusal and a second choice', () => {
   const p = createPool(27)
   const original = p.shells.slice()
+  const decisions = []
+  const [large, small] = p.crabs
   let first, start, settled, declined, switched
   for (let i = 0; i < 34560; i++) {
     step(p)
@@ -155,11 +157,32 @@ test('later floods roll new shells through the inlet, allowing refusal and a sec
     }
     const event = p.events.at(-1)
     if (event?.tick !== p.tick) continue
+    const candidate = byId(p, event.shell)
+    if (candidate?.nicked && ['contact', 'decline', 'try', 'swap'].includes(event.type)) {
+      decisions.push([event.type, event.crab, event.shell])
+      if (event.type === 'decline') {
+        assert.equal(large.reason, 'tight')
+        assert.equal(candidate.claimed, null)
+        assert.equal(candidate.owner, null)
+      } else if (event.type === 'swap') {
+        assert.equal(candidate.owner, small.id)
+        assert.equal(byId(p, small.previousShell).owner, null)
+      }
+    }
     if (event.type === 'decline' && event.shell === first?.id) declined = true
     if (event.type === 'swap' && byId(p, event.shell).washedIn && byId(p, event.crab).swaps > 1) switched = true
   }
   assert.ok(settled && declined && switched)
   assert.ok(first.rejected?.length)
+  const second = p.shells[original.length + 1]
+  assert.ok(large.size > small.size && second.nicked && !second.chipped)
+  assert.deepEqual(decisions, [
+    ['contact', large.id, second.id],
+    ['decline', large.id, second.id],
+    ['contact', small.id, second.id],
+    ['try', small.id, second.id],
+    ['swap', small.id, second.id],
+  ])
   assert.equal(p.arrivals, 3)
   assert.equal(p.shells.length, original.length + 3)
   for (const s of original) assert.equal(byId(p, s.id), s)

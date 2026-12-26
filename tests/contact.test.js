@@ -33,6 +33,8 @@ test('same-species shells keep their own glaze and physical notch through a deta
   const p = createPool(),
     models = createShells({})
   const item = act(p, { type: 'offer', id: 'crab-1', style: 'chipped' })
+  const nick = { ...item, id: 'shell-8', chipped: false, nicked: true }
+  p.shells.push(nick)
   const check = () => {
     const whole = models.models.get('shell-1')
     const worn = models.models.get(item.id)
@@ -40,6 +42,9 @@ test('same-species shells keep their own glaze and physical notch through a deta
     const { columns, rim } = worn.geometry.userData
     const j = rim + Math.round(0.23 * columns)
     assert.ok(whole.geometry.attributes.position.getZ(j) - worn.geometry.attributes.position.getZ(j) > 0.07)
+    const z = models.models.get(nick.id).geometry.attributes.position.getZ(j)
+    const gap = whole.geometry.attributes.position.getZ(j) - z
+    assert.ok(gap > 0.02 && gap < 0.06)
     return worn.material
   }
   models.update(p)

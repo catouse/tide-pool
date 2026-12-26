@@ -85,8 +85,12 @@ test('watching never takes ownership and the relay follows physical shell IDs', 
   // A later wave brings the next candidate. Its route depends on the school
   // and on where the crab went for food during the night.
   while (second.swaps < 2 && pool.tick < (3 * PERIOD) / STEP) rec.advance()
-  const liveTick = pool.tick
   assert.equal(second.swaps, 2)
+  assert.equal(second.state, 'trial')
+  assert.equal(rec.open(second.id).end, b.end)
+  while (second.state === 'trial' && pool.tick < (3 * PERIOD) / STEP) rec.advance()
+  const liveTick = pool.tick
+  assert.equal(second.state, 'settle')
   assert.equal(rec.open(second.id).end, liveTick)
   assert.ok(liveTick > b.end)
   assert.deepEqual(rec.relay(second.id), [first.id, second.id, third.id])
