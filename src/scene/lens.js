@@ -229,10 +229,15 @@ export class Lens {
       elevation = mix(flight.tilt, this.elevation, t)
       if (t >= 1) this.flight = null
     } else {
-      this.center.lerp(this.target, damping)
-      const limit = this.manual || snap ? Math.PI : 2.5 * dt
-      this.yaw += clamp(delta(this.yaw, this.heading) * damping, -limit, limit)
-      this.radius = mix(this.radius, this.range, damping)
+      // A crab can spot a shell several body lengths away in a single
+      // tick. Pull back and reframe together, especially on narrow screens.
+      const tracking = this.follow && !this.manual && !snap
+      const gap = Math.max(0.001, Math.abs(this.range - this.radius), this.center.distanceTo(this.target) * 2)
+      const follow = tracking ? Math.min(damping, (dt * Math.min(7.2, this.radius * 1.55)) / gap) : damping
+      this.center.lerp(this.target, follow)
+      const limit = this.manual || snap ? Math.PI : (tracking ? 1.8 : 2.5) * dt
+      this.yaw += clamp(delta(this.yaw, this.heading) * follow, -limit, limit)
+      this.radius = mix(this.radius, this.range, follow)
     }
     let tilt = clamp(elevation, 0.495 + 0.285 * smooth(3.4, 9, this.radius), 1.49)
     const c = this.center,
@@ -255,7 +260,9 @@ export class Lens {
         tilt = Math.min(1.52, tilt + 0.13)
       }
     }
-    this.tilt = mix(this.tilt, tilt, damping)
+    // The sight line can clear a steep rock in one frame.
+    const lift = this.manual || snap ? Math.PI : 1.02 * dt
+    this.tilt += clamp((tilt - this.tilt) * damping, -lift, lift)
     const moving =
       !!this.flight ||
       Math.abs(this.radius - this.range) +

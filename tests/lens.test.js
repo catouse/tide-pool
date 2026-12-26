@@ -144,6 +144,35 @@ test('a trial and a return keep the two shells on opposite sides of the shot', (
   assert.ok(c.returned)
 })
 
+test('a distant discovery eases out of a portrait close-up before the crab reaches the shell', () => {
+  const p = advanceSteps(createPool(21), 26460)
+  const c = p.crabs[2]
+  const lens = new Lens(p, canvas(390, 844), cover)
+  lens.select(c.id)
+  lens.update(0, true)
+  const previous = lens.camera.position.clone()
+  const close = lens.radius
+  let widest = close
+  const point = new Vector3()
+  for (let i = 0; i < 720; i++) {
+    step(p)
+    const radius = lens.radius
+    lens.update(STEP)
+    assert.ok(Math.abs(lens.radius - radius) < 0.03 * radius)
+    assert.ok(previous.distanceTo(lens.camera.position) < 0.23)
+    previous.copy(lens.camera.position)
+    widest = Math.max(widest, lens.radius)
+    assert.ok(Math.abs(point.copy(c).project(lens.camera).x) < 0.78)
+    if (i > 100 && c.target) {
+      for (const id of [c.shell, c.target]) {
+        assert.ok(Math.abs(point.copy(byId(p, id)).project(lens.camera).x) < 0.82)
+      }
+    }
+  }
+  assert.ok(widest > close * 2)
+  assert.equal(c.state, 'inspect')
+})
+
 test('switching from a loose shell to its occupant keeps the same subject in view', () => {
   const p = advanceSteps(createPool(), 640)
   const lens = new Lens(p, canvas(1024, 768))
