@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPool, step, STEP } from '../src/sim/pool.js'
+import { act, createPool, step, STEP } from '../src/sim/pool.js'
+import { surface, waterAt } from '../src/sim/habitat.js'
+import { suspendedSand } from '../src/scene/silt.js'
 import { graze } from '../src/sim/grazing.js'
 import { swim } from '../src/sim/shoal.js'
 import { distance } from '../src/sim/math.js'
@@ -54,4 +56,39 @@ test('a resting crab makes a second sand probe at night', () => {
   const night = probes(8500)
   assert.equal(night.length, 2)
   assert.ok(distance(...night) > 0.045)
+})
+
+test('night plankton follow disturbed water and vanish again even after a seek', () => {
+  const p = createPool(27)
+  const sand = suspendedSand({})
+  const { attributes, drawRange } = sand.mesh.geometry
+  const { position, style } = attributes
+  function flashes(time) {
+    p.time = time
+    sand.update(p)
+    assert.ok(drawRange.count <= position.count)
+    const points = []
+    for (let i = 0; i < drawRange.count; i++) {
+      if (style.getZ(i) >= 0) continue
+      const x = position.getX(i),
+        y = position.getY(i),
+        z = position.getZ(i)
+      assert.ok(surface(x, z) < y && y < waterAt(p, x, z))
+      assert.ok(style.getY(i) > 0 && style.getY(i) <= 1)
+      points.push([x, y, z, style.getY(i)])
+    }
+    return points
+  }
+  p.day = 0
+  assert.equal(flashes(0).length, 0)
+  act(p, { type: 'wave' })
+  const wave = flashes(2.15)
+  assert.ok(wave.length > 8)
+  for (let i = 0; i < 32; i++) act(p, { type: 'splash', x: -1.29 + i * 0.026, z: -1.32 })
+  const crest = flashes(2.53)
+  assert.ok(crest.length > 60)
+  assert.equal(flashes(6).length, 0)
+  assert.deepEqual(flashes(2.53), crest)
+  p.day = 1
+  assert.equal(flashes(2.53).length, 0)
 })

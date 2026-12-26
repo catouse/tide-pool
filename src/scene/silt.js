@@ -1,7 +1,10 @@
 import { BufferAttribute, BufferGeometry, Points, ShaderMaterial } from 'three'
 import { MAX_PLUMES } from '../sim/silt.js'
-import { bed, waterAt } from '../sim/habitat.js'
+import { WAVE_SPEED, waveFront } from '../sim/current.js'
+import { bed, surface, waterAt } from '../sim/habitat.js'
 import { randomStream, smooth } from '../sim/math.js'
+
+const pulse = (t) => smooth(0, 0.095, t) * (1 - smooth(0.14, 0.91, t))
 
 // One depth-tested batch. Coarser suspended grains fall out before the soft
 // cloud dissipates. Derive all motion from the plume to allow scrubbing.
@@ -12,7 +15,7 @@ export function suspendedSand(shared) {
       z = (rng() - 0.5) * 5.8
     return { x, z, y: bed(x, z), phase: rng() * 6.28, size: 0.004 + rng() * 0.009 }
   })
-  const total = flecks.length + MAX_PLUMES * 31
+  const total = flecks.length * 2 + MAX_PLUMES * (31 + 4) + 6 * 16
   const geo = new BufferGeometry()
   const pos = new BufferAttribute(new Float32Array(total * 3), 3)
   const style = new BufferAttribute(new Float32Array(total * 3), 3)
@@ -40,6 +43,12 @@ export function suspendedSand(shared) {
       void main(){
         vec2 uv=gl_PointCoord-.5;
         float weight=max(0.,1.-4.*dot(uv,uv));
+        if(pigment.y < 0.) {
+          float core=pow(weight,14.);
+          vec3 light=mix(vec3(.018,.34,.88),vec3(.3,.96,1.),core);
+          gl_FragColor=vec4(light,pigment.x*(.36*weight*weight+.64*core));
+          return;
+        }
         vec3 c=mix(vec3(.84,.73,.51),vec3(.98,1.,.91),pigment.y);
         gl_FragColor=vec4(c*(.54+.46*day),pigment.x*weight*weight);
       }`,
@@ -49,6 +58,16 @@ export function suspendedSand(shared) {
   mesh.layers.set(1)
   function update(p) {
     let n = 0
+    const dark = 1 - smooth(0.025, 0.32, p.day)
+    // A flash is derived only from a disturbance already present in the
+    // simulation. Rewinding needs no separate timer or particle history.
+    function flash(x, y, z, size, strength) {
+      const level = waterAt(p, x, z)
+      const floor = surface(x, z)
+      if (level - floor < 0.038 || strength < 0.006) return
+      pos.setXYZ(n, x, Math.min(level - 0.018, Math.max(floor + 0.014, y)), z)
+      style.setXYZ(n++, size, dark * strength, -1)
+    }
     for (const grain of flecks) {
       const depth = p.level - grain.y
       if (depth < 0.14) continue
@@ -56,6 +75,18 @@ export function suspendedSand(shared) {
       const y = grain.y + depth * (0.45 + 0.34 * Math.sin(a * 0.4 + grain.z))
       pos.setXYZ(n, grain.x + 0.17 * Math.cos(a), y, grain.z + 0.13 * Math.sin(a * 0.88))
       style.setXYZ(n++, grain.size, 0.14 + 0.24 * Math.sin(a * 2.5) ** 4, 1)
+      if (dark && p.breaker) {
+        const age = (waveFront(p, grain.x) - grain.z) / WAVE_SPEED
+        if (age > 0 && age < 0.91) {
+          flash(
+            grain.x,
+            p.level - 0.062 - 0.044 * Math.sin(a),
+            grain.z + age * 0.32,
+            grain.size * 11,
+            0.78 * pulse(age),
+          )
+        }
+      }
     }
     for (const puff of p.silt) {
       const t = p.time - puff.born
@@ -74,7 +105,44 @@ export function suspendedSand(shared) {
         pos.setXYZ(n, puff.x + Math.sin(a) * d, y, puff.z + Math.cos(a) * d)
         style.setXYZ(n++, fine ? r * 2.1 : 0.009 + 0.011 * w, opacity * w, fine ? 0.08 : 0.56)
       }
+      if (dark && w > 0.29 && t < 1.16) {
+        for (let i = 0; i < 4; i++) {
+          const a = puff.born * 11.43 + i * 2.4
+          const d = (0.052 + t * 0.16) * w
+          flash(
+            puff.x + Math.sin(a) * d,
+            puff.y + 0.058 + 0.034 * Math.sin(a * 3.7),
+            puff.z + Math.cos(a) * d,
+            0.046 + 0.022 * w,
+            0.76 * w * pulse(t - 0.08 * i),
+          )
+        }
+      }
     }
+    if (dark)
+      for (const r of p.ripples) {
+        const t = p.time - r.time
+        if (t < 0 || t > 1.52) continue
+        // Match the radial speed of the surface shader. A small drop only
+        // excites a few organisms close to its point of impact.
+        const count = Math.min(16, Math.ceil(16 * r.strength))
+        for (let i = 0; i < count; i++) {
+          const a = r.time * 3.83 + 2.399 * i
+          const delay = 0.036 + i * 0.035
+          const light = pulse(t - delay)
+          if (!light) continue
+          const d = 1.36 * delay + 0.09 * (t - delay)
+          const x = r.x + d * Math.cos(a),
+            z = r.z + d * Math.sin(a)
+          flash(
+            x,
+            waterAt(p, x, z) - 0.065 - 0.041 * Math.cos(4 * a),
+            z,
+            0.098 + 0.049 * Math.sin(3.2 * a),
+            0.82 * light * Math.sqrt(r.strength),
+          )
+        }
+      }
     geo.setDrawRange(0, n)
     pos.needsUpdate = style.needsUpdate = true
   }

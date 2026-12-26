@@ -6,6 +6,9 @@ import { clamp, smooth } from './math.js'
 // Velocity is evaluated at simulation time, independently of rendering.
 export const WIDTH = 56,
   HEIGHT = 44
+const travel = 2.22,
+  normalZ = 0.91
+export const WAVE_SPEED = travel / normalZ
 const cells = []
 for (let j = 0; j < HEIGHT; j++)
   for (let i = 0; i < WIDTH; i++) {
@@ -50,7 +53,7 @@ export function stroke(p, { x, z, dx, dz }) {
 }
 
 export function waveFront(p, x) {
-  return ((p.time - p.breaker.start) * 2.22 - 6.5 - x * 0.42 - 0.055 * x * x) / 0.91
+  return ((p.time - p.breaker.start) * travel - 6.5 - x * 0.42 - 0.055 * x * x) / normalZ
 }
 
 function sample(p, cell, x, z, out) {
@@ -61,7 +64,7 @@ function sample(p, cell, x, z, out) {
   let crest = 0,
     back = 0
   if (p.breaker && level === p.level) {
-    const d = (z - waveFront(p, x)) * 0.91
+    const d = (z - waveFront(p, x)) * normalZ
     crest = 1 - smooth(0.03, 1.15, Math.abs(d))
     back = 1 - smooth(0, 2.55, Math.abs(d + 2.38))
   }
