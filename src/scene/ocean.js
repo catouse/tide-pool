@@ -114,6 +114,7 @@ const ocean = /* glsl */ `
   uniform mat4 eye;
   uniform sampler2D colorMap, depthMap, grain, caustic, currentMap;
   uniform vec4 rings[6];
+  uniform vec3 finger;
   uniform int ringCount;
 
   float depth(vec2 uv) {
@@ -195,6 +196,17 @@ const ocean = /* glsl */ `
     s.z+=crest*(1.76+.77*a.z);
     s *= 1.-.93*still;
     wake = 0.;
+    if (finger.z >= 0.) {
+      vec2 dir = p - finger.xy;
+      float r = max(.0001,length(dir));
+      float down = exp(-r*r*63.) * smoothstep(.0,.12,finger.z);
+      float t = mod(finger.z,1.14);
+      float d = r - .075 - t*.48;
+      float rim = exp(-d*d*490.)*smoothstep(.0,.12,t)*(1.-smoothstep(.25,1.14,t));
+      s.z -= .71*down;
+      s.xy += dir/r * (down*4.6*r-.32*rim);
+      wake += .54*rim+.21*down;
+    }
     for (int i=0; i<6; i++) {
       if (i>=ringCount) break;
       vec4 hit = rings[i];
@@ -379,6 +391,7 @@ export function createOcean(canvas) {
     caustic: { value: caustic.texture },
     rings: { value: Array.from({ length: 6 }, () => new Vector4()) },
     ringCount: { value: 0 },
+    finger: { value: new Vector3(0, 0, -1) },
     closeUp: { value: 0 },
     focus: { value: new Vector3() },
   }
@@ -403,7 +416,7 @@ export function createOcean(canvas) {
   quad.frustumCulled = grid.frustumCulled = false
   let previous = -1,
     shellCount = 0
-  function draw(p, camera, focus, closeUp, still) {
+  function draw(p, camera, focus, closeUp, still, press) {
     renderer.info.reset()
     if (still || previous !== p.tick) {
       writeCurrent(p, currents.image.data)
@@ -420,6 +433,7 @@ export function createOcean(canvas) {
     shared.day.value = p.day
     shared.warmth.value = 4 * p.day * (1 - p.day)
     shared.time.value = p.time
+    uniforms.finger.value.set(press?.x ?? 0, press?.z ?? 0, press?.age ?? -1)
     uniforms.flow.value = clamp((p.surge || 0) * 540, -1, 1)
     uniforms.ringCount.value = p.ripples.length
     p.ripples.forEach((r, i) => uniforms.rings.value[i].set(r.x, r.z, Math.max(0, p.time - r.time), r.strength))

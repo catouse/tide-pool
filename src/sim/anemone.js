@@ -76,7 +76,7 @@ export function pulse(p, a, dt) {
   f.y = mix(a.from.y, a.y + a.axis.y * height, gather)
   f.z = mix(a.from.z, a.z + a.axis.z * height, gather)
   if (p.time >= a.biteAt) {
-    bite(p, f, 'anemone')
+    bite(p, f, 'anemone', a.id)
     a.biteAt += ANEMONE_BITE_INTERVAL
     if (!f.bites) {
       a.meal = null

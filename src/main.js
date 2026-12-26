@@ -129,7 +129,7 @@ async function start() {
     crabs.update(view, shells.models)
     animals.update(view)
     grounding.update(view)
-    ocean.draw(view, lens.camera, lens.autofocus(crabs, shells.models), lens.closeUp, still)
+    ocean.draw(view, lens.camera, lens.autofocus(crabs, shells.models), lens.closeUp, still, player.press)
   }
   window.addEventListener('resize', () => {
     player.lens.resize()
@@ -192,12 +192,12 @@ async function start() {
       resize(still ? 4900000 : budget)
       redraw = true
     }
+    hover(now)
     if (moving || redraw) {
       draw()
       redraw = false
     }
     measure?.(now, player.paused ? 'paused' : moving ? 'moving' : (lens.follow ?? 'wide'), started)
-    hover(now)
     if (now - lastUi > 94) {
       ui.sync()
       lastUi = now

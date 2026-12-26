@@ -431,7 +431,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     const disturbance = pool.ripples.at(-1)
     const nearby = disturbance && time - disturbance.time < 1.5 && distance(c, disturbance) < 2.1
     const interest =
-      byId(pool, c.target || c.watching || c.notice || (c.state === 'trial' && c.previousShell)) ||
+      byId(pool, c.target || c.watching || c.notice || c.meal || (c.state === 'trial' && c.previousShell)) ||
       (c.claw.weight > 0.2 ? c.claw : nearby ? disturbance : null)
     const glanceAt = c.notice ? c.elapsed - c.wait + 0.46 : c.elapsed
     const aiming =

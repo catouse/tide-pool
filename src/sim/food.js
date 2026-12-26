@@ -20,6 +20,7 @@ export function feedingTimeLeft(p, animal) {
 export function wrack() {
   return {
     food: Array.from({ length: MAX_FLAKES }, () => ({ id: null, x: 0, y: 0, z: 0, yaw: 0, bites: 0 })),
+    finished: [],
     meals: { supplied: 0, crab: 0, fish: 0, anemone: 0, lost: 0 },
   }
 }
@@ -39,6 +40,10 @@ export function feed(p, x, z, mode = 'float') {
   p.meals.supplied += bites
   Object.assign(f, {
     id: 'kelp-' + p.meals.supplied,
+    species: 'kelp',
+    size: 0.74,
+    nibbledBy: null,
+    scent: incoming ? null : { x: 0, z: 0 },
     x,
     z,
     y: mode === 'bed' ? y + 0.013 : Math.max(y + 0.013, water - 0.042),
@@ -67,10 +72,17 @@ export function washFood(p) {
   }
 }
 
-export function bite(p, f, eater) {
+export function bite(p, f, eater, id) {
   if (!f.bites) return
   p.meals[eater]++
-  if (!--f.bites) f.heldBy = null
+  f.nibbledBy = id
+  if (!--f.bites) {
+    f.heldBy = null
+    // Several simulation steps can pass between renders. Preserve the last
+    // mouthful even if a new strip has already filled the same slot.
+    if (p.finished.length === MAX_FLAKES) p.finished.shift()
+    p.finished.push({ id: f.id, eater: id })
+  }
 }
 
 export function dropMeal(p, c) {
@@ -80,9 +92,32 @@ export function dropMeal(p, c) {
     f.buoyancy = 0
   }
   c.meal = null
+  c.tracking = false
 }
 
 export const feedingReach = (c) => 0.505 * c.size
+
+// A torn strip sends a narrow plume downstream. Its direction integrates
+// the last few seconds of flow, so a passing stroke outlasts the finger.
+export function smells(p, c, f) {
+  if (!f.scent || f.heldBy || !f.bites || c.y > waterAt(p, c.x, c.z)) return false
+  const { x, z } = f.scent
+  const length = Math.hypot(x, z)
+  if (length < 0.025) return false
+  const dx = c.x - f.x,
+    dz = c.z - f.z
+  const along = (x * dx + z * dz) / length
+  if (along < 0 || along > Math.min(3.25, 0.55 + length * 6)) return false
+  const across = Math.abs(dx * z - dz * x) / length
+  if (across > 0.25 * c.size + along * 0.25) return false
+  for (let t = 0; t < 1; t += 0.2) {
+    const px = f.x + t * dx,
+      pz = f.z + t * dz
+    if (surface(px, pz) >= waterAt(p, px, pz)) return false
+  }
+  return true
+}
+
 export function withinReach(c, f, d = 0) {
   // Estimate the standing height at the end of the approach. Check again
   // from the actual stance before the pincer closes on a sloping shelf.
@@ -121,7 +156,7 @@ export function gather(p, c, f) {
     mix(c.pickup.y, c.y + (0.165 + 0.013 * chew) * c.size, lift) + Math.sin(lift * Math.PI) * c.size * 0.044
   f.yaw = angle(c.pickup.yaw, c.yaw + 0.28 + 0.05 * chew, lift)
   if (t >= c.biteAt) {
-    bite(p, f, 'crab')
+    bite(p, f, 'crab', c.id)
     c.biteAt += chewTime
     c.fedUntil = p.time + 21 + c.profile * 4
   }
@@ -140,6 +175,11 @@ export function driftFood(p, dt) {
     currentAt(p, f.x, f.z, flow)
     const push = f.push * (1 - smooth(0, 5.7, age))
     const strength = Math.hypot(flow.x, flow.z)
+    if (!f.scent && strength > 0.24 && p.strokes.some((s) => distance(s, f) < 0.82)) f.scent = { x: 0, z: 0 }
+    if (f.scent) {
+      f.scent.x += dt * (flow.x - 0.49 * f.scent.x)
+      f.scent.z += dt * (flow.z - 0.49 * f.scent.z)
+    }
     const mobile = !f.grounded || strength > 0.24
     let floor
     if (mobile) {

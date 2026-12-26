@@ -44,6 +44,7 @@ export class Lens {
   }
 
   home() {
+    this.lastBite = null
     this.flight = null
     this.follow = this.exchange = null
     this.manual = false
@@ -55,6 +56,7 @@ export class Lens {
   }
 
   select(id) {
+    this.lastBite = null
     this.flight = null
     const obj = byId(this.pool, id)
     if (!obj) return this.home()
@@ -64,7 +66,7 @@ export class Lens {
     this.exchange = null
     this.factor = 1
     this.elevation = obj.species ? 0.94 : 0.71
-    this.heading = this.clearAngle(obj.yaw, obj)
+    this.heading = obj.species === 'kelp' ? this.yaw : this.clearAngle(obj.yaw, obj)
   }
 
   watch(id, reduced) {
@@ -121,6 +123,13 @@ export class Lens {
 
   compose() {
     const c = byId(this.pool, this.follow)
+    if (!c && this.follow?.startsWith('kelp-')) {
+      const meal = this.pool.finished.find((m) => m.id === this.follow)
+      if (!meal?.eater) return this.home()
+      this.follow = meal.eater
+      this.lastBite = { remaining: 2.6, tick: this.pool.tick }
+      return this.compose()
+    }
     if (!c) return this.home()
     const worn = byId(this.pool, c.shell)
     const target = byId(this.pool, c.target) ?? this.pool.shells.find((s) => s.offeredTo === c.id && s.falling)
@@ -131,7 +140,15 @@ export class Lens {
     }
     let span = 1.77 * c.size
     if (!worn) {
-      this.target.set(c.x, c.y + (c.species && c.species !== 'fish' ? 0.238 * c.size : 0), c.z)
+      const raised = c.species === 'snail' || c.species === 'anemone'
+      this.target.set(c.x, c.y + (raised ? 0.238 * c.size : 0), c.z)
+      if (c.species === 'kelp') {
+        const holder = byId(this.pool, c.heldBy)
+        if (holder) {
+          this.target.x = mix(c.x, holder.x, 0.32)
+          this.target.z = mix(c.z, holder.z, 0.32)
+        }
+      }
       span *= 0.84
     } else {
       // Retain both shells through the instant ownership changes, then
@@ -210,6 +227,14 @@ export class Lens {
   }
 
   update(dt, snap = false) {
+    if (this.lastBite && this.pool.tick !== this.lastBite.tick) {
+      this.lastBite.tick = this.pool.tick
+      this.lastBite.remaining -= dt
+      if (this.lastBite.remaining <= 0) {
+        if (this.manual) this.lastBite = null
+        else this.home()
+      }
+    }
     if (this.follow) this.compose()
     const damping = snap ? 1 : 1 - Math.exp(-dt * (this.manual ? 17 : 6.9))
     const flight = this.flight
@@ -330,6 +355,7 @@ export class Lens {
   }
 
   take() {
+    this.lastBite = null
     if (this.manual) return
     if (this.flight) {
       this.flight = null
@@ -432,6 +458,9 @@ export class Lens {
     for (const s of this.pool.snails) check(s.id, s.x, s.y + 0.21 * s.size, s.z, 0.345 * s.size)
     for (const a of this.pool.anemones)
       check(a.id, a.x, a.y + a.r * (0.14 + 0.42 * a.open), a.z, a.r * (0.53 + 0.52 * a.open))
+    for (const f of this.pool.food) {
+      if (f.bites) check(f.id, f.x, f.y, f.z, 0.068 + 0.028 * f.bites)
+    }
     return chosen
   }
 }

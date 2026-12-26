@@ -136,7 +136,7 @@ function markup() {
           <dt>旋转视角</dt><dd>拖动</dd>
           <dt>平移镜头</dt><dd>右键或双指拖动</dd>
           <dt>缩放</dt><dd>滚轮或双指捏合</dd>
-          <dt>跟拍</dt><dd>点生物或空壳</dd>
+          <dt>跟拍</dt><dd>点生物、空壳或藻片</dd>
           <dt>自然观察</dt><dd>按 A，拖动可接管</dd>
           <dt>挑选空壳</dt><dd>长按投放空壳</dd>
           <dt>投喂海藻</dt><dd>按 B 再点水面或沙地</dd>
@@ -155,6 +155,15 @@ function markup() {
 }
 
 function actionText(pool, c) {
+  if (c.species === 'kelp') {
+    if (c.heldBy?.startsWith('anemone-')) return '海葵卷住了藻片'
+    if (c.heldBy) return '寄居蟹夹起了藻片'
+    if (c.nibbledBy?.startsWith('fish-'))
+      return c.grounded ? '小鱼啄过，剩下的藻片落在池底' : '小鱼啄过，藻片还在漂'
+    if (pool.fish.some((fish) => fish.chasing === c.id)) return '小鱼正游向藻片'
+    if (pool.crabs.some((crab) => crab.meal === c.id)) return '寄居蟹正在靠近藻片'
+    return c.grounded ? '藻片落在池底' : '藻片随水漂动'
+  }
   if (c.species === 'fish') {
     if (c.fear > 0.13) return '小鱼受惊，游离鱼群'
     if (c.chasing) return '小鱼追逐水中的藻片'
@@ -211,7 +220,7 @@ function actionText(pool, c) {
     case 'hide':
       return '受到惊动，缩进壳里'
     case 'forage':
-      return '发现了落在沙地上的藻片'
+      return c.tracking ? '循着水流寻找藻片' : '发现了落在沙地上的藻片'
     case 'feed':
       return c.elapsed < 1.43 ? '用小螯夹起藻片' : '把藻片送到口边，一口口吃掉'
     case 'walk':
@@ -541,6 +550,7 @@ export function createPanel(player) {
     reviewId = c?.state === 'decline' ? c.declined : c?.id
     const ready =
       !lens.flight &&
+      !lens.lastBite &&
       !feeding &&
       !replay &&
       !notice &&
@@ -593,7 +603,10 @@ export function createPanel(player) {
     if (c?.shell) write($('.subject b'), '寄居蟹 ' + pad(pool.crabs.indexOf(c) + 1))
     const subject = replay?.ids.length > 1 && c ? pad(pool.crabs.indexOf(c) + 1) + ' 号 · ' : ''
     const instruction = lens.closeUp > 0.55 ? '点沙地放下藻片' : '点水面或沙地投下藻片'
-    const text = notice || (feeding ? instruction : c ? subject + actionText(pool, c) : '')
+    const eater =
+      lens.lastBite && c && (c.shell ? pad(pool.crabs.indexOf(c) + 1) + ' 号' : c.species === 'fish' ? '小鱼' : '海葵')
+    const activity = eater ? eater + '吃掉了最后一口藻片' : c ? subject + actionText(pool, c) : ''
+    const text = notice || (feeding ? instruction : activity)
     status.hidden = !text || popup === tray
     if (text) write($('#activity span'), text)
     status.classList.toggle('success', c?.state === 'settle')
@@ -629,7 +642,7 @@ export function createPanel(player) {
       hint.hidden = true
       return
     }
-    const name = { snail: '小螺', anemone: '海葵', fish: '小鱼' }[obj.species]
+    const name = { snail: '小螺', anemone: '海葵', fish: '小鱼', kelp: '跟拍藻片' }[obj.species]
     write(hint, name ?? (obj.shell ? '寄居蟹 ' + pad(pool.crabs.indexOf(obj) + 1) : names[obj.kind] + ' · 空壳'))
     hint.hidden = false
     hint.style.transform =

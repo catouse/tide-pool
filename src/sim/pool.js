@@ -8,7 +8,7 @@ import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
 import { polyp, pulse } from './anemone.js'
 import { graze, grazing } from './grazing.js'
-import { driftFood, dropMeal, feed, feedingReach, gather, washFood, withinReach, wrack } from './food.js'
+import { driftFood, dropMeal, feed, feedingReach, gather, smells, washFood, withinReach, wrack } from './food.js'
 
 export const STEP = 1 / 60
 export const PERIOD = 144
@@ -159,6 +159,7 @@ export function createPool(seed = 27) {
 
 export function byId(pool, id) {
   if (typeof id !== 'string') return
+  if (id.startsWith('kelp-')) return pool.food.find((f) => f.id === id && f.bites)
   if (id.startsWith('fish-')) return pool.fish.find((f) => f.id === id)
   if (id.startsWith('snail-')) return pool.snails.find((s) => s.id === id)
   if (id.startsWith('anemone-')) return pool.anemones.find((s) => s.id === id)
@@ -761,17 +762,21 @@ function findMeal(p, c) {
   let best = null,
     near = 1.46 + c.size * 0.68 + (1 - p.day) * (c.profile === 1 ? 0.58 : 0.29)
   for (const f of p.food) {
-    if (!f.bites || !f.grounded || f.heldBy || (c.avoid === f.id && p.time < c.retryAt)) continue
+    if (!f.bites || f.heldBy || (c.avoid === f.id && p.time < c.retryAt)) continue
     const d = distance(f, c)
-    if (d < 0.19 * c.size || d >= near || !clearOfRocks(f.x, f.z, 0.08 * c.size)) continue
-    if (!withinReach(c, f, d) || !clearPath(p, c, f, feedingReach(c))) continue
+    const scented = smells(p, c, f)
+    if (!f.grounded && !scented) continue
+    const score = scented ? d * 0.62 : d
+    if (d < 0.19 * c.size || score >= near || !clearOfRocks(f.x, f.z, 0.08 * c.size)) continue
+    if ((f.grounded && !withinReach(c, f, d)) || !clearPath(p, c, f, feedingReach(c))) continue
     best = f
-    near = d
+    near = score
   }
   if (!best) return false
   c.goal = null
   c.detour = false
   c.meal = best.id
+  c.tracking = smells(p, c, best)
   setState(c, 'forage')
   return true
 }
@@ -1078,8 +1083,11 @@ function updateCrab(p, c) {
       const f = p.food.find((item) => item.id === c.meal && item.bites)
       const swept = p.breaker && currentAt(p, c.x, c.z, drift).crest > 0.12
       if (f && !swept && (!f.heldBy || f.heldBy === c.id)) {
-        if (c.state === 'forage' && f.grounded) {
-          if (advance(p, c, f, feedingReach(c), true)) setState(c, 'feed')
+        if (c.state === 'forage' && (f.grounded || (c.tracking && smells(p, c, f)))) {
+          if (advance(p, c, f, feedingReach(c), true)) {
+            if (f.grounded) setState(c, 'feed')
+            else c.speed = 0
+          }
           break
         }
         if (c.state === 'feed' && gather(p, c, f)) break

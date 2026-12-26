@@ -62,6 +62,30 @@ test('a small crab does not keep reaching for an inaccessible strip above its st
   }
 })
 
+test('only the downstream crab pursues a fresh strip before it sinks and waits for contact to eat', () => {
+  for (const sign of [1, -1]) {
+    const p = createPool(),
+      c = p.crabs[0]
+    const f = act(p, { type: 'feed', x: c.x - 1.28, z: c.z - 0.85 })
+    const id = f.id
+    act(p, { type: 'stroke', x: f.x, z: f.z, dx: 0.18 * sign, dz: 0.13 * sign })
+    advanceSteps(p, 60)
+    assert.equal(f.grounded, false)
+    assert.equal(c.meal === id, sign > 0)
+    if (sign < 0) continue
+    assert.equal(c.state, 'forage')
+    assert.ok(c.tracking)
+    while (!f.grounded && p.tick < 325) {
+      assert.ok(!f.heldBy && f.bites === 3)
+      step(p)
+    }
+    assert.ok(f.grounded)
+    advanceSteps(p, 220)
+    assert.deepEqual(p.finished.find((m) => m.id === id), { id, eater: c.id })
+    balance(p)
+  }
+})
+
 test('a splash or an offered shell interrupts feeding without losing the unconsumed strip', () => {
   for (const type of ['splash', 'offer']) {
     const p = createPool(),
@@ -98,6 +122,7 @@ test('a drifting strip reaches open tentacles, folds into the mouth and is diges
   assert.equal(f.bites, portions)
   advanceSteps(p, 68)
   assert.equal(p.meals.anemone, portions)
+  assert.ok(p.finished.some((m) => m.id === f.id && m.eater === a.id))
   assert.equal(f.bites, 0)
   assert.equal(a.meal, null)
   advanceSteps(p, 300)

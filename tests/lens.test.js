@@ -7,9 +7,61 @@ import { Lens } from '../src/scene/lens.js'
 import { createReef } from '../src/scene/reef.js'
 import { act, advanceSteps, byId, createPool, step, STEP } from '../src/sim/pool.js'
 import { delta } from '../src/sim/math.js'
+import { bite } from '../src/sim/food.js'
 
 const canvas = (width, height) => ({ getBoundingClientRect: () => ({ width, height, top: 0, left: 0 }) })
 const { cover } = createReef({})
+
+test('tap a moving strip, follow its last bite across slot reuse, then yield to the viewer', () => {
+  for (const manual of [false, true]) {
+    const p = createPool()
+    const lens = new Lens(p, canvas(390, 844), cover)
+    const f = act(p, { type: 'feed', x: 0.25, z: -0.91 })
+    const id = f.id
+    const point = new Vector3().copy(f).project(lens.camera)
+    const hit = lens.pick((point.x + 1) * 195, (1 - point.y) * 422, true)
+    assert.equal(hit.id, id)
+    lens.select(id)
+    lens.update(0, true)
+    act(p, { type: 'stroke', x: f.x, z: f.z, dx: 0.38, dz: 0.06 })
+    for (let i = 0; i < 45; i++) {
+      step(p)
+      lens.update(STEP)
+      point.copy(f).project(lens.camera)
+      assert.ok(Math.abs(point.x) < 0.64 && Math.abs(point.y) < 0.64)
+    }
+    bite(p, f, 'fish', 'fish-0')
+    lens.update(STEP)
+    assert.equal(lens.follow, id)
+    bite(p, f, 'fish', 'fish-1')
+    bite(p, f, 'fish', 'fish-2')
+    assert.equal(act(p, { type: 'feed', x: -1, z: 1 }), f)
+    assert.ok(!byId(p, id) && f.id !== id)
+    lens.update(STEP)
+    assert.equal(lens.follow, 'fish-2')
+    for (let i = 0; i < 190; i++) lens.update(STEP)
+    assert.ok(lens.lastBite)
+    if (manual) lens.orbit(0.05, 0.05)
+    for (let i = 0; i < 180; i++) {
+      step(p)
+      lens.update(STEP)
+    }
+    assert.equal(lens.follow, manual ? 'fish-2' : null)
+    assert.ok(!lens.lastBite)
+  }
+})
+
+test('a washed-out strip never hands the camera to an earlier nibbler', () => {
+  const p = createPool()
+  const lens = new Lens(p, canvas(1280, 720))
+  const f = act(p, { type: 'feed', x: 0.33, z: 0.17 })
+  lens.select(f.id)
+  bite(p, f, 'fish', 'fish-0')
+  f.born -= 75
+  step(p)
+  lens.update(STEP)
+  assert.ok(!lens.follow && !lens.lastBite)
+})
 
 test('macro focus travels from both eyes to the lip and back without jumping at transfer', () => {
   const p = createPool()

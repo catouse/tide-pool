@@ -1,12 +1,12 @@
 import { clamp } from '../sim/math.js'
-import { act } from '../sim/pool.js'
+import { act, byId } from '../sim/pool.js'
 import { surface, waterAt } from '../sim/habitat.js'
 
 export function bindInput(player, ui) {
   const canvas = player.lens.canvas,
     points = new Map()
   let start, drag, pan, dismissed, picked, last, span
-  let heldAt, sweeping, lastWater
+  let heldAt, sweeping, lastWater, onWater, offsetX, offsetZ
   let hoverAt,
     lastHover = 0
   const point = (e) => ({ x: e.clientX, y: e.clientY })
@@ -28,9 +28,32 @@ export function bindInput(player, ui) {
     ui.hover(null)
     canvas.style.cursor = ''
   }
+  // A held finger can rest on the water without sending a splash or an
+  // input to the replay. Only displacement applies momentum to the pool.
+  function ready(now, force = false) {
+    if (points.size !== 1 || drag || pan || dismissed || !onWater || ui.feeding || player.paused || player.replay)
+      return false
+    const age = now - heldAt - 285
+    if (!force && age < 0) return false
+    const hit = player.lens.point(start.x, start.y)
+    if (surface(hit.x, hit.z) >= waterAt(player.pool, hit.x, hit.z)) return false
+    // Seen obliquely, the surface above a sinking blade can be a long
+    // way from the screen hit. Start the sweep in the blade's column.
+    const strip = byId(player.pool, picked?.id)
+    offsetX = strip ? strip.x - hit.x : 0
+    offsetZ = strip ? strip.z - hit.z : 0
+    if (lastWater) lastWater.copy(hit)
+    else lastWater = hit.clone()
+    player.press ??= {}
+    player.press.x = hit.x
+    player.press.z = hit.z
+    player.press.age = Math.max(0, age / 1000)
+    return true
+  }
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault()
     clearHover()
+    player.press = null
     canvas.focus({ preventScroll: true })
     points.set(e.pointerId, point(e))
     canvas.setPointerCapture(e.pointerId)
@@ -48,6 +71,7 @@ export function bindInput(player, ui) {
     dismissed = ui.close()
     if (!dismissed && player.observer.enabled) player.observer.stop()
     picked = player.lens.pick(start.x, start.y, e.pointerType !== 'mouse')
+    onWater = !picked || picked.id.startsWith('kelp-')
   })
   canvas.addEventListener('pointermove', (e) => {
     const now = point(e)
@@ -58,31 +82,23 @@ export function bindInput(player, ui) {
     points.set(e.pointerId, now)
     if (points.size > 1) return pinch()
     if (!drag && separation(now, start) < (e.pointerType === 'mouse' ? 4 : 9)) return
-    if (
-      !drag &&
-      !pan &&
-      !picked &&
-      !ui.feeding &&
-      !dismissed &&
-      !player.paused &&
-      !player.replay &&
-      (e.altKey || e.timeStamp - heldAt > 285)
-    ) {
-      lastWater = player.lens.point(start.x, start.y).clone()
-      sweeping = surface(lastWater.x, lastWater.z) < waterAt(player.pool, lastWater.x, lastWater.z)
-    }
+    if (!drag) sweeping = ready(e.timeStamp, e.altKey)
+    player.press = null
     drag = true
     if (sweeping) {
       const hit = player.lens.point(now.x, now.y)
-      if (Math.hypot(hit.x - lastWater.x, hit.z - lastWater.z) > 0.085) {
-        if (!player.paused && !player.replay)
-          act(player.pool, {
-            type: 'stroke',
-            x: hit.x,
-            z: hit.z,
-            dx: hit.x - lastWater.x,
-            dz: hit.z - lastWater.z,
-          })
+      const dx = hit.x - lastWater.x,
+        dz = hit.z - lastWater.z
+      const run = Math.hypot(dx, dz)
+      if (run > 0.085) {
+        if (!player.paused && !player.replay) {
+          const count = Math.min(8, Math.ceil(run / 0.28))
+          for (let i = 0; i < count; i++) {
+            const x = lastWater.x + offsetX + dx * ((i + 0.5) / count)
+            const z = lastWater.z + offsetZ + dz * ((i + 0.5) / count)
+            act(player.pool, { type: 'stroke', x, z, dx, dz })
+          }
+        }
         lastWater.copy(hit)
       }
       last = now
@@ -97,12 +113,14 @@ export function bindInput(player, ui) {
   })
   function finish(e) {
     if (!points.delete(e.pointerId)) return
+    const held = !!player.press
+    player.press = null
     span = 0
     if (points.size) {
       last = points.values().next().value
       return
     }
-    if (drag || pan || dismissed || e.type !== 'pointerup' || ui.restore()) return
+    if (held || drag || pan || dismissed || e.type !== 'pointerup' || ui.restore()) return
     if (player.replay) return
     if (ui.feeding) ui.feedAt(start)
     else if (picked) ui.select(picked.id)
@@ -112,6 +130,12 @@ export function bindInput(player, ui) {
     }
   }
   for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(event, finish)
+  window.addEventListener('blur', () => {
+    points.clear()
+    player.press = null
+    span = 0
+    clearHover()
+  })
   canvas.addEventListener('pointerleave', clearHover)
   canvas.addEventListener('contextmenu', (e) => e.preventDefault())
   canvas.addEventListener(
@@ -166,6 +190,7 @@ export function bindInput(player, ui) {
     }
   })
   return (now) => {
+    if (points.size && !ready(now)) player.press = null
     if ((player.replay || ui.feeding) && hoverAt) clearHover()
     if (!hoverAt || now - lastHover < 85) return
     lastHover = now
