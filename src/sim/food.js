@@ -3,7 +3,19 @@ import { bed, surface, waterAt } from './habitat.js'
 import { angle, distance, mix, randomStream, smooth, TAU } from './math.js'
 
 export const MAX_FLAKES = 12
+export const ANEMONE_BITE_INTERVAL = 0.37
+const firstBite = 1.71,
+  chewTime = 0.68
 const flow = {}
+
+// Only the remaining portions matter if a fish has already bitten this strip.
+export function feedingTimeLeft(p, animal) {
+  const food = p.food.find((f) => f.id === animal.meal)
+  if (!food?.bites) return 0
+  const more = food.bites - 1
+  if (animal.species === 'anemone') return animal.biteAt + more * ANEMONE_BITE_INTERVAL - p.time
+  return (food.heldBy ? animal.biteAt : firstBite) + more * chewTime - animal.elapsed
+}
 
 export function wrack() {
   return {
@@ -95,10 +107,10 @@ export function gather(p, c, f) {
     f.heldBy = c.id
     f.grounded = false
     c.pickup = { x: f.x, y: f.y, z: f.z, yaw: f.yaw }
-    c.biteAt = 1.71
+    c.biteAt = firstBite
   }
   const lift = smooth(0.73, 1.54, t)
-  const chew = Math.sin(((t - 1.71) * TAU) / 0.68)
+  const chew = Math.sin(((t - firstBite) * TAU) / chewTime)
   const sn = Math.sin(c.yaw),
     cs = Math.cos(c.yaw)
   const reach = (0.258 - 0.016 * chew) * c.size,
@@ -110,7 +122,7 @@ export function gather(p, c, f) {
   f.yaw = angle(c.pickup.yaw, c.yaw + 0.28 + 0.05 * chew, lift)
   if (t >= c.biteAt) {
     bite(p, f, 'crab')
-    c.biteAt += 0.68
+    c.biteAt += chewTime
     c.fedUntil = p.time + 21 + c.profile * 4
   }
   return !!f.bites

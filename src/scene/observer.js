@@ -1,4 +1,5 @@
 import { byId } from '../sim/pool.js'
+import { feedingTimeLeft } from '../sim/food.js'
 import { distance } from '../sim/math.js'
 
 // A shot can end on a change in behaviour, never partway through a transfer.
@@ -27,7 +28,7 @@ export class Observer {
     if (this.lens.flight) this.lens.take()
   }
 
-  update(dt) {
+  update(dt, rate = 1) {
     if (!this.enabled) return
     const lens = this.lens,
       p = lens.pool
@@ -44,8 +45,14 @@ export class Observer {
     if (p.time > this.until) this.freed = null
     let choice = null,
       best = 0
-    const prefer = (o, priority) => {
+    const prefer = (o, priority, remaining = Infinity) => {
       if (!o) return
+      if (o !== subject && Number.isFinite(remaining)) {
+        // Allow for travel and a moment of stillness. The tide can run
+        // faster than the camera, but an animal never waits for a shot.
+        const travel = this.reduced ? 0 : 1.5 + 0.19 * distance(lens.center, o)
+        if (remaining < rate * (travel + 0.52)) return
+      }
       const score = priority + (o === subject ? 5 : 0)
       if (score > best) {
         choice = o
@@ -56,18 +63,32 @@ export class Observer {
       if (c.state === 'exchange' || c.state === 'trial' || c.returning) prefer(c, 120)
       else if (c.state === 'inspect') prefer(c, 112)
       else if (c.state === 'approach') prefer(c, c.target === this.freed ? 102 : 93)
-      else if (c.state === 'feed') prefer(c, 85)
+      else if (c.state === 'feed') prefer(c, 85, feedingTimeLeft(p, c))
       else if (c.state === 'forage') prefer(c, 68)
       else if (c.state === 'watch') prefer(c, 50)
-      else if (c.state === 'settle' && c.elapsed < 1.65) prefer(c, 97)
-      else if (c.state === 'decline') prefer(c, 78)
+      else if (c.state === 'settle' && c.elapsed < 1.65) prefer(c, 97, c.wait - c.elapsed)
+      else if (c.state === 'decline') prefer(c, 78, c.wait - c.elapsed)
     }
     // The vacated shell, not the identity or order of the crabs, links shots.
     const old = byId(p, this.freed)
     if (old && !old.owner && !old.claimed && old.id !== this.shown) prefer(old, 72)
-    for (const s of p.shells) if (s.rolling || s.falling) prefer(s, 91)
+    for (const s of p.shells) {
+      if (s.rolling || s.falling) prefer(s, 91)
+      // While the pool is quiet, frame a passer-by near a shell another
+      // crab just rejected. A claim is often only one short step away.
+      if (!s.owner && !s.claimed && s.rejected?.length)
+        for (const c of p.crabs) {
+          if (
+            c.state === 'walk' &&
+            !s.rejected.includes(c.id) &&
+            distance(s, c) < 1.36 * c.size &&
+            Math.abs(s.size / c.size - 1.07) < 0.16
+          )
+            prefer(c, 59)
+        }
+    }
     for (const a of p.anemones) {
-      if (a.meal) prefer(a, 82)
+      if (a.meal) prefer(a, 82, feedingTimeLeft(p, a))
       else if (
         a.open > 0.69 &&
         p.food.some(
@@ -87,6 +108,7 @@ export class Observer {
       subject &&
       (['inspect', 'exchange', 'trial', 'feed'].includes(subject.state) ||
         subject.returning ||
+        (subject.state === 'decline' && subject.elapsed < 1.55) ||
         (subject.state === 'settle' && subject.elapsed < 1.6) ||
         (subject.meal && subject.species === 'anemone'))
     if (locked || choice === subject || this.age < (this.reduced ? 8 : best > 67 ? 3.6 : 5.6)) return

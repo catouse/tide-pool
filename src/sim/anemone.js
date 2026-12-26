@@ -1,5 +1,5 @@
 import { currentAt } from './current.js'
-import { bite } from './food.js'
+import { ANEMONE_BITE_INTERVAL, bite } from './food.js'
 import { surface, waterAt } from './habitat.js'
 import { mix, smooth } from './math.js'
 
@@ -77,7 +77,7 @@ export function pulse(p, a, dt) {
   f.z = mix(a.from.z, a.z + a.axis.z * height, gather)
   if (p.time >= a.biteAt) {
     bite(p, f, 'anemone')
-    a.biteAt += 0.37
+    a.biteAt += ANEMONE_BITE_INTERVAL
     if (!f.bites) {
       a.meal = null
       a.fedUntil = p.time + 9

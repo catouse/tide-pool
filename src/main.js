@@ -180,7 +180,7 @@ async function start() {
       frame.sample(player.debt / STEP)
       redraw = true
     }
-    if (!replay && !player.paused) player.observer.update(dt)
+    if (!replay && !player.paused) player.observer.update(dt, player.rate)
     const moving = player.paused && lens.flight ? false : lens.update(dt)
     if (ui.audio.active) ui.audio.update(pool, lens)
     const high = player.paused && !moving

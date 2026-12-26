@@ -12,7 +12,7 @@ function setup(reduced = false, width = 1280, height = 720) {
   const watch = new Observer(lens, reduced)
   function frame(rate = 1) {
     advanceSteps(p, rate)
-    watch.update(STEP)
+    watch.update(STEP, rate)
     lens.update(STEP)
   }
   watch.start()
@@ -44,6 +44,40 @@ test('the camera shows the handoff and stays through all three natural exchanges
   assert.ok(shots.some((s) => s?.startsWith('fish-')))
   assert.ok(shots.some((s) => s?.startsWith('snail-')))
   assert.ok(shots.some((s) => s?.startsWith('anemone-')))
+})
+
+test('a passing crab is in frame before it tries the shell a larger crab turned down', () => {
+  const { p, frame, lens } = setup(false, 390, 844)
+  advanceSteps(p, 20000)
+  const c = p.crabs[1]
+  let sawInspection = false
+  while (p.tick < 22400) {
+    frame()
+    if (c.state === 'inspect') {
+      assert.ok(p.shells.find((s) => s.id === c.target).rejected.includes(p.crabs[0].id))
+      sawInspection = true
+    }
+    if (!sawInspection) continue
+    assert.equal(lens.follow, c.id)
+    assert.ok(!lens.flight)
+  }
+  assert.ok(sawInspection)
+  assert.equal(c.state, 'settle')
+})
+
+test('a camera never chases a last bite that will be gone before arrival', () => {
+  for (const [rate, bites, expected] of [
+    [1, 1, null],
+    [1, 3, 'crab-1'],
+    [5, 3, null],
+  ]) {
+    const { p, lens, watch } = setup()
+    const c = p.crabs[0]
+    Object.assign(c, { state: 'feed', elapsed: 0.05, meal: 'kelp-3' })
+    Object.assign(p.food[0], { id: c.meal, bites, grounded: true })
+    watch.update(STEP, rate)
+    assert.equal(lens.follow, expected)
+  }
 })
 
 test('tenfold time does not accelerate camera travel or carry it underground', () => {
