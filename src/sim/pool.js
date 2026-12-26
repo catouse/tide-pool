@@ -151,6 +151,7 @@ export function createPool(seed = 27) {
       y: bed(x, z) + 0.19,
       yaw: -0.62,
       fear: 0,
+      wake: null,
       beat: i,
       size: 0.7 + pool.random() * 0.55,
     })

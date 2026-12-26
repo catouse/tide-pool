@@ -1,4 +1,4 @@
-import { angle, clamp, distance, smooth } from './math.js'
+import { angle, clamp, delta, distance, smooth } from './math.js'
 import { bed, clearOfRocks, hollowAt } from './habitat.js'
 import { currentAt } from './current.js'
 import { bite } from './food.js'
@@ -9,6 +9,33 @@ const drift = {}
 // changing a crab's route and the shell relay. Keep sub-micron precision
 // at each tick boundary, without rounding the contact calculations.
 const stable = (n) => Math.round(n * 1e7) / 1e7
+
+// Only the first few tail beats after a sharp turn stir enough plankton.
+// Keep their actual positions in the replay, including turns caused by a tap.
+export const WAKE_SAMPLES = 9
+function wake(p, f, x, z, dt) {
+  const previous = f.course ?? f.yaw
+  f.course = f.yaw
+  if (p.day >= 0.32) {
+    f.wake = null
+    return
+  }
+  if (f.wake && p.time - f.wake.start > 1.35) f.wake = null
+  if (!f.wake) {
+    const turn = Math.abs(delta(previous, f.yaw))
+    if (turn <= 0.2 || Math.hypot(f.x - x, f.z - z) <= 0.43 * dt) return
+    f.wake = { start: p.time, tick: p.tick, strength: 0.74 + 0.25 * smooth(0.2, 0.54, turn), trail: [] }
+  }
+  const w = f.wake
+  if (w.trail.length >= WAKE_SAMPLES || (p.tick - w.tick) % 3) return
+  const across = 0.064 * Math.sin(f.beat - 0.22 * 11.8)
+  const sn = Math.sin(f.yaw),
+    cs = Math.cos(f.yaw)
+  const tx = f.x + f.size * (across * cs - 0.22 * sn)
+  const tz = f.z - f.size * (across * sn + 0.22 * cs)
+  const v = currentAt(p, tx, tz, drift)
+  w.trail.push({ x: tx, y: f.y, z: tz, u: v.x, v: v.z, born: p.time })
+}
 
 // A fast shell can outrun a minnow. Scatter across its path before it
 // arrives. In deep water fish can instead swim above a resting shell.
@@ -158,6 +185,8 @@ function spot(p, f, shallows) {
 }
 
 export function swim(p, f, i, shallows, dt) {
+  const fromX = f.x,
+    fromZ = f.z
   if (p.breaker || p.strokes.length) {
     const v = currentAt(p, f.x, f.z, drift)
     f.fear = Math.max(f.fear, 0.68 * smooth(0.37, 1.1, Math.hypot(v.x, v.z)))
@@ -279,4 +308,5 @@ export function swim(p, f, i, shallows, dt) {
   f.yaw = stable(f.yaw)
   f.beat = stable(f.beat)
   f.fear = stable(f.fear)
+  wake(p, f, fromX, fromZ, dt)
 }

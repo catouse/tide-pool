@@ -4,7 +4,7 @@ import { act, createPool, step, STEP } from '../src/sim/pool.js'
 import { surface, waterAt } from '../src/sim/habitat.js'
 import { suspendedSand } from '../src/scene/silt.js'
 import { graze } from '../src/sim/grazing.js'
-import { swim } from '../src/sim/shoal.js'
+import { swim, WAKE_SAMPLES } from '../src/sim/shoal.js'
 import { distance } from '../src/sim/math.js'
 
 test('in the same high water, darkness tightens the shoal and speeds up grazing', () => {
@@ -91,4 +91,56 @@ test('night plankton follow disturbed water and vanish again even after a seek',
   assert.deepEqual(flashes(2.53), crest)
   p.day = 1
   assert.equal(flashes(2.53).length, 0)
+})
+
+test('a sharp turn lights the real tail path briefly, even if the fish swims on or playback seeks', () => {
+  const p = createPool(27)
+  const f = p.fish[0]
+  p.fish = [f]
+  p.day = 0
+  const advance = () => {
+    p.time = ++p.tick * STEP
+    swim(p, f, 0, p.level, STEP)
+  }
+  advance()
+  assert.equal(f.wake, null)
+  act(p, { type: 'splash', x: f.x + 0.3 * Math.sin(f.yaw), z: f.z + 0.3 * Math.cos(f.yaw) })
+  p.ripples.length = p.silt.length = 0
+  for (let i = 0; i < 33; i++) {
+    advance()
+    assert.ok(f.wake.trail.length <= WAKE_SAMPLES)
+    const at = f.wake.trail.at(-1)
+    if (at.born !== p.time) continue
+    const across = 0.064 * Math.sin(f.beat - 0.22 * 11.8)
+    assert.ok(Math.abs(distance(at, f) - f.size * Math.hypot(0.22, across)) < 1e-6)
+  }
+  const saved = structuredClone(f.wake)
+  const sand = suspendedSand({})
+  const { attributes, drawRange } = sand.mesh.geometry
+  const flashes = () => {
+    sand.update(p)
+    const points = []
+    for (let i = 0; i < drawRange.count; i++) {
+      if (attributes.style.getZ(i) >= 0) continue
+      const x = attributes.position.getX(i),
+        y = attributes.position.getY(i),
+        z = attributes.position.getZ(i)
+      assert.ok(y > surface(x, z) && y < p.level)
+      points.push([x, y, z])
+    }
+    return points
+  }
+  const lit = flashes()
+  assert.equal(lit.length, WAKE_SAMPLES)
+  assert.deepEqual(flashes(), lit)
+  const now = p.time
+  p.time += 1.4
+  assert.equal(flashes().length, 0)
+  p.time = now
+  assert.deepEqual(flashes(), lit)
+  assert.deepEqual(f.wake, saved)
+  p.day = 1
+  assert.equal(flashes().length, 0)
+  advance()
+  assert.equal(f.wake, null)
 })

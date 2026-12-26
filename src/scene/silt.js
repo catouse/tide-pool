@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Points, ShaderMaterial } from 'three'
 import { MAX_PLUMES } from '../sim/silt.js'
+import { WAKE_SAMPLES } from '../sim/shoal.js'
 import { WAVE_SPEED, waveFront } from '../sim/current.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
 import { randomStream, smooth } from '../sim/math.js'
@@ -15,7 +16,7 @@ export function suspendedSand(shared) {
       z = (rng() - 0.5) * 5.8
     return { x, z, y: bed(x, z), phase: rng() * 6.28, size: 0.004 + rng() * 0.009 }
   })
-  const total = flecks.length * 2 + MAX_PLUMES * (31 + 4) + 6 * 16
+  const total = flecks.length * 2 + MAX_PLUMES * (31 + 4) + 6 * 16 + 8 * WAKE_SAMPLES
   const geo = new BufferGeometry()
   const pos = new BufferAttribute(new Float32Array(total * 3), 3)
   const style = new BufferAttribute(new Float32Array(total * 3), 3)
@@ -119,7 +120,19 @@ export function suspendedSand(shared) {
         }
       }
     }
-    if (dark)
+    if (dark) {
+      for (const f of p.fish) {
+        if (!f.wake) continue
+        const { trail, strength } = f.wake
+        for (let i = 0; i < trail.length; i++) {
+          const { x, y, z, u, v, born } = trail[i]
+          const age = p.time - born
+          const light = pulse(age) * strength * (1 - 0.49 * i / WAKE_SAMPLES)
+          if (light <= 0.006) continue
+          const size = f.size * (0.086 + 0.053 * Math.cos(i * 2.4 + born) ** 2 + 0.033 * age)
+          flash(x + u * age * 0.14, y + 0.044 * age, z + v * age * 0.14, size, light)
+        }
+      }
       for (const r of p.ripples) {
         const t = p.time - r.time
         if (t < 0 || t > 1.52) continue
@@ -143,6 +156,7 @@ export function suspendedSand(shared) {
           )
         }
       }
+    }
     geo.setDrawRange(0, n)
     pos.needsUpdate = style.needsUpdate = true
   }
