@@ -87,7 +87,7 @@ async function start() {
       const replay = history.open(id, relay, ids[index + 1])
       replay.ids = ids
       replay.index = index
-      const rate = index ? this.rate : 1
+      const rate = this.replay ? this.rate : 1
       Object.assign(this, scene(replay.pool, replay.subject, false), { replay, rate })
       this.reset = redraw = true
     },

@@ -75,6 +75,22 @@ export function exchanges(live) {
     return [id]
   }
 
+  // Two decisions can overlap without belonging to the same handoff.
+  // Keep the existing clips independent and offer the nearest other view.
+  function simultaneous(clip) {
+    let closest = 2.4 / STEP,
+      other = null
+    for (const [id, candidate] of saved) {
+      if (candidate.subject === clip.subject) continue
+      if (candidate.start.tick >= clip.end || clip.start.tick >= candidate.end) continue
+      const gap = Math.abs(candidate.end - clip.end)
+      if (gap > closest) continue
+      closest = gap
+      other = { id, subject: candidate.subject }
+    }
+    return other
+  }
+
   function open(id, relay = false, nextId) {
     const source = relay ? chain : saved
     const clip = source.get(id)
@@ -99,7 +115,8 @@ export function exchanges(live) {
       }
       while (pool.tick < tick) next()
     }
-    return { pool, next, seek, start: start.tick, end, subject, relay, declined: id !== subject }
+    const also = nextId ? null : simultaneous(clip)
+    return { pool, next, seek, start: start.tick, end, subject, relay, declined: id !== subject, also }
   }
   function relay(id) {
     return chain.has(id) ? [...chain.keys()] : saved.has(id) ? [id] : []

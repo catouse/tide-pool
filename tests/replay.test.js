@@ -5,6 +5,31 @@ import { exchanges } from '../src/sim/replay.js'
 
 const state = ({ inputs, random, ...world }) => world
 
+test('concurrent decisions offer the other view only after it ends, independently of a relay', () => {
+  const p = createPool()
+  const history = exchanges(p)
+  while (p.tick < 8556) history.advance()
+  assert.equal(history.open('shell-7').also, null)
+  while (p.tick < 8564) history.advance()
+  const before = structuredClone(state(p))
+  const third = history.open('crab-3')
+  assert.deepEqual(third.also, { id: 'shell-7', subject: 'crab-1' })
+  const first = history.open(third.also.id)
+  assert.deepEqual(first.also, { id: 'crab-3', subject: 'crab-3' })
+  assert.equal(first.end + 8, third.end)
+  assert.equal(history.open('crab-1', true, 'crab-2').also, null)
+  assert.deepEqual(history.sequence('crab-3'), ['crab-3'])
+  third.seek(Infinity)
+  first.seek(Infinity)
+  first.seek(8430 - first.start)
+  third.seek(8430 - third.start)
+  assert.deepEqual(state(first.pool), state(third.pool))
+  assert.deepEqual(state(p), before)
+  while (p.tick < 22600) history.advance()
+  assert.equal(history.open('crab-2').also, null)
+  assert.deepEqual(history.sequence('crab-2'), ['shell-8', 'crab-2'])
+})
+
 test('replaying, rewinding and scrubbing reproduce tide, splash and shell inputs without touching the live pool', () => {
   const p = createPool()
   const recorder = exchanges(p)

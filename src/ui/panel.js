@@ -94,6 +94,7 @@ function markup() {
         ${button('review', 'replay', '回看换壳', '回看换壳')}
         ${button('relay', null, '接力回看', '接力回看')}
         ${button('old', null, '看旧壳', '看旧壳')}
+        ${button('also', null, '同一刻', '同一刻')}
       </div>
       <nav id="review" class="glass" hidden aria-labelledby="review-title">
         <span id="review-title">换壳回放</span>
@@ -377,7 +378,7 @@ export function createPanel(player) {
   function run(cmd) {
     if (player.replay) {
       if (cmd === 'home' || cmd === 'title') cmd = 'resume'
-      if (!['play', 'speed', 'audio', 'full', 'plus', 'minus', 'hide', 'resume'].includes(cmd)) return
+      if (!['play', 'speed', 'audio', 'full', 'plus', 'minus', 'hide', 'resume', 'also'].includes(cmd)) return
     }
     if (['review', 'relay', 'offer', 'choose', 'feed', 'plus', 'minus'].includes(cmd)) player.observer.stop()
     if (!['feed', 'plus', 'minus', 'play', 'speed', 'audio', 'full'].includes(cmd)) feeding = false
@@ -427,6 +428,12 @@ export function createPanel(player) {
           if (old) select(old.claimed ?? old.id)
           break
         }
+        case 'also':
+          if (player.replay?.also) {
+            player.startClip([player.replay.also.id], 0, false)
+            playAudio()
+          }
+          break
         case 'relay':
         case 'review':
         case 'resume':
@@ -571,6 +578,15 @@ export function createPanel(player) {
     control('review').hidden = !ready
     control('relay').hidden = !chain
     control('old').hidden = !ready || chain || !byId(pool, c.previousShell) || c.returned || c.state === 'decline'
+    const also = control('also')
+    also.hidden = !replay?.also || (!player.paused && pool.tick !== replay.end)
+    if (!also.hidden) {
+      const number = pool.crabs.findIndex((crab) => crab.id === replay.also.subject) + 1
+      const label = '同一刻 · ' + pad(number) + ' 号'
+      write(also.querySelector('span'), label)
+      also.title = '补看' + label
+      also.setAttribute('aria-label', also.title)
+    }
     if (replay) {
       write(
         $('#review > span'),
@@ -601,7 +617,7 @@ export function createPanel(player) {
     control('follow').hidden = !!c?.shell
     $('#select').hidden = !c?.shell
     if (c?.shell) write($('.subject b'), '寄居蟹 ' + pad(pool.crabs.indexOf(c) + 1))
-    const subject = replay?.ids.length > 1 && c ? pad(pool.crabs.indexOf(c) + 1) + ' 号 · ' : ''
+    const subject = (replay?.ids.length > 1 || replay?.also) && c ? pad(pool.crabs.indexOf(c) + 1) + ' 号 · ' : ''
     const instruction = lens.closeUp > 0.55 ? '点沙地放下藻片' : '点水面或沙地投下藻片'
     const eater =
       lens.lastBite && c && (c.shell ? pad(pool.crabs.indexOf(c) + 1) + ' 号' : c.species === 'fish' ? '小鱼' : '海葵')
