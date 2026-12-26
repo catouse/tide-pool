@@ -39,7 +39,10 @@ export function breakWave(p) {
 
 export function updateCurrent(p) {
   if (p.breaker && p.time - p.breaker.start > 7.4) p.breaker = null
-  if (!p.breaker && p.time >= p.nextBreak && p.level > 0.4 && p.trend > 0) breakWave(p)
+  // Near high tide the inlet is still deep enough for a second swell to
+  // cross the shelf against a weak ebb. Waiting solely for a rising tide
+  // makes every later wave break at the same depth on the next flood.
+  if (!p.breaker && p.time >= p.nextBreak && p.level > 0.4 && (p.trend > 0 || p.level > 1.4)) breakWave(p)
   while (p.strokes.length && p.time - p.strokes[0].time > 1.65) p.strokes.shift()
 }
 

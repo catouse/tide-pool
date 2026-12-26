@@ -164,8 +164,14 @@ test('later floods roll new shells through the inlet, allowing refusal and a sec
   const decisions = []
   const [large, small] = p.crabs
   let first, start, settled, declined, switched
+  let secondSwell, eaten
   for (let i = 0; i < 34560; i++) {
     step(p)
+    if (!secondSwell && p.breaker?.start === p.time && p.trend < 0) {
+      assert.ok(p.level > 1.4 && p.arrivals > 0)
+      secondSwell = p.time
+      eaten = p.meals.anemone
+    }
     if (!first && p.arrivals) {
       first = p.shells.at(-1)
       start = { ...first }
@@ -202,6 +208,7 @@ test('later floods roll new shells through the inlet, allowing refusal and a sec
     if (event.type === 'swap' && byId(p, event.shell).washedIn && byId(p, event.crab).swaps > 1) switched = true
   }
   assert.ok(settled && declined && switched)
+  assert.ok(secondSwell && p.meals.anemone > eaten)
   assert.ok(first.rejected?.length)
   const second = p.shells[original.length + 1]
   assert.ok(large.size > small.size && second.nicked && !second.chipped)

@@ -51,7 +51,7 @@ test('a passing crab is in frame before it tries the shell a larger crab turned 
   advanceSteps(p, 20000)
   const c = p.crabs[1]
   let sawInspection = false
-  while (p.tick < 22400) {
+  while (p.tick < 24000) {
     frame()
     if (c.state === 'inspect') {
       assert.ok(p.shells.find((s) => s.id === c.target).rejected.includes(p.crabs[0].id))
@@ -60,9 +60,11 @@ test('a passing crab is in frame before it tries the shell a larger crab turned 
     if (!sawInspection) continue
     assert.equal(lens.follow, c.id)
     assert.ok(!lens.flight)
+    if (c.state === 'settle' && c.elapsed > 1) break
   }
   assert.ok(sawInspection)
   assert.equal(c.state, 'settle')
+  assert.ok(c.elapsed > 1)
 })
 
 test('a camera never chases a last bite that will be gone before arrival', () => {
