@@ -525,6 +525,11 @@ header {
 #ui:has(#shells:not([hidden])) .center {
   z-index: 3;
 }
+@media (max-width: 700px) {
+  #ui:has(#shells:not([hidden])) :is(#tides, .edge) {
+    display: none;
+  }
+}
 @media (min-width: 1050px) {
   #shells {
     right: -169px;
@@ -655,8 +660,14 @@ dd {
   .zoom {
     display: none;
   }
+  #ui:has(.pop:not([hidden])) #activity {
+    display: none;
+  }
 }
 @media (max-width: 920px) {
+  #guidebook {
+    max-height: calc(100dvh - var(--bottom) - var(--top) - 204px);
+  }
   #dock button {
     padding: 0 12px;
   }
@@ -768,12 +779,15 @@ dd {
   #readout {
     gap: 4px;
   }
-  #ui:has(.pop:not([hidden])) #activity {
-    display: none;
-  }
   .edge .pop,
   #phase {
     max-width: calc(100vw - 34px);
+  }
+  #guidebook {
+    max-height: calc(100dvh - var(--bottom) - var(--top) - 177px);
+  }
+  #guidebook dl {
+    row-gap: clamp(6px, 5vh - 22px, 13px);
   }
 }
 @media (max-width: 500px) {
@@ -833,7 +847,7 @@ dd {
     padding: 6px 12px;
   }
   #guidebook {
-    max-height: calc(100dvh - var(--bottom) - 84px);
+    max-height: calc(100dvh - var(--bottom) - 132px);
   }
   #clock {
     display: none;
@@ -852,11 +866,42 @@ dd {
   #ui:has(#activity:not([hidden])) .edge {
     bottom: calc(var(--bottom) + 58px);
   }
-  #guidebook {
-    max-height: calc(100dvh - var(--bottom) - 132px);
+  #guidebook,
+  #phase {
+    max-height: calc(100dvh - var(--bottom) - 185px);
   }
   #activity {
     bottom: calc(100% + 16px);
+  }
+}
+@media (max-height: 390px) {
+  .pop {
+    padding: 10px 14px;
+    bottom: calc(100% + 8px);
+  }
+  .pop h2,
+  #shells h2 {
+    margin-bottom: 5px;
+  }
+  #shells {
+    padding-block: 10px 6px;
+  }
+  #shells > button {
+    height: 37px;
+  }
+  #height {
+    margin: 6px 0 0;
+  }
+  #phase [data-action='wave'] {
+    position: absolute;
+    top: 4px;
+    right: 44px;
+    height: 32px;
+    margin: 0;
+    border: none;
+    width: auto;
+    padding: 0 8px;
+    font-size: 13px;
   }
 }
 @media (max-height: 540px) and (max-width: 500px) {
