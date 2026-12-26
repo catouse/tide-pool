@@ -1,10 +1,12 @@
 import { DoubleSide, RepeatWrapping, ShaderMaterial, TextureLoader } from 'three'
+import { WIDTH, HEIGHT } from '../sim/current.js'
 
 const vertex = /* glsl */ `
   varying vec3 P, N, C;
   varying vec2 UV;
   varying vec3 local;
-  uniform float time, water, flow;
+  uniform float time, water;
+  uniform sampler2D currentMap;
 
   #ifdef SHOAL
     uniform float beats[8];
@@ -31,17 +33,22 @@ const vertex = /* glsl */ `
     #endif
     P = (modelMatrix * vec4(p,1.)).xyz;
     N = normalize(mat3(modelMatrix) * n);
+    #if defined(ANEMONE) || defined(FRONDS)
+      vec2 current=(255.*texture2D(currentMap,.5+P.xz/vec2(${WIDTH / 5},${HEIGHT / 5})).rg-128.)/76.;
+    #endif
     #ifdef ANEMONE
       float flex = uv.y*uv.y * open * length(instanceMatrix[0].xyz);
       P.x += flex * .18 * sin(time * 1.77 + P.z*14.2);
       P.z += flex * .13 * cos(time * 1.98 - P.x*11.2);
+      P.xz+=flex*.34*current;
     #endif
     #ifdef FRONDS
       float sway = UV.y * UV.y;
       float immersed = smoothstep(-.19,.18,water - P.y + .27 * UV.y);
       P.x += sway * (.124 * sin(time * 1.46 + P.z * 2.8 + P.x * 1.6) + .032 * sin(time * 3.44 + P.x * 7.)) * immersed;
       P.z += sway * .075 * cos(P.x * 2.86 + time * 1.45) * immersed;
-      P.xz += vec2(.061,.088) * flow * sway * immersed;
+      P.xz += .24 * current * sway * immersed;
+      P.y -= .08*min(1.2,length(current))*sway*immersed;
       P.y -= sway * (1. - immersed) * .21;
     #endif
     gl_Position = projectionMatrix * viewMatrix * vec4(P,1.);

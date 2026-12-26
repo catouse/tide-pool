@@ -561,6 +561,21 @@ dd {
   accent-color: #96f1db;
   margin: 20px 0 7px;
 }
+#phase [data-action='wave'] {
+  width: 100%;
+  margin-top: 14px;
+  border-top: 1px solid #fff2;
+  padding-top: 14px;
+  color: var(--mint);
+}
+#phase {
+  max-height: calc(100dvh - 155px);
+  overflow: auto;
+}
+#guidebook {
+  max-height: calc(100dvh - 145px);
+  overflow: auto;
+}
 .range-label {
   display: flex;
   justify-content: space-between;

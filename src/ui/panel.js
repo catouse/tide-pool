@@ -82,6 +82,7 @@ function markup() {
         <div class="range-label">
           <span>${centimeters(LOW)}</span><span id="target"></span><span>${centimeters(HIGH)}</span>
         </div>
+        ${button('wave', null, '掀起一阵浪', '掀起一阵浪')}
       </section>
     </div>
     <div class="center">
@@ -141,6 +142,7 @@ function markup() {
           <dt>挑选空壳</dt><dd>长按投放空壳</dd>
           <dt>惊动寄居蟹</dt><dd>轻点它身旁的水面</dd>
           <dt>切换潮位</dt><dd>点潮汐曲线</dd>
+          <dt>拨动水流</dt><dd>按住水面片刻再划动</dd>
           <dt>暂停或继续</dt><dd>空格</dd>
           <dt>隐藏控件</dt><dd>H</dd>
         </dl>
@@ -353,6 +355,10 @@ export function createPanel(player) {
         }
         case 'offer':
           offer()
+          break
+        case 'wave':
+          if (!act(pool, { type: 'wave' })) inform('上一阵浪还未退去')
+          else if (player.paused) inform('继续播放后浪涌会到来')
           break
         case 'old': {
           const old = byId(pool, mainCrab().previousShell)

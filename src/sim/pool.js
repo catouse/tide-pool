@@ -1,6 +1,7 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
 import { bed, clearOfRocks, surface } from './habitat.js'
 import { offerings, assess, load, unwieldy } from './choice.js'
+import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 
 export const STEP = 1 / 60
 export const PERIOD = 144
@@ -77,6 +78,7 @@ export function createPool(seed = 27) {
     tracks: [],
     events: [],
     inputs: [],
+    ...makeCurrent(seed),
     fish: [],
   }
   pool.anemones = anemones.map(([x, z, r, kind], i) => {
@@ -275,7 +277,12 @@ function offer(p, c, style) {
 export function act(p, input) {
   let result = true
   if (input.type === 'splash') disturb(p, input.x, input.z)
-  else if (input.type === 'offer') result = offer(p, byId(p, input.id), input.style)
+  else if (input.type === 'wave') result = breakWave(p)
+  else if (input.type === 'stroke') {
+    result = stroke(p, input)
+    const last = p.ripples.at(-1)
+    if (result && (!last || p.time - last.time > 0.13)) ripple(p, input.x, input.z, 0.47)
+  } else if (input.type === 'offer') result = offer(p, byId(p, input.id), input.style)
   else if (input.type === 'tide') {
     // Reflect the phase around high tide to reverse the current without
     // jumping the water line or winding through the opposite extreme.
@@ -301,6 +308,7 @@ function environment(p) {
   p.level = tideHeight(p.phase)
   p.surge = p.level - old
   p.trend = Math.sign(p.level - old)
+  updateCurrent(p)
   p.wet = Math.max(p.level + 0.04, p.wet - STEP * 0.014)
   p.hour = (9.4 + (p.time * 12) / PERIOD) % 24
   p.day = smooth(5.2, 8, p.hour) * (1 - smooth(16.9, 19.7, p.hour))
@@ -335,7 +343,7 @@ function environment(p) {
 
 // Vacant shells roll with the wash at the water line. A claw bracing an aperture
 // takes it out of the current. Keep every shell and its ID when it moves.
-function roll(s, dx, dz) {
+function roll(p, s, dx, dz) {
   if (!clearOfRocks(s.x + dx, s.z + dz, 0.4 * s.size)) {
     // A loose shell can slide along the base of a rock, even if the
     // perpendicular component of the push would wedge it in the rock.
@@ -343,20 +351,38 @@ function roll(s, dx, dz) {
     else if (clearOfRocks(s.x, s.z + dz, 0.4 * s.size)) dx = 0
     else return
   }
+  // A pile pressing on a wall must stop instead of squeezing through an
+  // animal on the other side. Reject motion into its occupied footprint.
+  for (const c of p.crabs) {
+    const worn = byId(p, c.shell)
+    const blocks = (x, z, r) => (x + dx) ** 2 + (z + dz) ** 2 < Math.min(r * r, x * x + z * z)
+    if (blocks(s.x - c.x, s.z - c.z, 0.42 * c.size + 0.35 * s.size)) return
+    const d = carryDistance(worn.size)
+    if (blocks(s.x - c.x + Math.sin(c.yaw) * d, s.z - c.z + Math.cos(c.yaw) * d, 0.35 * (worn.size + s.size)))
+      return
+  }
   s.x += dx
   s.z += dz
   s.y = bed(s.x, s.z) + shellLift(s.size)
   s.yaw += (dx * Math.cos(s.yaw) - dz * Math.sin(s.yaw)) / (0.44 * s.size)
 }
 
+const drift = {}
+const mobile = (p, s) => !s.owner && !s.falling && (!s.claimed || byId(p, s.claimed).state === 'approach')
+
 function looseShells(p) {
   for (const s of p.shells) {
-    if (s.owner || s.falling) continue
-    if (s.claimed && byId(p, s.claimed).state !== 'approach') continue
+    if (!mobile(p, s)) continue
     const depth = (p.level - s.y) / s.size + 0.32
-    if (!s.claimed && depth > 0.01 && depth < 0.67) {
-      const wash = (p.surge * Math.sin((Math.PI * depth) / 0.67) * 0.57) / s.size
-      roll(s, 0.44 * wash, 0.73 * wash)
+    if (depth > 0.01 && depth < 1.8) {
+      currentAt(p, s.x, s.z, drift)
+      const motion = Math.hypot(drift.x, drift.z)
+      // The exposed toe of a heavy shell catches in sand. A flooded shell
+      // on the deep bed only moves under a passing breaker or a hand sweep.
+      const wash = smooth(0.085, 0.35, depth) * (1 - smooth(0.39, 0.72, depth))
+      const pulse = smooth(0.14, 0.74, motion) * smooth(0.01, 0.26, depth)
+      const drag = (STEP * (wash * 0.19 + pulse * 0.36)) / Math.max(0.5, s.size)
+      if (drag) roll(p, s, drift.x * drag, drift.z * drag)
     }
     for (const c of p.crabs) {
       if (s.claimed || !c.detour || c.state !== 'walk') continue
@@ -364,16 +390,51 @@ function looseShells(p) {
         near = 0.49 * c.size + 0.39 * s.size
       if (d >= near || d < 0.0001) continue
       const shift = Math.min(0.012, near - d) / d
-      roll(s, (s.x - c.x) * shift, (s.z - c.z) * shift)
+      roll(p, s, (s.x - c.x) * shift, (s.z - c.z) * shift)
     }
-    for (const other of p.shells) {
-      if (other === s || other.falling) continue
-      const d = distance(s, other),
-        min = 0.36 * (s.size + other.size)
-      if (d >= min || d < 0.0001) continue
-      const push = (min - d) / d
-      roll(s, (s.x - other.x) * push, (s.z - other.z) * push)
+  }
+  // Solve contacts after the whole bed has moved. Push through a pile of
+  // loose shells rather than letting the last one overlap a worn shell.
+  for (let pass = 0; pass < 4; pass++) {
+    let crowded = false
+    for (let i = 0; i < p.shells.length; i++) {
+      const a = p.shells[i]
+      if (a.falling) continue
+      for (let j = 0; j < i; j++) {
+        const b = p.shells[j]
+        const min = 0.36 * (a.size + b.size)
+        if (b.falling || Math.abs(a.x - b.x) > min + 0.23 || Math.abs(a.z - b.z) > min + 0.23) continue
+        const canA = mobile(p, a),
+          canB = mobile(p, b)
+        if (!canA && !canB) continue
+        const s = canA ? a : b,
+          other = canA ? b : a
+        let dx = s.x - other.x,
+          dz = s.z - other.z
+        if (other.owner) {
+          const c = byId(p, other.owner)
+          if (c.tuck) {
+            // Keep room for the full extension of a startled crab.
+            const x = s.x - c.x + Math.sin(c.yaw) * carryDistance(other.size)
+            const z = s.z - c.z + Math.cos(c.yaw) * carryDistance(other.size)
+            if (x * x + z * z < dx * dx + dz * dz) {
+              dx = x
+              dz = z
+            }
+          }
+        }
+        const d = Math.hypot(dx, dz)
+        if (d >= min - 0.00001 || d < 0.00001) continue
+        const push = (min - d) / d
+        if (d < min - 0.002) crowded = true
+        if (canA && canB) {
+          const split = other.size / (s.size + other.size)
+          roll(p, other, -dx * push * (1 - split), -dz * push * (1 - split))
+          roll(p, s, dx * push * split, dz * push * split)
+        } else roll(p, s, dx * push, dz * push)
+      }
     }
+    if (!crowded) break
   }
 }
 
@@ -481,7 +542,9 @@ function advance(p, c, to, stop, seeking) {
   )
   if (!sidestep) c.yaw = yaw
   if (d < stop + 0.013 && Math.abs(turn) < 0.065) return true
-  const speed = (seeking ? 0.31 : 0.2) * c.size * (0.8 + p.day * 0.2)
+  const flow = currentAt(p, c.x, c.z, drift)
+  const against = clamp(-flow.x * Math.sin(c.yaw) - flow.z * Math.cos(c.yaw), 0, 1)
+  const speed = (seeking ? 0.31 : 0.2) * c.size * (0.8 + p.day * 0.2) * (1 - 0.47 * smooth(0.15, 1, against))
   const stride = Math.min(
     Math.max(0, d - stop),
     speed * STEP * (sidestep ? 0.8 : 1 - smooth(0.04, 0.38, Math.abs(turn))),
@@ -727,7 +790,8 @@ function updateCrab(p, c) {
       transfer(p, c, shell, target)
       break
   }
-  const hidden = c.state === 'hide' ? 1 - smooth(2.1, 3.35, c.elapsed) : 0
+  const brace = p.breaker && !c.target ? currentAt(p, c.x, c.z, drift).crest * 0.32 : 0
+  const hidden = c.state === 'hide' ? 1 - smooth(2.1, 3.35, c.elapsed) : brace
   c.tuck += (hidden - c.tuck) * 0.25
   if (c.tuck < 0.0001) c.tuck = 0
   c.y = bed(c.x, c.z)
@@ -813,6 +877,10 @@ function feet(pool, c, travelled, shell, target) {
 }
 
 function swim(p, f, i, shallows) {
+  if (p.breaker || p.strokes.length) {
+    const v = currentAt(p, f.x, f.z, drift)
+    f.fear = Math.max(f.fear, 0.68 * smooth(0.37, 1.1, Math.hypot(v.x, v.z)))
+  }
   const t = p.time * 0.33,
     a = t + i * 0.36
   const ebb = 1 - smooth(0.19, 0.75, shallows)
@@ -873,6 +941,7 @@ export function step(p) {
   p.time = ++p.tick * STEP
   environment(p)
   for (const a of p.anemones) {
+    if (p.breaker && currentAt(p, a.x, a.z, drift).crest > 0.7) a.retreat = 0.9
     a.retreat = Math.max(0, a.retreat - STEP)
     const extended = a.retreat ? 0 : smooth(0.017, 0.18, p.level - a.y)
     a.open += (extended - a.open) * (extended > a.open ? 0.013 : 0.117)

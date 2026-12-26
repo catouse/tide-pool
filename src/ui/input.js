@@ -1,10 +1,12 @@
 import { clamp } from '../sim/math.js'
 import { act } from '../sim/pool.js'
+import { surface } from '../sim/habitat.js'
 
 export function bindInput(player, ui) {
   const canvas = player.lens.canvas,
     points = new Map()
   let start, drag, pan, dismissed, picked, last, span
+  let heldAt, sweeping, lastWater
   let hoverAt,
     lastHover = 0
   const point = (e) => ({ x: e.clientX, y: e.clientY })
@@ -34,10 +36,13 @@ export function bindInput(player, ui) {
     canvas.setPointerCapture(e.pointerId)
     if (points.size > 1) {
       drag = true
+      sweeping = false
       pinch()
       return
     }
     start = last = point(e)
+    heldAt = e.timeStamp
+    sweeping = false
     pan = e.button !== 0 || e.shiftKey
     drag = false
     dismissed = ui.close()
@@ -52,7 +57,35 @@ export function bindInput(player, ui) {
     points.set(e.pointerId, now)
     if (points.size > 1) return pinch()
     if (!drag && separation(now, start) < (e.pointerType === 'mouse' ? 4 : 9)) return
+    if (
+      !drag &&
+      !pan &&
+      !picked &&
+      !dismissed &&
+      !player.paused &&
+      !player.replay &&
+      (e.altKey || e.timeStamp - heldAt > 285)
+    ) {
+      lastWater = player.lens.point(start.x, start.y).clone()
+      sweeping = surface(lastWater.x, lastWater.z) < player.pool.level
+    }
     drag = true
+    if (sweeping) {
+      const hit = player.lens.point(now.x, now.y)
+      if (Math.hypot(hit.x - lastWater.x, hit.z - lastWater.z) > 0.085) {
+        if (!player.paused && !player.replay)
+          act(player.pool, {
+            type: 'stroke',
+            x: hit.x,
+            z: hit.z,
+            dx: hit.x - lastWater.x,
+            dz: hit.z - lastWater.z,
+          })
+        lastWater.copy(hit)
+      }
+      last = now
+      return
+    }
     const dx = now.x - last.x,
       dy = now.y - last.y
     if (pan && player.replay) return

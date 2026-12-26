@@ -22,6 +22,7 @@ import {
   WebGLRenderTarget,
 } from 'three'
 import { clamp, ease, mix, randomStream } from '../sim/math.js'
+import { WIDTH, HEIGHT, writeCurrent } from '../sim/current.js'
 
 function waves() {
   const n = 256,
@@ -107,7 +108,7 @@ const ocean = /* glsl */ `
   uniform vec2 clip, pixel, spread;
   uniform float time, water, day, warmth, focus, closeUp, flow;
   uniform mat4 eye;
-  uniform sampler2D colorMap, depthMap, grain, caustic;
+  uniform sampler2D colorMap, depthMap, grain, caustic, currentMap;
   uniform vec4 rings[6];
   uniform int ringCount;
 
@@ -161,7 +162,10 @@ const ocean = /* glsl */ `
     }
     return mix(sky,texture2D(colorMap,hit).rgb,weight);
   }
-  vec3 swells(vec2 p, out float wake) {
+  vec3 swells(vec2 p, out float wake, out float crest) {
+    vec3 jet=texture2D(currentMap, .5+p/vec2(${WIDTH / 5},${HEIGHT / 5})).rgb;
+    vec2 velocity=(255.*jet.xy-128.)/76.;
+    p-=.15*velocity;
     vec3 a = texture2D(grain, p * vec2(.19,.36) + time * vec2(.033,-.064)).rgb - .5;
     vec3 b = texture2D(grain, vec2(p.x*.29+p.y*.13,p.y*.42-p.x*.18) - time * vec2(.051,.073)).rgb - .5;
     vec3 c = texture2D(grain, p *.96 + time * vec2(.041,-.088)).rgb - .5;
@@ -173,6 +177,9 @@ const ocean = /* glsl */ `
     float lift = .63+.17*sin(time*.94-p.x*.73)+.2*abs(flow);
     s.z = .76*s.z + lift*sin(swell) + .22*sin(crossWave);
     s.xy -= vec2(.16,.33)*lift*cos(swell)+vec2(-.064,.099)*cos(crossWave);
+    crest=smoothstep(.11,.98,jet.z*(.92+.51*b.z+.31*c.z));
+    s.xy-=.22*velocity*(.5+a.z)+velocity*.49*s.z;
+    s.z+=crest*(1.76+.77*a.z);
     wake = 0.;
     for (int i=0; i<6; i++) {
       if (i>=ringCount) break;
@@ -199,8 +206,8 @@ const ocean = /* glsl */ `
     float dy = max(.03,-ray.y);
     float toWater = max(0., (from.y - water) / dy);
     vec2 hit = from.xz + ray.xz * toWater;
-    float wake;
-    vec3 wave = swells(hit,wake);
+    float wake, crest;
+    vec3 wave = swells(hit,wake,crest);
     float surface = water + wave.z * .051;
     float sub = surface - world.y;
     vec3 V = -normalize(ray);
@@ -254,6 +261,14 @@ const ocean = /* glsl */ `
       rgb = mix(rgb,reflection,min(.8,sheen));
       rgb += (glints+glitter)*visible*tint*(.44+.56*day)*(1.-.86*bankHit)*(1.-.65*rgb);
       rgb += min(1.,wake)*above*near*.18*tint;
+      if(crest>.02 && above>.1) {
+        vec2 laceCoord = hit*vec2(.97,1.7) - time*vec2(.22,.58);
+        float cells=texture2D(grain,laceCoord+wave.xy*.086).b;
+        vec4 flecks=texture2D(grain,laceCoord*3.68+cells*.11);
+        float lace=1.-smoothstep(.0,.076,abs(cells+.37*flecks.b-.69));
+        float lather=smoothstep(.57,.86,cells*.44+flecks.b*.41+flecks.a*.15+.075*wave.z-.13);
+        rgb=mix(rgb,tint,crest*(.038+.42*lather+.21*lace)*above*near*(1.-closeUp*.76));
+      }
       if(sub<.096 && above>0.) {
         // A thin meniscus wraps the rocks. Only the advancing wave crests
         // leave flecks of foam further out on the water.
@@ -306,7 +321,10 @@ export function createOcean(canvas) {
   const sun = new Vector3()
   const light = new OrthographicCamera(-7.5, 7.5, 7.5, -7.5, 0.3, 32)
   const shadowMat = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false })
+  const currents = new DataTexture(new Uint8Array(WIDTH * HEIGHT * 4), WIDTH, HEIGHT)
+  currents.magFilter = currents.minFilter = LinearFilter
   const shared = {
+    currentMap: { value: currents },
     grain: { value: waves() },
     shadowMapSun: { value: shadow.depthTexture },
     shadowPass: { value: false },
@@ -357,6 +375,10 @@ export function createOcean(canvas) {
     shellCount = 0
   function draw(p, camera, focus, closeUp, still) {
     renderer.info.reset()
+    if (still || previous !== p.tick) {
+      writeCurrent(p, currents.image.data)
+      currents.needsUpdate = true
+    }
     shared.water.value = p.level
     shared.damp.value = p.wet
     shared.day.value = p.day
@@ -366,11 +388,12 @@ export function createOcean(canvas) {
     uniforms.ringCount.value = p.ripples.length
     p.ripples.forEach((r, i) => uniforms.rings.value[i].set(r.x, r.z, Math.max(0, p.time - r.time), r.strength))
     for (let i = p.tracks.length - 1; i >= 0 && uniforms.ringCount.value < 6; i--) {
-      const mark = p.tracks[i], age = p.time - mark.time
+      const mark = p.tracks[i],
+        age = p.time - mark.time
       if (age > 0.51) break
       const depth = (p.level - mark.y) / mark.size
       if (age < 0 || depth <= 0 || depth > 0.115) continue
-      const strength = 0.138 * mark.size * (1 - age / 0.51) * Math.sin(Math.PI * depth / 0.115)
+      const strength = 0.138 * mark.size * (1 - age / 0.51) * Math.sin((Math.PI * depth) / 0.115)
       uniforms.rings.value[uniforms.ringCount.value++].set(mark.x, mark.z, age * 0.61, strength)
     }
     uniforms.from.value.copy(camera.position)
