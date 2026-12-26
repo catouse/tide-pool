@@ -6,7 +6,8 @@ import { distance, randomStream } from '../src/sim/math.js'
 const days = 2
 const ticks = Math.round((days * 2 * PERIOD) / STEP)
 
-function check(seed, interact) {
+function check(seed, mode) {
+  const interact = mode !== 'natural'
   const p = createPool(seed)
   const random = randomStream(seed)
   const start = p.shells.length
@@ -23,6 +24,28 @@ function check(seed, interact) {
   }
   for (let t = 0; t < ticks; t++) {
     if (interact) {
+      if (mode === 'mixed') {
+        if (t % 987 === 510) act(p, { type: 'wave' })
+        if (t % 347 === 24) {
+          const c = p.crabs[Math.floor(t / 347) % p.crabs.length]
+          act(p, {
+            type: 'feed',
+            x: c.x + 0.65 * Math.sin(c.yaw),
+            z: c.z + 0.65 * Math.cos(c.yaw),
+            sunk: t % 2 === 0,
+          })
+        }
+        if (t % 643 < 60 && t % 6 === 0) {
+          const a = t / 257
+          act(p, {
+            type: 'stroke',
+            x: -1.21 + 1.73 * Math.cos(a),
+            z: -1.46 + 1.5 * Math.sin(a),
+            dx: Math.sin(a),
+            dz: Math.cos(a),
+          })
+        }
+      }
       if (t % 1379 === 10) {
         const crab = p.crabs[Math.floor(t / 1379) % p.crabs.length]
         if (act(p, { type: 'offer', id: crab.id })) received++
@@ -100,9 +123,14 @@ function check(seed, interact) {
     }
   }
   if (!interact && p.crabs.some((c) => c.swaps === 0)) fail('incomplete natural exchange chain')
+  if (mode === 'mixed') {
+    for (const type of ['wave', 'feed', 'stroke', 'offer', 'splash', 'tide']) {
+      if (!p.inputs.some((input) => input.type === type)) fail('missing input ' + type)
+    }
+  }
   return {
     seed,
-    mode: interact ? 'interactive' : 'natural',
+    mode,
     ticks,
     received,
     arrivals: p.arrivals,
@@ -114,7 +142,8 @@ function check(seed, interact) {
 }
 
 const report = []
-for (const seed of [27, 21, 55, 421, 3123]) report.push(check(seed, false))
-for (const seed of [1298, 338, 4, 7732, 4562]) report.push(check(seed, true))
+for (const seed of [27, 21, 55, 421, 3123]) report.push(check(seed, 'natural'))
+for (const seed of [1298, 338, 4, 7732, 4562]) report.push(check(seed, 'interactive'))
+for (const seed of [7732, 27, 3123, 1298, 4]) report.push(check(seed, 'mixed'))
 console.table(report)
 console.log(`${report.length * ticks} ticks, ${report.length * days} simulated days`)
