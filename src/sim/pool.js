@@ -1,6 +1,6 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
 import { bed, clearOfRocks, surface } from './habitat.js'
-import { offerings, assess, load } from './choice.js'
+import { offerings, assess, load, unwieldy } from './choice.js'
 
 export const STEP = 1 / 60
 export const PERIOD = 144
@@ -105,6 +105,8 @@ export function createPool(seed = 27) {
       speed: 0,
       tuck: 0,
       swaps: 0,
+      returning: false,
+      returned: false,
       feet: [],
     }
     pool.crabs.push(c)
@@ -156,6 +158,7 @@ function release(p, c) {
   }
   c.target = null
   c.goal = null
+  c.returning = false
 }
 
 function ripple(p, x, z, strength) {
@@ -236,7 +239,8 @@ function freeSpot(p, pos, c, radius, canPush = false) {
 }
 
 function offer(p, c, style) {
-  if (!c?.shell || c.target || p.shells.length >= MAX_SHELLS || c.state === 'hide') return false
+  if (!c?.shell || c.target || p.shells.length >= MAX_SHELLS || c.state === 'hide' || c.state === 'trial')
+    return false
   if (p.shells.some((s) => s.falling && s.offeredTo === c.id)) return false
   if (style && !Object.hasOwn(offerings, style)) return false
   const count = p.shells.length - 6
@@ -381,6 +385,7 @@ function carry(c, s) {
     0.014 * Math.sin(c.gait * 2) * c.speed
   s.yaw = c.yaw
   s.pitch = 0.24 * (1 - c.tuck) + 0.034 * c.speed * Math.sin(c.gait)
+  if (c.state === 'trial') s.pitch += 0.1 * Math.sin(c.gait) * c.speed
 }
 
 function findShell(p, c) {
@@ -410,12 +415,7 @@ function findShell(p, c) {
     }
   }
   if (!best) return false
-  c.goal = null
-  c.detour = false
-  best.claimed = c.id
-  c.target = best.id
-  setState(c, 'approach')
-  log(p, 'approach', c, best)
+  beginApproach(p, c, best)
   return true
 }
 
@@ -506,6 +506,15 @@ function advance(p, c, to, stop, seeking) {
   return false
 }
 
+function beginApproach(p, c, s) {
+  c.goal = null
+  c.detour = false
+  s.claimed = c.id
+  c.target = s.id
+  setState(c, 'approach')
+  log(p, 'approach', c, s)
+}
+
 function transfer(p, c, current, next) {
   const t = clamp(c.elapsed / EXCHANGE)
   const turn = smooth(0.14, 0.78, t),
@@ -532,8 +541,70 @@ function transfer(p, c, current, next) {
     next.rejected = null
     c.shell = next.id
     c.swaps++
+    const returning = c.returning
     release(p, c)
-    log(p, 'swap', c, next)
+    c.returned = returning
+    if (returning) current.rejected = [c.id]
+    if (!returning && load(c, next) > 1.74) {
+      // Walk across the line between the shells. The discarded shell stays
+      // free to roll or be taken until the crab actually turns back for it.
+      log(p, 'try', c, next)
+      setState(c, 'trial', 2.6)
+      chooseTrialSide(p, c)
+      return
+    }
+    log(p, returning ? 'return' : 'swap', c, next)
+    setState(c, 'settle', 3.3)
+  }
+}
+
+function chooseTrialSide(p, c) {
+  c.trialX = c.x
+  c.trialZ = c.z
+  c.trialSide = 0
+  for (const sign of [-1, 1]) {
+    const side = 0.27 * c.size * sign
+    const pos = { x: c.x + Math.cos(c.yaw) * side, z: c.z - Math.sin(c.yaw) * side }
+    if (
+      clearOfRocks(pos.x, pos.z, 0.6 * c.size) &&
+      p.crabs.every((other) => other === c || distance(pos, other) > clearance(p, c, other))
+    ) {
+      c.trialSide = side
+      break
+    }
+  }
+}
+
+function tryShell(p, c, shell) {
+  const t = c.elapsed / c.wait
+  const d = c.trialSide * (0.5 * smooth(0.08, 0.38, t) + 0.5 * smooth(0.45, 0.76, t))
+  const x = c.trialX + Math.cos(c.yaw) * d,
+    z = c.trialZ - Math.sin(c.yaw) * d
+  const back = {
+    x: x - Math.sin(c.yaw) * carryDistance(shell.size),
+    z: z - Math.cos(c.yaw) * carryDistance(shell.size),
+  }
+  const free =
+    p.shells.every((s) => s === shell || s.falling || distance(back, s) > 0.36 * (s.size + shell.size)) &&
+    p.crabs.every((o) => o === c || distance({ x, z }, o) > clearance(p, c, o))
+  c.speed = free ? clamp((distance(c, { x, z }) / STEP / c.size) * 4) : 0
+  if (free) {
+    c.x = x
+    c.z = z
+  }
+  if (t < 1) return
+  const old = byId(p, c.previousShell)
+  if (
+    unwieldy(c, shell) &&
+    !old.owner &&
+    !old.claimed &&
+    distance(c, old) < 1.6 * c.size &&
+    clearPath(p, c, old, carryDistance(old.size))
+  ) {
+    c.returning = true
+    beginApproach(p, c, old)
+  } else {
+    log(p, 'swap', c, shell)
     setState(c, 'settle', 3.3)
   }
 }
@@ -547,6 +618,9 @@ function updateCrab(p, c) {
     wasZ = c.z,
     wasYaw = c.yaw
   switch (c.state) {
+    case 'trial':
+      tryShell(p, c, shell)
+      break
     case 'decline':
     case 'hide':
     case 'settle':
@@ -582,7 +656,7 @@ function updateCrab(p, c) {
         bed(target.x, target.z) + shellLift(target.size) + (0.067 * c.size * lift) / Math.max(1, load(c, target))
       target.pitch = -0.15 + 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU)
       if (progress >= 1) {
-        const reason = assess(c, shell, target)
+        const reason = c.returning ? null : assess(c, shell, target)
         if (reason) {
           c.reason = reason
           ;(target.rejected ??= []).push(c.id)

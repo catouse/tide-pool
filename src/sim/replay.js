@@ -14,7 +14,7 @@ export function exchanges(live) {
   function advance() {
     step(live)
     for (const c of live.crabs) {
-      if (c.elapsed || c.state === 'exchange') continue
+      if (c.elapsed || c.state === 'exchange' || c.state === 'trial' || c.returning) continue
       if (c.state === 'inspect') {
         pending.set(c.id, { start: copy(live), index: live.inputs.length })
         continue

@@ -19,6 +19,8 @@ const cavity = [1, 0.99, 1, 0.955, 1.02]
 const weight = [1, 1.03, 0.96, 1.23, 0.82]
 export const load = (c, s) => weight[s.kind] * (s.size / c.size) ** 3
 
+export const unwieldy = (c, s) => load(c, s) * balance[c.profile].load > 1.3
+
 export function cost(c, s) {
   const { ideal, load: sensitivity } = balance[c.profile]
   const space = (cavity[s.kind] * s.size) / c.size

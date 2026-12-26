@@ -154,7 +154,10 @@ function actionText(pool, c) {
   if (c.owner !== undefined) return names[c.kind] + ' · 空壳'
   if (pool.shells.some((s) => s.offeredTo === c.id && s.falling)) return '等待空壳落底'
   const s = byId(pool, c.target)
+  if (c.returning && c.state !== 'exchange') return '新壳太重，回头检查原壳'
   switch (c.state) {
+    case 'trial':
+      return '背起新壳，试走几步'
     case 'approach': {
       const previous = pool.crabs.findIndex((crab) => crab !== c && crab.previousShell === s.id)
       if (previous >= 0) return '靠近 ' + pad(previous + 1) + ' 号留下的' + names[s.kind]
@@ -168,6 +171,7 @@ function actionText(pool, c) {
       if (c.elapsed < EXCHANGE * 0.68) return '转身，腹部对准壳口'
       return '倒退钻进' + names[s.kind]
     case 'settle':
+      if (c.returned) return '换回了原来的' + names[byId(pool, c.shell).kind]
       return '换壳成功 · ' + names[byId(pool, c.shell).kind]
     case 'decline':
       return rejections[c.reason]
@@ -253,10 +257,14 @@ export function createPanel(player) {
     const c =
       candidates.find(
         (crab) =>
-          !crab.target && crab.state !== 'hide' && !pool.shells.some((s) => s.falling && s.offeredTo === crab.id),
+          !crab.target &&
+          crab.state !== 'hide' &&
+          crab.state !== 'trial' &&
+          !pool.shells.some((s) => s.falling && s.offeredTo === crab.id),
       ) ?? mainCrab()
     select(c.id)
     if (c.target) return inform('它已经找到一枚空壳')
+    if (c.state === 'trial') return inform('它正在试穿新壳')
     if (c.state === 'hide') return inform('等它探出身子再投壳')
     if (pool.shells.some((s) => s.falling && s.offeredTo === c.id)) return inform('空壳正在下落')
     if (pool.shells.length >= MAX_SHELLS) return inform('池中螺壳已达上限')
