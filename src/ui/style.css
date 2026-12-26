@@ -54,6 +54,23 @@ body {
 #loading i {
   font-size: 26px;
 }
+#loading progress {
+  position: absolute;
+  top: calc(50% + 35px);
+  width: min(190px, 58vw);
+  height: 3px;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  accent-color: var(--mint);
+  background: #ffffff21;
+}
+#loading progress::-webkit-progress-bar {
+  background: transparent;
+}
+#loading progress::-webkit-progress-value {
+  background: var(--mint);
+}
 #ui {
   pointer-events: none;
   user-select: none;

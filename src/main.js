@@ -15,15 +15,36 @@ import { Observer } from './scene/observer.js'
 import { createPanel } from './ui/panel.js'
 import { bindInput } from './ui/input.js'
 
+// Long observation links can span several tides. Let the browser paint
+// between batches, but record every tick, including earlier shell handoffs.
+async function restore(history, ticks) {
+  if (!ticks) return
+  const progress = document.createElement('progress')
+  progress.max = ticks
+  progress.setAttribute('aria-label', '还原潮池进度')
+  const start = performance.now()
+  let deadline = start + 13
+  for (let i = 1; i <= ticks; i++) {
+    history.advance()
+    if (i % 64 || performance.now() < deadline) continue
+    progress.value = i
+    if (!progress.isConnected && performance.now() - start > 140) {
+      document.querySelector('#loading').append(progress)
+    }
+    await (globalThis.scheduler?.yield?.() ?? new Promise((resolve) => setTimeout(resolve, 0)))
+    deadline = performance.now() + 13
+  }
+  progress.value = ticks
+}
+
 async function start() {
   const params = new URLSearchParams(location.search)
   const canvas = document.querySelector('#sea')
   const ocean = createOcean(canvas)
-  const mat = await materials(ocean.shared)
   const pool = createPool(Number(params.get('seed') ?? 27) >>> 0)
   const history = exchanges(pool)
   const ticks = clamp(Math.floor(Number(params.get('step')) || 0), 0, 86400)
-  for (let i = 0; i < ticks; i++) history.advance()
+  const [mat] = await Promise.all([materials(ocean.shared), restore(history, ticks)])
   const reef = createReef(mat)
   function scene(source, follow, paused) {
     const frame = createFrame(source)
