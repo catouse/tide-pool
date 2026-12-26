@@ -15,7 +15,8 @@ export function createFrame(pool) {
   const view = track(pool, ['time', 'level', 'wet', 'day'])
   view.crabs = pool.crabs.map((c) => {
     const pose = track(c, [...xyz, 'yaw', 'gait', 'tuck', 'speed', 'elapsed'])
-    pose.feet = c.feet.map((f) => track(f, xyz))
+    pose.feet = c.feet.map((f) => track(f, [...xyz, 'sink']))
+    pose.claw = track(c.claw, [...xyz, 'weight', 'open'])
     return pose
   })
   view.fish = pool.fish.map((f) => track(f, [...xyz, 'yaw', 'beat']))

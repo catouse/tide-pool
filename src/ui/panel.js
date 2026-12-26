@@ -188,6 +188,7 @@ function actionText(pool, c) {
     case 'walk':
       return c.y > waterAt(pool, c.x, c.z) ? '爬向浅水' : '在沙地上觅食'
     default:
+      if (c.claw.weight > 0.18) return '用小螯翻找沙里的食物'
       return '停在' + (c.y > waterAt(pool, c.x, c.z) ? '湿沙上' : '浅水中') + '休息'
   }
 }

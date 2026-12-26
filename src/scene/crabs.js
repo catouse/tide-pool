@@ -421,7 +421,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     tail.rotation.x = 0.065 * Math.sin(pulse * 2.12) * exposed
     const disturbance = pool.ripples.at(-1)
     const nearby = disturbance && time - disturbance.time < 1.5 && distance(c, disturbance) < 2.1
-    const interest = byId(pool, c.target || c.watching) || (nearby ? disturbance : null)
+    const interest =
+      byId(pool, c.target || c.watching) || (c.claw.weight > 0.2 ? c.claw : nearby ? disturbance : null)
     const aiming = interest && c.state !== 'exchange' ? smooth(0, 0.4, c.elapsed) * (1 - tucked) : 0
     const glance = aiming ? clamp(delta(c.yaw, bearing(c, interest)), -1, 1) * aiming : 0
     for (let i = 0; i < stalks.length; i++) {
@@ -459,7 +460,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
       const f = c.feet[i],
         dx = (f.x - c.x) / c.size,
         dz = (f.z - c.z) / c.size
-      foot.set(dx * cs - dz * sn, (f.y - c.y) / c.size + 0.007, dx * sn + dz * cs)
+      foot.set(dx * cs - dz * sn, (f.y - c.y - f.sink) / c.size + 0.007, dx * sn + dz * cs)
       foot.x = mix(foot.x, 0.131 * s, tucked)
       foot.z = mix(foot.z, 0.016, tucked)
       foot.y = mix(foot.y, 0.167, tucked)
@@ -485,7 +486,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         { hand, finger } = hands[k]
       const pick = 0.5 + 0.5 * Math.sin(5.9 * time + k * 2.63),
         reach = 1 - tucked * 0.57
-      const open = grip * (0.13 + 0.74 * pick)
+      const pinch = k === 1 && !grip ? c.claw.weight * (1 - tucked) : 0
+      const open = grip * (0.13 + 0.74 * pick) + pinch * c.claw.open
       const z = (k ? 0.295 : 0.312) + 0.027 * Math.sin(c.gait + k) * c.speed - 0.047 * exposed
       const across = s * (0.233 + Math.sin(pulse * 0.84 + k) * 0.022 - 0.034 * exposed) * reach
       const base =
@@ -508,6 +510,16 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         hand.rotation.x = mix(hand.rotation.x, clamp(pitch, -0.76, 0.3), grip)
         tip.set(-0.078 * s, -0.005, 0.227).applyQuaternion(hand.quaternion)
         hand.position.lerp(contact.addScaledVector(tip, -hand.scale.x), grip)
+      }
+      if (pinch) {
+        const dx = (c.claw.x - c.x) / c.size,
+          dz = (c.claw.z - c.z) / c.size
+        contact.set(dx * cs - dz * sn, (c.claw.y - c.y) / c.size, dx * sn + dz * cs)
+        hand.rotation.x = mix(hand.rotation.x, clamp(0.61 - contact.y * 1.15, 0.12, 0.86), pinch)
+        hand.rotation.y = mix(hand.rotation.y, clamp(contact.x - 0.23, -0.55, 0.4), pinch)
+        hand.rotation.z = mix(hand.rotation.z, -0.24, pinch)
+        tip.set(-0.078, -0.005, 0.227).applyQuaternion(hand.quaternion)
+        hand.position.lerp(contact.addScaledVector(tip, -hand.scale.x), pinch)
       }
       finger.rotation.x = -0.078 - 0.13 * pick - 0.42 * open
       finger.rotation.y = -0.13 * s * open

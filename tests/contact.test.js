@@ -115,3 +115,29 @@ test('antennae slide around the lip, stay above the bed and bend the same way on
   pose(56)
   assert.notEqual(before, first.getObjectByName('left-palp').rotation.x)
 })
+
+test('each sifting furrow starts at a rendered claw tip and a splash interrupts the reach', () => {
+  const p = createPool(),
+    shells = createShells({}),
+    basic = new MeshBasicMaterial()
+  const crabs = createCrabs(p, { gloss: basic, soft: basic, matte: basic }, {})
+  for (let i = 0; i < 1500; i++) {
+    step(p)
+    const mark = p.tracks.at(-1)
+    if (!mark?.sift || mark.time !== p.time) continue
+    const crab = p.crabs.find((c) => c.claw.x === mark.x)
+    assert.ok(crab.feet.some((f) => f.sink > 0.004))
+    shells.update(p)
+    crabs.update(p, shells.models)
+    const hand = crabs.root.children[p.crabs.indexOf(crab)].getObjectByName('minor')
+    const tip = hand.localToWorld(new Vector3(-0.078, -0.005, 0.227))
+    assert.ok(tip.distanceTo(mark) < 0.006)
+    assert.ok(p.silt.some((puff) => puff.x === mark.x && puff.z === mark.z))
+    act(p, { type: 'splash', x: crab.x, z: crab.z })
+    for (let j = 0; j < 24; j++) step(p)
+    assert.equal(crab.claw.weight, 0)
+    assert.equal(crab.state, 'hide')
+    return
+  }
+  assert.fail('no sift on the submerged sand')
+})

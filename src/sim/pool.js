@@ -113,6 +113,7 @@ export function createPool(seed = 27) {
       check: 0,
       gait: 0,
       speed: 0,
+      claw: { x, y: bed(x, z), z, weight: 0, open: 0 },
       tuck: 0,
       swaps: 0,
       returning: false,
@@ -914,6 +915,7 @@ function updateCrab(p, c) {
   const travelled = Math.hypot(c.x - wasX, c.z - wasZ) / c.size + 0.31 * Math.abs(delta(wasYaw, c.yaw))
   c.gait += travelled * 15.4
   feet(p, c, travelled, shell, target)
+  sift(p, c)
   if (c.state !== 'exchange') {
     const worn = byId(p, c.shell)
     const x = worn.x,
@@ -921,6 +923,42 @@ function updateCrab(p, c) {
     carry(c, worn)
     if (c.speed && load(c, worn) > 1.45) scrape(p, worn, worn.x - x, worn.z - z)
   }
+}
+
+// The tip, the scrape in the sand and the puff all follow the same short
+// inward stroke. An interrupted reach folds back into the normal gait.
+function sift(p, c) {
+  const claw = c.claw
+  const t = c.elapsed - 0.31
+  if (c.state !== 'rest' || c.wait < 2.65 || !c.gait || t < 0 || t > 1.61 || c.tuck > 0.05) {
+    claw.weight = Math.max(0, claw.weight - STEP * 7)
+    return
+  }
+  const sn = Math.sin(c.yaw),
+    cs = Math.cos(c.yaw)
+  const pull = smooth(0.49, 1.03, t)
+  const side = (0.181 - 0.087 * pull) * c.size,
+    forward = (0.56 - 0.121 * pull) * c.size
+  const x = c.x + cs * side + sn * forward,
+    z = c.z + cs * forward - sn * side
+  const y = bed(x, z)
+  if (
+    !clearOfRocks(x, z, 0.045 * c.size) ||
+    Math.abs(y - c.y) > 0.236 * c.size ||
+    p.shells.some((s) => !s.owner && distance(s, { x, z }) < 0.41 * s.size + 0.04 * c.size)
+  ) {
+    claw.weight = Math.max(0, claw.weight - STEP * 7)
+    return
+  }
+  claw.x = x
+  claw.y = y - 0.004 * c.size
+  claw.z = z
+  claw.weight = Math.min(claw.weight + STEP * 6, smooth(0, 0.48, t) * (1 - smooth(1.05, 1.61, t)))
+  claw.open = (1 - pull) * 0.78
+  if (claw.weight < 0.999 || t < 0.51 || t > 1.04 || p.tick % 8 !== 0) return
+  if (p.tracks.length >= MAX_TRACKS) p.tracks.shift()
+  p.tracks.push({ x, y, z, yaw: c.yaw + 0.61, size: c.size * 0.72, time: p.time, life: 1, sift: true })
+  scour(p, x, z, 0.43 * c.size)
 }
 
 // Keep a swinging leg on the near side of either lip while the body
@@ -953,7 +991,7 @@ function feet(pool, c, travelled, shell, target) {
     const x = c.x + across * cs + along * sn,
       z = c.z - across * sn + along * cs
     if (!c.feet[i]) {
-      c.feet.push({ x, z, y: bed(x, z), phase: 0 })
+      c.feet.push({ x, z, y: surface(x, z), phase: 0, sink: 0 })
       continue
     }
     const f = c.feet[i]
@@ -977,7 +1015,13 @@ function feet(pool, c, travelled, shell, target) {
         tz: mix(f.z, landing.z, stride),
       })
     }
-    if (!f.phase) continue
+    if (!f.phase) {
+      const soft = f.y <= bed(f.x, f.z) + 0.002
+      const pressure = soft ? clamp(load(c, shell), 0.74, 1.85) * c.size * 0.012 : 0
+      f.sink += 0.29 * (pressure - f.sink)
+      continue
+    }
+    f.sink *= 0.48
     f.phase = Math.min(1, f.phase + STEP * (turning ? 7.8 : 4.4 + 4 * c.speed))
     const t = smooth(0, 1, f.phase)
     f.x = mix(f.x0, f.tx, t)
