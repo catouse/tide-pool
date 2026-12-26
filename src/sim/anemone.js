@@ -14,6 +14,9 @@ export function polyp([x, z, r, kind], i, level) {
   const scale = 1 / Math.hypot(nx, 2 * d, nz)
   return {
     id: 'anemone-' + i,
+    species: 'anemone',
+    size: 1.94 * r,
+    yaw: Math.atan2(-x, -z),
     x,
     y,
     z,

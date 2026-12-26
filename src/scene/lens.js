@@ -61,7 +61,7 @@ export class Lens {
     this.manual = false
     this.exchange = null
     this.factor = 1
-    this.elevation = 0.71
+    this.elevation = obj.species ? 0.94 : 0.71
     this.heading = this.clearAngle(obj.yaw, obj)
   }
 
@@ -72,7 +72,9 @@ export class Lens {
       ? [-1.79, -2.12, -1.38, -2.38, 1.55, 2.04, 1.07]
       : c.shell
         ? [-0.72, 0.72, 0, -1.38, 1.38]
-        : [-0.41, 0.41, 0]
+        : c.species === 'snail'
+          ? [-1.09, 1.09, -0.52, 0.52, 0]
+          : [-0.41, 0.41, 0]
     const points = [{ x: c.x, y: c.y + (c.shell ? 0.22 * c.size : 0), z: c.z }]
     if (shell) points.push({ x: shell.x, y: bed(shell.x, shell.z) + 0.22 * shell.size, z: shell.z })
     let best = Infinity,
@@ -109,7 +111,7 @@ export class Lens {
     }
     let span = 1.77 * c.size
     if (!worn) {
-      this.target.set(c.x, c.y, c.z)
+      this.target.set(c.x, c.y + (c.species ? 0.238 * c.size : 0), c.z)
       span *= 0.84
     } else {
       // Retain both shells through the instant ownership changes, then
@@ -229,6 +231,7 @@ export class Lens {
     if (!object || this.closeUp < 0.01) return this.focus.set(this.radius, 0.42, 1.36)
     const view = this.camera.matrixWorldInverse
     const size = object.size
+    if (object.species) return this.focus.set(this.radius - 0.09 * size, 0.22 * size, 1.19 * size)
     const aperture = (id) => {
       const mesh = shells.get(id)
       return -mesh.localToWorld(eye.copy(mesh.geometry.userData.mouth)).applyMatrix4(view).z
@@ -357,6 +360,9 @@ export class Lens {
     }
     for (const c of this.pool.crabs) check(c.id, c.x, c.y + 0.21 * c.size, c.z, 0.57 * c.size)
     for (const s of this.pool.shells) check(s.owner ?? s.id, s.x, s.y, s.z, 0.48 * s.size)
+    for (const s of this.pool.snails) check(s.id, s.x, s.y + 0.21 * s.size, s.z, 0.345 * s.size)
+    for (const a of this.pool.anemones)
+      check(a.id, a.x, a.y + a.r * (0.14 + 0.42 * a.open), a.z, a.r * (0.53 + 0.52 * a.open))
     return chosen
   }
 }

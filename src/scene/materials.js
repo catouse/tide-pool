@@ -1,6 +1,7 @@
 import { DoubleSide, RepeatWrapping, ShaderMaterial, TextureLoader } from 'three'
 import { WIDTH, HEIGHT } from '../sim/current.js'
 import { basins, highestLip } from '../sim/habitat.js'
+import { sites, SPAN } from '../sim/grazing.js'
 
 export const localWater = /* glsl */ `
   uniform vec4 basins[${basins.length}];
@@ -169,6 +170,7 @@ const sand = /* glsl */ `
 
 const basalt = /* glsl */ `
   uniform sampler2D stoneColor, stoneNormal, veinColor, veinNormal;
+  uniform sampler2D grazed;
   void main() {
     vec3 n = normalize(N);
     if(dot(n, cameraPosition-P) < 0.) n = -n;
@@ -191,6 +193,20 @@ const basalt = /* glsl */ `
     n = normalize(n + bump * 2.24 + vec3(vein, -vein.y*.54) * 1.91);
     float m = .52*field(p.xz*.47 + p.y*.21) + .31*field(p.xy*1.6+p.z*1.23) + .17*albedo.g;
     float algae = smoothstep(.43,.59,m + .065*C.r) * (1.-smoothstep(1.31,2.04,P.y));
+    ${sites
+      .map(
+        (r, i) => `{
+      vec2 uv = (P.xz - vec2(${r.x},${r.z})) / ${SPAN};
+      if (dot(uv,uv)<.21) {
+        vec2 tile = vec2((uv.x+.5+${i}.0)/${sites.length}.0,uv.y+.5);
+        float track = texture2D(grazed,tile).r;
+        float crown = 1.-smoothstep(.18,.44,length(uv));
+        algae=mix(algae,max(algae,.48+.36*m),crown)*(1.-track);
+        base *= 1.+track*.185;
+      }
+    }`,
+      )
+      .join('')}
     vec3 green = mix(vec3(.18,.207,.086), vec3(.53,.61,.19), smoothstep(.39,.72,m));
     base = mix(base,green*(.18+albedo*2.67),algae*.93);
     float wet = 1.-smoothstep(damp,damp+.18,P.y + .06 * albedo.g);
@@ -274,7 +290,7 @@ export async function materials(shared) {
     textures
   return {
     sand: material(shared, sand, { sandColor, sandNormal, gravelColor, gravelNormal }),
-    basalt: material(shared, basalt, { stoneColor, stoneNormal, veinColor, veinNormal }),
+    basalt: material(shared, basalt, { stoneColor, stoneNormal, veinColor, veinNormal, grazed: null }),
     matte: material(shared, solid, { gloss: 38, spec: 0.045 }, { MOTTLE: 1 }),
     wet: material(shared, solid, { gloss: 83, spec: 0.28 }, { MOTTLE: 1 }),
     gloss: material(shared, solid, { gloss: 161, spec: 0.64 }, { EYES: 1 }),

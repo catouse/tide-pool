@@ -6,6 +6,7 @@ import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './curr
 import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
 import { polyp, pulse } from './anemone.js'
+import { graze, grazing } from './grazing.js'
 import { driftFood, dropMeal, feed, feedingReach, gather, washFood, withinReach, wrack } from './food.js'
 
 export const STEP = 1 / 60
@@ -90,6 +91,7 @@ export function createPool(seed = 27) {
     inputs: [],
     ...makeCurrent(seed),
     ...wrack(),
+    ...grazing(),
     fish: [],
   }
   pool.anemones = anemones.map((site, i) => polyp(site, i, pool.level))
@@ -145,6 +147,9 @@ export function createPool(seed = 27) {
 }
 
 export function byId(pool, id) {
+  if (typeof id !== 'string') return
+  if (id.startsWith('snail-')) return pool.snails.find((s) => s.id === id)
+  if (id.startsWith('anemone-')) return pool.anemones.find((s) => s.id === id)
   return pool.crabs.find((c) => c.id === id) ?? pool.shells.find((s) => s.id === id)
 }
 
@@ -195,6 +200,9 @@ function disturb(p, x, z) {
   }
   for (const animal of p.anemones) {
     if (distance(animal, pt) < 0.93) animal.retreat = 2.2
+  }
+  for (const s of p.snails) {
+    if (distance(s, pt) < 0.66) s.retreat = 3.3
   }
   for (const f of p.fish) {
     if (distance(f, pt) > 2.3) continue
@@ -1090,6 +1098,7 @@ export function step(p) {
   p.time = ++p.tick * STEP
   environment(p)
   driftFood(p, STEP)
+  graze(p, STEP)
   for (const a of p.anemones) pulse(p, a, STEP)
   for (const c of p.crabs) updateCrab(p, c)
   looseShells(p)

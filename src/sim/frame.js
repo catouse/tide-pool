@@ -21,6 +21,7 @@ export function createFrame(pool) {
   })
   view.fish = pool.fish.map((f) => track(f, [...xyz, 'yaw', 'beat']))
   view.food = pool.food.map((f) => track(f, [...xyz, 'yaw']))
+  view.snails = pool.snails.map((s) => track(s, [...xyz, 'yaw', 'active']))
   view.anemones = pool.anemones.map((a) => track(a, ['open']))
   view.shells = []
   function additions() {

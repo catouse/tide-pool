@@ -35,7 +35,12 @@ function check(seed, interact) {
     }
     step(p)
     if (!(p.level >= LOW && p.level <= HIGH && p.wet >= p.level)) fail('water level')
-    if (p.crabs.length !== 3 || p.fish.length !== 8 || p.anemones.length !== 12) fail('population')
+    if (p.crabs.length !== 3 || p.fish.length !== 8 || p.anemones.length !== 12 || p.snails.length !== 2)
+      fail('population')
+    for (const s of p.snails) {
+      position(s)
+      if (s.y !== surface(s.x, s.z) || !(s.active >= 0 && s.active <= 1)) fail('snail detached', s)
+    }
     if (p.shells.length !== start + received + p.arrivals || p.shells.length > MAX_SHELLS) fail('shell balance')
     if (p.shells.filter((s) => s.washedIn).length !== p.arrivals) fail('lost arrival')
     const { supplied, lost, crab, fish, anemone } = p.meals

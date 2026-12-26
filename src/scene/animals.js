@@ -2,6 +2,7 @@ import { Color, Euler, Group, Quaternion, Vector3 } from 'three'
 import { randomStream, TAU } from '../sim/math.js'
 import { Instances, Patch, pigment } from './geometry.js'
 import { surface } from '../sim/habitat.js'
+import { createSnails } from './snails.js'
 
 // A folded strip of kelp, with a lighter midrib and a torn margin.
 function blade() {
@@ -127,6 +128,7 @@ function tiltAt(x, z, r, out = new Quaternion()) {
 
 export function createAnimals(pool, mat) {
   const root = new Group()
+  const snails = createSnails(mat)
   const fish = new Instances(minnow(), mat.fish, pool.fish.length)
   const scraps = new Instances(blade(), mat.wet, pool.food.length)
   const tilt = new Euler(0, 0, 0, 'YXZ')
@@ -134,8 +136,9 @@ export function createAnimals(pool, mat) {
     turn = new Quaternion()
   const colonies = [0, 1, 2].map((kind) => new Instances(polyp(kind), mat.anemone, pool.anemones.length))
   const normals = pool.anemones.map((a) => new Quaternion().setFromUnitVectors(up, normal.copy(a.axis)))
-  root.add(fish, scraps, ...colonies)
+  root.add(fish, scraps, snails.root, ...colonies)
   function update(p) {
+    snails.update(p)
     scraps.count = 0
     for (const f of p.food) {
       if (!f.bites) continue

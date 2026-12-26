@@ -141,7 +141,7 @@ function markup() {
           <dt>旋转视角</dt><dd>拖动</dd>
           <dt>平移镜头</dt><dd>右键或双指拖动</dd>
           <dt>缩放</dt><dd>滚轮或双指捏合</dd>
-          <dt>跟拍</dt><dd>点寄居蟹或空壳</dd>
+          <dt>跟拍</dt><dd>点寄居蟹、空壳、小螺或海葵</dd>
           <dt>挑选空壳</dt><dd>长按投放空壳</dd>
           <dt>投喂海藻</dt><dd>按 B 再点水面或沙地</dd>
           <dt>惊动寄居蟹</dt><dd>轻点它身旁的水面</dd>
@@ -159,6 +159,15 @@ function markup() {
 }
 
 function actionText(pool, c) {
+  if (c.species === 'snail') {
+    if (c.retreat > 0) return '小螺收回触角，紧贴岩面'
+    return c.active > 0.5 ? '小螺正在刮食岩上的藻膜' : '小螺停在岩面上'
+  }
+  if (c.species === 'anemone') {
+    if (c.meal) return '海葵收拢触手，卷住藻片'
+    if (c.retreat || c.open < 0.42) return '海葵缩起触手'
+    return c.open > 0.9 ? '海葵随水流舒展' : '海葵慢慢展开触手'
+  }
   if (c.owner !== undefined)
     return names[c.kind] + (c.rolling ? ' · 随浪滚入' : c.chipped ? ' · 壳口有缺损' : ' · 空壳')
   if (pool.shells.some((s) => s.offeredTo === c.id && s.falling)) return '等待空壳落底'
@@ -574,7 +583,8 @@ export function createPanel(player) {
       hint.hidden = true
       return
     }
-    write(hint, obj.shell ? '寄居蟹 ' + pad(pool.crabs.indexOf(obj) + 1) : names[obj.kind] + ' · 空壳')
+    const name = obj.species === 'snail' ? '小螺' : obj.species === 'anemone' ? '海葵' : null
+    write(hint, name ?? (obj.shell ? '寄居蟹 ' + pad(pool.crabs.indexOf(obj) + 1) : names[obj.kind] + ' · 空壳'))
     hint.hidden = false
     hint.style.transform =
       'translate(' + Math.max(10, Math.min(innerWidth - 136, x + 14)) + 'px,' + Math.max(10, y - 42) + 'px)'

@@ -2,6 +2,7 @@ import { Color, Group, Vector3 } from 'three'
 import { bed, surface, rocks, rockRadius, rockHeight } from '../sim/habitat.js'
 import { clamp, randomStream, smooth, TAU } from '../sim/math.js'
 import { Patch } from './geometry.js'
+import { sites } from '../sim/grazing.js'
 
 const pick = (values, random) => values[Math.floor(random() * values.length)]
 
@@ -102,6 +103,8 @@ function shellBed(p, random) {
         const tint = pick(colors, random)
         // Sample before thinning so mussels, urchins and kelp stay in place.
         const h = hasMussels ? 0 : w * (0.55 + random() * 0.38)
+        const grazed = sites.some((site) => Math.hypot(site.x - px, site.z - pz) < 0.43 + w)
+        if (grazed && !hasMussels) continue
         if (!hasMussels && (k !== 0 || j >= 2 || y > 1.75)) continue
         const dx = surface(px - w * 0.6, pz) - surface(px + w * 0.6, pz)
         const dz = surface(px, pz - w * 0.6) - surface(px, pz + w * 0.6)
@@ -112,6 +115,7 @@ function shellBed(p, random) {
         if (hasMussels) {
           const hue = new Color(pick([0x14212d, 0x212133, 0x332a29, 0x262739, 0x24283c], random))
           const yaw = random() * 1.2 - 0.6
+          if (grazed) continue
           const axis = across.clone().applyAxisAngle(up, yaw)
           const side = tangent.clone().applyAxisAngle(up, yaw)
           // The hinge is narrow and anchored against the stone. Both valves
@@ -268,7 +272,7 @@ function wrack(mat, random) {
     [-2.02, -3.46, 0.87, 2],
     [0.74, -3.67, 0.83],
     [1.33, -2.96, 1.46],
-    [1.9, -2.96, 1.12],
+    [1.95, -3.29, 1.12],
     [2.23, -1.89, 0.96, 2],
     [2.03, -1.28, 1.01],
     [2.87, -0.73, 0.85],
