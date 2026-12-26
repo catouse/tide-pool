@@ -89,7 +89,7 @@ export class Lens {
   // Check sight lines to both the crab and the shell at its landing point.
   clearAngle(direction, c, shell) {
     const offsets = shell
-      ? [-1.79, -2.12, -1.38, -2.38, 1.55, 2.04, 1.07]
+      ? [-1.69, -1.38, -1.91, 1.55, 1.87, 1.27]
       : c.shell
         ? [-0.72, 0.72, 0, -1.38, 1.38]
         : c.species === 'snail'
@@ -137,19 +137,37 @@ export class Lens {
       // Retain both shells through the instant ownership changes, then
       // ease back to a single subject as the crab settles in.
       this.target.set(mix(c.x, worn.x, 0.15), c.y + 0.24 * c.size, mix(c.z, worn.z, 0.15))
-      const old = !target && c.state === 'settle' && c.elapsed < 1.6 ? byId(this.pool, c.previousShell) : null
+      const trial = c.state === 'trial'
+      const old =
+        !target && (trial || (c.state === 'settle' && c.elapsed < 1.6)) ? byId(this.pool, c.previousShell) : null
       if (target || old) {
         const left = old ?? worn,
           right = target ?? worn
-        const hold = old ? 1 - smooth(0.25, 1.6, c.elapsed) : 1
-        const dir = old || c.state === 'exchange' ? c.startYaw : bearing(c, target)
-        if (right.id !== this.exchange) {
-          this.exchange = right.id
+        const hold = trial
+          ? 1 - smooth(1.75, 2.5, distance(left, right) / c.size)
+          : old
+            ? 1 - smooth(0.25, 1.6, c.elapsed)
+            : 1
+        // Keep the original screen direction even when the crab doubles
+        // back. Crossing this axis puts the empty shell in front of its face.
+        const reversed = c.returning || (old && c.returned)
+        const pair = reversed ? left.id : right.id
+        if (pair !== this.exchange) {
+          this.exchange = pair
           if (!this.manual) {
-            this.heading = this.clearAngle(dir, c, target ?? old)
+            const dir = old || c.state === 'exchange' ? c.startYaw : bearing(c, target)
+            this.heading = this.clearAngle(reversed ? dir + Math.PI : dir, c, target ?? old)
           }
         }
-        if (!this.manual) this.elevation = 0.79 + 0.22 * smooth(0, 1, lift)
+        if (!this.manual) {
+          this.elevation = 0.79 + 0.22 * smooth(0, 1, lift)
+          if (trial || reversed) {
+            const axis = reversed ? bearing(right, left) : bearing(left, right)
+            const side = delta(axis, this.heading) < 0 ? -1 : 1
+            this.heading = axis + (side * Math.PI) / 2
+            this.elevation = reversed ? 0.96 : 0.89
+          }
+        }
         const width = distance(left, right) + 0.54 * (left.size + right.size)
         span = mix(span, Math.max(span, width), hold)
         const height = Math.min(right.y, bed(right.x, right.z) + 0.37 * c.size)

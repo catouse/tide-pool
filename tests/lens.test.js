@@ -119,6 +119,31 @@ test('the second crab and the new shell stay clear of foreground fronds in portr
   assert.equal(c.shell, shell.id)
 })
 
+test('a trial and a return keep the two shells on opposite sides of the shot', () => {
+  const p = createPool()
+  const c = p.crabs[0], old = byId(p, c.shell)
+  const next = act(p, { type: 'offer', id: c.id, style: 'heavy' })
+  const views = [canvas(1280, 720), canvas(390, 844)].map((size) => {
+    const lens = new Lens(p, size, cover)
+    lens.select(c.id)
+    lens.update(0, true)
+    return lens
+  })
+  const point = new Vector3()
+  for (let i = 0; i < 1200 && !c.returned; i++) {
+    step(p)
+    for (const lens of views) {
+      lens.update(STEP)
+      if (c.state !== 'trial' && !c.returning && !c.returned) continue
+      const left = point.copy(old).project(lens.camera).x
+      const right = point.copy(next).project(lens.camera).x
+      assert.ok(left > -0.89 && right < 0.89)
+      assert.ok(right - left > 0.35, 'overlapping shells at ' + p.tick)
+    }
+  }
+  assert.ok(c.returned)
+})
+
 test('switching from a loose shell to its occupant keeps the same subject in view', () => {
   const p = advanceSteps(createPool(), 640)
   const lens = new Lens(p, canvas(1024, 768))
