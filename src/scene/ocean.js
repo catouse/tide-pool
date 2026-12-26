@@ -123,11 +123,12 @@ const ocean = /* glsl */ `
   }
   vec3 seabed(vec2 uv, float z) {
     vec3 c = texture2D(colorMap,uv).rgb;
-    float blur = smoothstep(focus.y,focus.y+focus.z,abs(z-focus.x))*closeUp;
+    float foreground = smoothstep(.12*focus.z,.86*focus.z,focus.x-z);
+    float blur = smoothstep(focus.y,focus.y+focus.z*(1.-.29*foreground),abs(z-focus.x))*closeUp;
     if (blur>.04) {
       // Depth-aware pupil samples keep an in-focus antenna or lip from
       // leaking across the out-of-focus sand behind it.
-      float radius=blur*clamp(.0051/pixel.y,2.3,6.);
+      float radius=blur*clamp(.0051/pixel.y,2.3,6.)*(1.+.65*foreground);
       float sum = 1.;
       vec2 axis = vec2(1.,0.);
       mat2 spin=mat2(-.737,.676,-.676,-.737);

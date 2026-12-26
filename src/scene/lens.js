@@ -2,6 +2,7 @@ import { PerspectiveCamera, Vector3 } from 'three'
 import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
 import { byId, EXCHANGE } from '../sim/pool.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
+import { ledges } from '../sim/runoff.js'
 
 const origin = new Vector3(0, 0.34, 0)
 const world = new Vector3()
@@ -44,6 +45,7 @@ export class Lens {
   }
 
   home() {
+    this.scenic = false
     this.lastBite = null
     this.flight = null
     this.follow = this.exchange = null
@@ -56,6 +58,7 @@ export class Lens {
   }
 
   select(id) {
+    this.scenic = false
     this.lastBite = null
     this.flight = null
     const obj = byId(this.pool, id)
@@ -72,7 +75,18 @@ export class Lens {
   watch(id, reduced) {
     this.select(id)
     if (id) {
+      this.scenic = true
       this.factor = 1.12
+      const subject = byId(this.pool, id)
+      if (subject?.species === 'snail') {
+        const edge = ledges.find((r) => distance(r, subject) < 1.68)
+        if (edge) {
+          // Look across the ridge from the open side. Looking along it
+          // would hide the lower ledge behind the grazing snail.
+          const side = bearing(subject, edge) + Math.PI / 2
+          this.heading = Math.cos(side - bearing(subject, origin)) > 0 ? side : side + Math.PI
+        }
+      }
       this.compose()
     }
     if (reduced) return this.update(0, true)
@@ -110,6 +124,17 @@ export class Lens {
         for (let d = 0.26 * c.size; d < 3.5 * c.size; d += 0.095) {
           slope = Math.max(slope, (this.cover(p.x + x * d, p.z + z * d) + 0.095 - p.y) / d)
         }
+        // Treat neighbouring spires as foreground, but keep the shells
+        // involved in this exchange in the composition.
+        if (!shell) continue
+        for (const s of this.pool.shells) {
+          if (s.owner === c.id || s === shell || s.falling) continue
+          const dx = s.x - p.x,
+            dz = s.z - p.z
+          const along = dx * x + dz * z
+          if (along < 0.12 || Math.abs(dx * z - dz * x) > 0.46 * s.size) continue
+          slope = Math.max(slope, (s.y + 0.39 * s.size - p.y) / along)
+        }
       }
       const score = Math.atan(slope) + 0.052 * Math.abs(delta(offset, offsets[0]))
       if (score < best) {
@@ -138,10 +163,20 @@ export class Lens {
       this.select(c.owner)
       return this.compose()
     }
-    let span = 1.77 * c.size
+    let span = 1.77 * c.size,
+      context = 0
     if (!worn) {
       const raised = c.species === 'snail' || c.species === 'anemone'
       this.target.set(c.x, c.y + (raised ? 0.238 * c.size : 0), c.z)
+      if (this.scenic && c.species === 'snail') {
+        // The camera rests on a patch of reef. Let the snail wander within
+        // it and leave the neighbouring ledge and its drips in the shot.
+        const edge = ledges.find((r) => distance(r, c) < 1.68)
+        if (edge) {
+          this.target.lerp(edge, 0.36)
+          span = Math.max(span, distance(c, edge) + 0.62)
+        }
+      }
       if (c.species === 'kelp') {
         const holder = byId(this.pool, c.heldBy)
         if (holder) {
@@ -192,6 +227,23 @@ export class Lens {
         this.target.y = mix(this.target.y, (left.y + height + c.y + 0.13 * c.size) / 3, hold)
         this.target.y += 0.42 * lift
         this.target.z = mix(this.target.z, (left.z + right.z) * 0.5, hold)
+        if (this.scenic && c.state === 'inspect') {
+          const neighbour = this.pool.crabs.find((other) => {
+            if (other === c || distance(other, c) > 3.7 * c.size) return false
+            if (other.watching === worn.id || other.watching === target.id) return true
+            return other.state === 'walk' && other.goal && distance(other.goal, worn) + 0.15 < distance(other, worn)
+          })
+          if (neighbour) {
+            const dx = neighbour.x - this.target.x,
+              dz = neighbour.z - this.target.z
+            const behind = -dx * Math.sin(this.heading) - dz * Math.cos(this.heading)
+            const walking = neighbour.state === 'walk' ? smooth(0, 0.63, neighbour.elapsed) : 1
+            context = walking * smooth(0, 0.63, behind) * (1 - smooth(0.6, 0.96, c.elapsed / c.wait))
+            this.target.x += dx * 0.16 * context
+            this.target.z += dz * 0.16 * context
+            span *= 1 + context * 0.31
+          }
+        }
       } else {
         this.exchange = null
         if (!this.manual && c.state !== 'settle') {
@@ -208,7 +260,8 @@ export class Lens {
     this.target.z += Math.cos(this.heading) * lead
     this.target.y -= (0.023 + 0.047 * this.compact) * c.size
     const tangent = Math.tan((this.camera.fov * Math.PI) / 360)
-    const height = (2.84 + 0.24 * turn + 1.04 * this.compact) * c.size + lift
+    const ridge = this.scenic && c.species === 'snail' ? 1.69 : 0
+    const height = (2.84 + ridge + 0.24 * turn + 0.79 * context + 1.04 * this.compact) * c.size + lift
     let framing = Math.max(height, span / (1.7 * tangent * this.camera.aspect) + 0.74 * lift, span * 0.85)
     if (lift) {
       // Fit the raised shell against the top of the frustum, including a
@@ -320,6 +373,10 @@ export class Lens {
     if (!object || this.closeUp < 0.01 || this.flight) return this.focus.set(this.radius, 0.42, 1.36)
     const view = this.camera.matrixWorldInverse
     const size = object.size
+    if (this.scenic && object.species === 'snail') {
+      eye.copy(object).y += 0.23 * size
+      return this.focus.set(-eye.applyMatrix4(view).z, 0.39 * size, 1.58 * size)
+    }
     if (object.species) return this.focus.set(this.radius - 0.09 * size, 0.22 * size, 1.19 * size)
     const aperture = (id) => {
       const mesh = shells.get(id)
@@ -355,6 +412,7 @@ export class Lens {
   }
 
   take() {
+    this.scenic = false
     this.lastBite = null
     if (this.manual) return
     if (this.flight) {

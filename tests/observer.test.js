@@ -1,10 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { Vector3 } from 'three'
 import { createPool, advanceSteps, STEP } from '../src/sim/pool.js'
 import { Lens } from '../src/scene/lens.js'
 import { Observer } from '../src/scene/observer.js'
 import { surface } from '../src/sim/habitat.js'
 import { delta } from '../src/sim/math.js'
+import { ledges } from '../src/sim/runoff.js'
+import { createReef } from '../src/scene/reef.js'
 
 function setup(reduced = false, width = 1280, height = 720) {
   const p = createPool()
@@ -80,6 +83,42 @@ test('a camera never chases a last bite that will be gone before arrival', () =>
     watch.update(STEP, rate)
     assert.equal(lens.follow, expected)
   }
+})
+
+test('a watcher enters the background, the camera anticipates a catch and lingers for runoff', () => {
+  const { p, frame, lens } = setup()
+  lens.cover = createReef({}).cover
+  const point = new Vector3()
+  const framed = (o) => {
+    point.copy(o).project(lens.camera)
+    return Math.abs(point.x) < 0.81 && Math.abs(point.y) < 0.76 && Math.abs(point.z) < 1
+  }
+  let together = 0,
+    steady = 0,
+    caught = false,
+    grazing = 0,
+    drip = false
+  while (p.tick < 6100) {
+    frame()
+    const [first, next] = p.crabs
+    if (first.state === 'inspect' && next.state === 'walk' && framed(next)) {
+      assert.ok(framed(first) && framed(p.shells[3]))
+      together++
+    }
+    const a = p.anemones[0]
+    if (a.meal && !caught) {
+      assert.ok(steady > 30, 'the shot settles before the tentacles close')
+      caught = true
+    }
+    if (a.meal) assert.equal(lens.follow, a.id)
+    if (lens.follow === a.id && !lens.flight) steady++
+    else steady = 0
+    if (lens.follow !== 'snail-1' || lens.flight) continue
+    grazing++
+    if (p.drips[0].size && p.level < ledges[0].y && framed(p.drips[0]) && framed(p.snails[0])) drip = true
+  }
+  assert.ok(together > 35 && caught)
+  assert.ok(drip && grazing > 12 / STEP)
 })
 
 test('tenfold time does not accelerate camera travel or carry it underground', () => {

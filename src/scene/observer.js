@@ -1,6 +1,28 @@
 import { byId } from '../sim/pool.js'
-import { feedingTimeLeft } from '../sim/food.js'
-import { distance } from '../sim/math.js'
+import { ANEMONE_BITE_INTERVAL, feedingTimeLeft, withinReach } from '../sim/food.js'
+import { currentAt } from '../sim/current.js'
+import { surface } from '../sim/habitat.js'
+import { distance, smooth } from '../sim/math.js'
+
+const flow = {}
+
+// Project a sinking strip towards the tilted crown. This is a camera cue
+// only. A fish can still get there first or a gust can carry it past.
+function incoming(p, a, f) {
+  if (!f.bites || f.heldBy || f.grounded || f.y < a.y || distance(f, a) > a.r + 1.23) return 0
+  const age = p.time - f.born
+  const wait = Math.max(0, f.buoyancy - age)
+  const t = wait + Math.max(0, f.y - a.y - a.r * 0.94) / 0.215
+  if (t > 4.35) return 0
+  currentAt(p, f.x, f.z, flow)
+  const pulse = Math.hypot(flow.x, flow.z)
+  if (pulse > 0.47) return 0
+  const push = f.push * (1 - smooth(0, 5.7, age + 0.5 * t))
+  const x = f.x + t * (flow.x + push * Math.sin(f.yaw) * 0.13) - a.x - a.axis.x * a.r
+  const z = f.z + t * (flow.z + push) - a.z - a.axis.z * a.r
+  if (Math.hypot(x, z) > a.r * 1.05 + 0.03) return 0
+  return t + 1.3 + ANEMONE_BITE_INTERVAL * (f.bites - 1)
+}
 
 // A shot can end on a change in behaviour, never partway through a transfer.
 // Pace cuts in viewing seconds, even when the tide is running at ten times speed.
@@ -25,6 +47,7 @@ export class Observer {
 
   stop() {
     this.enabled = false
+    this.lens.scenic = false
     if (this.lens.flight) this.lens.take()
   }
 
@@ -35,7 +58,7 @@ export class Observer {
     if (lens.manual) return this.stop()
     this.age += dt
     this.delay -= dt
-    if (this.delay > 0 || lens.flight) return
+    if (this.delay > 0 || (lens.flight && lens.follow)) return
     this.delay = 0.12
     const subject = byId(p, lens.follow)
     if (subject?.state === 'settle' && !subject.returned && subject.previousShell) {
@@ -64,10 +87,22 @@ export class Observer {
       else if (c.state === 'inspect') prefer(c, 112)
       else if (c.state === 'approach') prefer(c, c.target === this.freed ? 102 : 93)
       else if (c.state === 'feed') prefer(c, 85, feedingTimeLeft(p, c))
-      else if (c.state === 'forage') prefer(c, 68)
+      else if (c.state === 'forage') prefer(c, 74)
       else if (c.state === 'watch') prefer(c, 50)
       else if (c.state === 'settle' && c.elapsed < 1.65) prefer(c, 97, c.wait - c.elapsed)
       else if (c.state === 'decline') prefer(c, 78, c.wait - c.elapsed)
+      else if (c.notice) prefer(c, 87)
+      else if (rate <= 2 && p.time >= (c.fedUntil ?? 0) && (c.state === 'rest' || c.state === 'walk')) {
+        // An easy reach can turn into a meal before a wide shot has even
+        // settled. Notice the strip on its last short descent to the sand.
+        for (const f of p.food) {
+          if (!f.bites || f.heldBy || f.grounded || f.id === c.avoid || p.time - f.born < f.buoyancy) continue
+          const d = distance(c, f)
+          if (d > 1.36 * c.size || d < 0.2 * c.size) continue
+          const y = surface(f.x, f.z)
+          if (f.y - y < 0.44 && withinReach(c, { x: f.x, z: f.z, y }, d)) prefer(c, 71)
+        }
+      }
     }
     // The vacated shell, not the identity or order of the crabs, links shots.
     const old = byId(p, this.freed)
@@ -89,21 +124,21 @@ export class Observer {
     }
     for (const a of p.anemones) {
       if (a.meal) prefer(a, 82, feedingTimeLeft(p, a))
-      else if (
-        a.open > 0.69 &&
-        p.food.some(
-          (f) =>
-            f.bites &&
-            !f.grounded &&
-            !f.heldBy &&
-            f.y > a.y &&
-            f.y < a.y + a.r + 0.46 &&
-            distance(f, a) < a.r * 1.25,
-        )
-      )
-        prefer(a, 66)
+      else if (a.open > 0.69 && p.time >= a.fedUntil && !a.retreat) {
+        for (const f of p.food) {
+          const remaining = incoming(p, a, f)
+          if (remaining) prefer(a, 84, remaining)
+        }
+      }
     }
-    for (const f of p.fish) if (f.chasing) prefer(f, 61)
+    for (const f of p.fish) {
+      if (!f.chasing) continue
+      const food = byId(p, f.chasing)
+      // A new strip usually draws several fish in quick succession. Frame
+      // their first approach before the individual, very short pecks.
+      const fresh = food && p.time - food.born < 3.5
+      prefer(f, fresh ? 69 : 61)
+    }
     const locked =
       subject &&
       (['inspect', 'exchange', 'trial', 'feed'].includes(subject.state) ||
@@ -111,18 +146,29 @@ export class Observer {
         (subject.state === 'decline' && subject.elapsed < 1.55) ||
         (subject.state === 'settle' && subject.elapsed < 1.6) ||
         (subject.meal && subject.species === 'anemone'))
-    if (locked || choice === subject || this.age < (this.reduced ? 8 : best > 67 ? 3.6 : 5.6)) return
+    // While pulling out to open water we can glide on to a new subject
+    // without waiting for an empty establishing shot to finish.
+    const redirect =
+      !subject &&
+      !this.reduced &&
+      (choice?.species === 'anemone' ||
+        ['forage', 'feed', 'inspect', 'exchange', 'trial'].includes(choice?.state))
+    const hold = this.reduced ? 8 : best >= 72 ? 3.6 : best > 67 ? 4.12 : 5.6
+    if (locked || choice === subject || (!redirect && (lens.flight || this.age < hold))) return
+    if (subject?.species === 'snail' && this.age < 16 && best < 68) return
     if (!choice) {
       if (!subject && p.time < 1.5) return
-      if ((subject && this.age < 10) || (!subject && this.age < 7.5)) return
+      if ((subject && this.age < 12) || (!subject && this.age < 7.5)) return
       if (!subject) {
+        const snail = p.snails.find((s) => s.active > 0.68)
         const stills = [
-          p.snails.find((s) => s.active > 0.68),
+          p.crabs.find((c) => c.state === 'walk'),
           p.fish[2],
           p.anemones.find((a) => a.open > 0.8),
-          p.crabs.find((c) => c.state === 'walk'),
+          snail,
         ].filter((o) => o && o.id !== this.last)
-        choice = stills[this.quiet++ % stills.length]
+        if (snail && snail.id !== this.last && p.trend < 0 && p.level < 0.75) choice = snail
+        else if (stills.length) choice = stills[this.quiet++ % stills.length]
       }
     }
     if (!choice && !subject) return
