@@ -1,7 +1,8 @@
 import { BufferAttribute, BufferGeometry, FrontSide, Mesh, ShaderMaterial, SphereGeometry } from 'three'
 import { Instances } from './geometry.js'
 import { material } from './materials.js'
-import { bed } from '../sim/habitat.js'
+import { bed, waterAt } from '../sim/habitat.js'
+import { ledges } from '../sim/runoff.js'
 import { MAX_SHELLS, MAX_TRACKS } from '../sim/pool.js'
 import { clamp } from '../sim/math.js'
 import { suspendedSand } from './silt.js'
@@ -76,7 +77,7 @@ export function contacts(pool, shared) {
   drop.side = FrontSide
   drop.transparent = true
   drop.depthWrite = false
-  const drops = new Instances(new SphereGeometry(1, 9, 6), drop, 6 * 14)
+  const drops = new Instances(new SphereGeometry(1, 9, 6), drop, 6 * 14 + ledges.length * 2)
   drops.layers.set(1)
   const silt = suspendedSand(shared)
   mesh.add(drops, silt.mesh)
@@ -110,9 +111,21 @@ export function contacts(pool, shared) {
     // Each impact throws a few droplets. Derive their flight from the
     // simulation clock so they also freeze and reverse when scrubbing.
     drops.count = 0
+    for (let i = 0; i < ledges.length; i++) {
+      const a = ledges[i],
+        b = p.drips[i]
+      if (b.size) drops.place(b.x, b.y, b.z, b.size, b.size * b.stretch, b.size, 0, 0xffffff)
+      if (p.level > a.y + 0.04) {
+        // Two sizes of air bead cling to the uneven submerged lip.
+        const r = 0.021 + 0.008 * Math.sin(0.73 * p.time + i * 3.1)
+        drops.place(a.x, a.y, a.z, r, r * 1.05, r, 0, 0xffffff)
+        drops.place(a.x + a.dz * 0.14, a.y + 0.022, a.z - a.dx * 0.14, r * 0.51, r * 0.51, r * 0.51, 0, 0xffffff)
+      }
+    }
     for (const hit of p.ripples) {
       const t = p.time - hit.time
       if (t < 0 || t > 0.48) continue
+      const level = waterAt(p, hit.x, hit.z)
       for (let i = 0; i < 14; i++) {
         const a = i * 2.4 + hit.time
         const vy = (1.51 + 0.54 * Math.sin(i * 1.7)) * hit.strength
@@ -122,7 +135,7 @@ export function contacts(pool, shared) {
         const w = (0.01 + 0.006 * Math.sin(i * 3.6)) * hit.strength
         drops.place(
           hit.x + Math.sin(a) * d,
-          p.level + h,
+          level + h,
           hit.z + Math.cos(a) * d,
           w,
           w * (1 + 0.41 * Math.abs(vy - 11.2 * t)),

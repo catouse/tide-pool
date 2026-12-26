@@ -1,4 +1,4 @@
-import { bed, surface } from './habitat.js'
+import { bed, surface, waterAt } from './habitat.js'
 import { clamp, smooth } from './math.js'
 
 // A coarse, fixed map of the channels. Each cell stores the flood direction
@@ -42,7 +42,7 @@ export function updateCurrent(p) {
 
 export function stroke(p, { x, z, dx, dz }) {
   const length = Math.hypot(dx, dz)
-  if (!Number.isFinite(x + z + length) || length < 0.012 || surface(x, z) >= p.level) return false
+  if (!Number.isFinite(x + z + length) || length < 0.012 || surface(x, z) >= waterAt(p, x, z)) return false
   if (p.strokes.length >= 8) p.strokes.shift()
   const speed = clamp(length * 3.5, 0.22, 1.3)
   p.strokes.push({ x, z, u: (dx * speed) / length, v: (dz * speed) / length, time: p.time })
@@ -54,17 +54,18 @@ export function waveFront(p, x) {
 }
 
 function sample(p, cell, x, z, out) {
-  const wet = smooth(-0.03, 0.1, p.level - cell.h)
+  const level = waterAt(p, x, z)
+  const wet = smooth(-0.03, 0.1, level - cell.h)
   // A crest enters through the north inlet, fans out over the sand and
   // recedes more slowly. Opposing wash is weaker than the leading edge.
   let crest = 0,
     back = 0
-  if (p.breaker) {
+  if (p.breaker && level === p.level) {
     const d = (z - waveFront(p, x)) * 0.91
     crest = 1 - smooth(0.03, 1.15, Math.abs(d))
     back = 1 - smooth(0, 2.55, Math.abs(d + 2.38))
   }
-  const running = clamp((p.surge || 0) * 60, -0.5, 0.5)
+  const running = level > p.level ? 0 : clamp((p.surge || 0) * 60, -0.5, 0.5)
   const speed = running * 2.7 + crest * 1.14 - back * 0.31
   let u = cell.dx * speed,
     v = cell.dz * speed

@@ -1,6 +1,6 @@
 import { clamp } from '../sim/math.js'
 import { act } from '../sim/pool.js'
-import { surface } from '../sim/habitat.js'
+import { surface, waterAt } from '../sim/habitat.js'
 
 export function bindInput(player, ui) {
   const canvas = player.lens.canvas,
@@ -67,7 +67,7 @@ export function bindInput(player, ui) {
       (e.altKey || e.timeStamp - heldAt > 285)
     ) {
       lastWater = player.lens.point(start.x, start.y).clone()
-      sweeping = surface(lastWater.x, lastWater.z) < player.pool.level
+      sweeping = surface(lastWater.x, lastWater.z) < waterAt(player.pool, lastWater.x, lastWater.z)
     }
     drag = true
     if (sweeping) {

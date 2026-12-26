@@ -1,6 +1,7 @@
 import { byId, tideHeight, tideLabel, act, EXCHANGE, STEP, HIGH, LOW, MAX_SHELLS } from '../sim/pool.js'
 import { names } from '../scene/shells.js'
 import { offerings } from '../sim/choice.js'
+import { waterAt } from '../sim/habitat.js'
 import { icon } from './icons.js'
 
 const button = (id, symbol, label, text = '', style = '') =>
@@ -184,9 +185,9 @@ function actionText(pool, c) {
     case 'hide':
       return '受到惊动，缩进壳里'
     case 'walk':
-      return c.y > pool.level ? '爬向浅水' : '在沙地上觅食'
+      return c.y > waterAt(pool, c.x, c.z) ? '爬向浅水' : '在沙地上觅食'
     default:
-      return '停在' + (c.y > pool.level ? '湿沙上' : '浅水中') + '休息'
+      return '停在' + (c.y > waterAt(pool, c.x, c.z) ? '湿沙上' : '浅水中') + '休息'
   }
 }
 

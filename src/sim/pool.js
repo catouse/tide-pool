@@ -1,5 +1,6 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
-import { bed, clearOfRocks, surface } from './habitat.js'
+import { basins, bed, clearOfRocks, surface, waterAt } from './habitat.js'
+import { ledges, runoff } from './runoff.js'
 import { offerings, assess, load, unwieldy } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { scour, settle } from './silt.js'
@@ -76,6 +77,8 @@ export function createPool(seed = 27) {
     shells: [],
     crabs: [],
     ripples: [],
+    retained: basins.map((b) => b.lip),
+    drips: ledges.map(() => ({ size: 0 })),
     tracks: [],
     silt: [],
     events: [],
@@ -166,16 +169,16 @@ function release(p, c) {
   c.returning = false
 }
 
-function ripple(p, x, z, strength) {
+function ripple(p, x, z, strength, kind = 'splash') {
   if (p.ripples.length === 6) p.ripples.shift()
-  p.ripples.push({ x, z, strength, time: p.time })
+  p.ripples.push({ x, z, strength, time: p.time, kind })
 }
 
 // A wave only disturbs animals near the point of impact. The committed turn is brief
 // and cannot be cancelled halfway, when the soft abdomen is already out of the shell.
 function disturb(p, x, z) {
   const pt = { x, z }
-  if (surface(x, z) < p.level) {
+  if (surface(x, z) < waterAt(p, x, z)) {
     ripple(p, x, z, 1)
     scour(p, x, z, 0.62)
   }
@@ -262,7 +265,7 @@ function offer(p, c, style) {
     if (!freeSpot(p, { x, z }, c, newSize * 0.52)) continue
     const s = addShell(p, x, z, yaw + Math.PI - 0.85, newSize, type.kind)
     s.chipped = !!type.chipped
-    s.y = Math.max(s.y, p.level) + 1.3
+    s.y = Math.max(s.y, waterAt(p, x, z)) + 1.3
     s.falling = true
     s.landingYaw = s.yaw
     s.yaw -= 0.64
@@ -317,6 +320,7 @@ function environment(p) {
   p.surge = p.level - old
   p.trend = Math.sign(p.level - old)
   updateCurrent(p)
+  runoff(p, STEP, ripple)
   settle(p, STEP)
   p.wet = Math.max(p.level + 0.04, p.wet - STEP * 0.014)
   p.hour = (9.4 + (p.time * 12) / PERIOD) % 24
@@ -324,7 +328,7 @@ function environment(p) {
   while (p.ripples.length && p.time - p.ripples[0].time > 2.4) p.ripples.shift()
   let remaining = 0
   for (const mark of p.tracks) {
-    const wash = smooth(-0.015, 0.064, p.level - mark.y)
+    const wash = smooth(-0.015, 0.064, waterAt(p, mark.x, mark.z) - mark.y)
     mark.life -= STEP * (0.072 + wash * (0.53 + Math.min(2, Math.abs(p.surge) * 230)))
     if (mark.life > 0) p.tracks[remaining++] = mark
   }
@@ -332,10 +336,14 @@ function environment(p) {
   for (const s of p.shells) {
     if (!s.falling) continue
     const before = s.y - shellLift(s.size)
-    s.velocity += (before < p.level ? 4 : 13) * STEP
-    if (before < p.level) s.velocity *= 0.937
+    const level = waterAt(p, s.x, s.z)
+    s.velocity += (before < level ? 4 : 13) * STEP
+    if (before < level) s.velocity *= 0.937
     s.y -= s.velocity * STEP
-    if (before > old && s.y - shellLift(s.size) <= p.level) ripple(p, s.x, s.z, 1.2)
+    if (!s.splashed && s.y - shellLift(s.size) <= level && bed(s.x, s.z) < level) {
+      s.splashed = true
+      ripple(p, s.x, s.z, 1.2, 'shell')
+    }
     const ground = bed(s.x, s.z) + shellLift(s.size)
     const tilt = smooth(0, 1.29, s.y - ground)
     s.yaw = s.landingYaw - 0.64 * tilt
@@ -394,7 +402,7 @@ const mobile = (p, s) => !s.owner && !s.falling && (!s.claimed || byId(p, s.clai
 function looseShells(p) {
   for (const s of p.shells) {
     if (!mobile(p, s)) continue
-    const depth = (p.level - s.y) / s.size + 0.32
+    const depth = (waterAt(p, s.x, s.z) - s.y) / s.size + 0.32
     if (depth > 0.01 && depth < 1.8) {
       currentAt(p, s.x, s.z, drift)
       const motion = Math.hypot(drift.x, drift.z)
@@ -526,9 +534,12 @@ function chooseGoal(p, c) {
       d = (0.48 + p.random() * 1.65) * c.size
     const pos = { x: c.x + Math.sin(a) * d, z: c.z + Math.cos(a) * d }
     if (!freeSpot(p, pos, c, 0.55 * c.size, c.detour)) continue
-    const depth = p.level - bed(pos.x, pos.z)
-    const exposed = c.y > p.level + 0.11
-    const score = -Math.abs(depth - 0.24) * (exposed ? 3.8 : 1.2) + p.random() * 0.57 - Math.abs(pos.x) * 0.08
+    const level = waterAt(p, pos.x, pos.z)
+    const depth = level - bed(pos.x, pos.z)
+    const exposed = c.y > waterAt(p, c.x, c.z) + 0.11
+    const refuge = level > p.level && depth > 0.035 ? 0.44 : 0
+    const score =
+      refuge - Math.abs(depth - 0.24) * (exposed ? 3.8 : 1.2) + p.random() * 0.57 - Math.abs(pos.x) * 0.08
     if (score > best) {
       c.goal = pos
       best = score
@@ -754,7 +765,8 @@ function updateCrab(p, c) {
       if (c.elapsed >= c.wait) setState(c, 'rest', 1.2)
       break
     case 'rest':
-      if ((c.elapsed > c.wait || (c.elapsed > 2 && c.y > p.level + 0.21)) && !findShell(p, c)) chooseGoal(p, c)
+      if ((c.elapsed > c.wait || (c.elapsed > 2 && c.y > waterAt(p, c.x, c.z) + 0.21)) && !findShell(p, c))
+        chooseGoal(p, c)
       break
     case 'walk':
       if (c.check < 0) {

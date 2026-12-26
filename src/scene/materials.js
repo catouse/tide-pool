@@ -1,5 +1,23 @@
 import { DoubleSide, RepeatWrapping, ShaderMaterial, TextureLoader } from 'three'
 import { WIDTH, HEIGHT } from '../sim/current.js'
+import { basins, highestLip } from '../sim/habitat.js'
+
+export const localWater = /* glsl */ `
+  uniform vec4 basins[${basins.length}];
+  uniform float retained[${basins.length}];
+  float waterAt(vec2 pos, bool film) {
+    if (water < ${highestLip}) {
+      for (int i=0; i<${basins.length};i++) {
+        vec2 d = (pos-basins[i].xy) * basins[i].zw;
+        float r2 = dot(d,d);
+        // Moisture wicks beyond the irregular waterline and fades into sand.
+        if (film && r2<1.6) return mix(max(water,retained[i]),water,smoothstep(.65,1.6,r2));
+        if (r2<1.) return max(water,retained[i]);
+      }
+    }
+    return water;
+  }
+`
 
 const vertex = /* glsl */ `
   varying vec3 P, N, C;
@@ -111,6 +129,7 @@ const common = /* glsl */ `
 `
 
 const sand = /* glsl */ `
+  ${localWater}
   uniform sampler2D sandColor, sandNormal, gravelColor, gravelNormal;
   void main() {
     vec2 p = P.xz, uv = p * vec2(.26,-.26);
@@ -126,9 +145,11 @@ const sand = /* glsl */ `
     n = normalize(n + vec3(bump.x,.0,-bump.y)*1.65);
     // A receding tide leaves a reflective film below the last wash mark.
     float height = P.y + .095*(field(p*.31)-.5) + .036*(field(p*1.34)-.5);
-    float wet = 1. - smoothstep(damp-.06,damp+.084,height);
-    float shore = smoothstep(water-.063,water+.052,P.y);
-    float film = wet*shore*(1.-smoothstep(.016,.33,height-water));
+    float level = waterAt(p,true);
+    float filmTop = max(damp,level+.03);
+    float wet = 1. - smoothstep(filmTop-.06,filmTop+.084,height);
+    float shore = smoothstep(level-.063,level+.052,P.y);
+    float film = wet*shore*(1.-smoothstep(.016,.33,height-level));
     // Narrow streaks of coarser grains on the draining side of the bank.
     float wash = dot(p,vec2(.84,-.54))+.153*field(p*.69);
     float furrows=field(vec2(wash*3.14,p.y*.48));

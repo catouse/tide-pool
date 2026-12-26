@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createPool, act, advanceSteps, byId, step } from '../src/sim/pool.js'
 import { currentAt, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
 import { distance } from '../src/sim/math.js'
-import { bed } from '../src/sim/habitat.js'
+import { basins, bed, surface, waterAt } from '../src/sim/habitat.js'
 import { MAX_PLUMES } from '../src/sim/silt.js'
 
 test('a chosen shell drifts until contact, then a directed wash cannot pull it through the claws', () => {
@@ -86,5 +86,45 @@ test('sand is raised under water, advected, bounded and redeposited', () => {
   advanceSteps(p, 130)
   assert.ok(!p.silt.includes(puff))
   for (const s of p.silt) assert.ok(s.y <= p.level)
-  assert.ok(p.tracks.some(t => t.drag))
+  assert.ok(p.tracks.some((t) => t.drag))
+})
+
+test('receding tide leaves isolated, slowly draining water that can still be disturbed', () => {
+  const p = createPool()
+  act(p, { type: 'tide', phase: 0 })
+  while (p.change) step(p)
+  for (const b of basins) {
+    const { x, z, w, d } = b
+    const held = waterAt(p, x, z)
+    assert.ok(held <= b.lip && held > bed(x, z) + 0.045)
+    assert.ok(held > p.level)
+    for (let a = 0; a < 6.29; a += 0.08) assert.ok(bed(x + w * Math.sin(a), z + d * Math.cos(a)) > held)
+    assert.equal(waterAt(p, x + w * 1.01, z), p.level)
+    assert.equal(currentAt(p, x, z).z, 0)
+    assert.ok(act(p, { type: 'stroke', x, z, dx: 0.25, dz: 0 }))
+    assert.ok(currentAt(p, x, z).x > 0.1)
+    advanceSteps(p, 12)
+    assert.ok(waterAt(p, x, z) < held)
+    assert.ok(p.silt.some((s) => distance(s, b) < 0.2 && s.y <= held))
+  }
+  act(p, { type: 'tide', phase: 0.5 })
+  while (p.change) step(p)
+  for (const b of basins) assert.equal(waterAt(p, b.x, b.z), p.level)
+})
+
+test('runoff beads detach from wet rock and strike open water once', () => {
+  const p = createPool()
+  act(p, { type: 'tide', phase: 0 })
+  let hits = 0,
+    falling = false
+  for (let i = 0; i < 780; i++) {
+    step(p)
+    for (const d of p.drips) if (d.size > 0 && d.stretch > 1.6) falling = true
+    for (const hit of p.ripples)
+      if (hit.kind === 'drip' && hit.time === p.time) {
+        assert.ok(surface(hit.x, hit.z) < p.level)
+        hits++
+      }
+  }
+  assert.ok(falling && hits >= 2 && hits < 18)
 })

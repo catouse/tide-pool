@@ -23,6 +23,8 @@ import {
 } from 'three'
 import { clamp, ease, mix, randomStream } from '../sim/math.js'
 import { WIDTH, HEIGHT, writeCurrent } from '../sim/current.js'
+import { basins, waterAt } from '../sim/habitat.js'
+import { localWater } from './materials.js'
 
 function waves() {
   const n = 256,
@@ -107,6 +109,7 @@ const ocean = /* glsl */ `
   uniform vec3 from, sun;
   uniform vec2 clip, pixel, spread;
   uniform float time, water, day, warmth, focus, closeUp, flow;
+  ${localWater}
   uniform mat4 eye;
   uniform sampler2D colorMap, depthMap, grain, caustic, currentMap;
   uniform vec4 rings[6];
@@ -162,7 +165,7 @@ const ocean = /* glsl */ `
     }
     return mix(sky,texture2D(colorMap,hit).rgb,weight);
   }
-  vec3 swells(vec2 p, out float wake, out float crest) {
+  vec3 swells(vec2 p, float still, out float wake, out float crest) {
     vec3 jet=texture2D(currentMap, .5+p/vec2(${WIDTH / 5},${HEIGHT / 5})).rgb;
     vec2 velocity=(255.*jet.xy-128.)/76.;
     p-=.15*velocity;
@@ -180,6 +183,7 @@ const ocean = /* glsl */ `
     crest=smoothstep(.11,.98,jet.z*(.92+.51*b.z+.31*c.z));
     s.xy-=.22*velocity*(.5+a.z)+velocity*.49*s.z;
     s.z+=crest*(1.76+.77*a.z);
+    s *= 1.-.93*still;
     wake = 0.;
     for (int i=0; i<6; i++) {
       if (i>=ringCount) break;
@@ -204,18 +208,20 @@ const ocean = /* glsl */ `
     vec2 uv = coord;
     vec3 rgb;
     float dy = max(.03,-ray.y);
-    float toWater = max(0., (from.y - water) / dy);
+    float level = waterAt(world.xz,false);
+    float still = smoothstep(.0,.064,level-water);
+    float toWater = max(0., (from.y - level) / dy);
     vec2 hit = from.xz + ray.xz * toWater;
     float wake, crest;
-    vec3 wave = swells(hit,wake,crest);
-    float surface = water + wave.z * .051;
+    vec3 wave = swells(hit,still,wake,crest);
+    float surface = level + wave.z * .051;
     float sub = surface - world.y;
     vec3 V = -normalize(ray);
     if (sub > 0.) {
       vec2 rip = wave.xy * .179;
       vec3 normal = normalize(vec3(rip.x,1.,rip.y));
       vec2 bend = vec2(dot(eye[0].xz,rip),dot(eye[1].xz,rip));
-      float above = smoothstep(.0,.17,from.y-water);
+      float above = smoothstep(.0,.17,from.y-level);
       vec2 offset = bend*.244 * min(1.38,sub) / (spread*z) * (1.-.87*closeUp);
       offset = (offset+vec2(.0,.0011)*wave.z) * above;
       vec2 look = clamp(coord+offset, pixel, 1.-pixel);
@@ -228,14 +234,14 @@ const ocean = /* glsl */ `
       }
       vec3 floorColor = seabed(uv,z);
       float path = min(sub / max(.38,V.y), length(world-from));
-      float near = smoothstep(.0,.095,sub);
+      float near = smoothstep(.0,.095-.052*still,sub);
       vec3 transmit = exp(-path * vec3(1.08,.322,.312) * (1.-.72*closeUp));
       vec2 causticUV = (world.xz + sub*sun.xz*.79)*.255 + wave.xy*.006;
       causticUV += (texture2D(grain,world.xz*.114).rg-.5)*.038;
       float rays = texture2D(caustic,causticUV).r;
       float causticGain = (rays-.158)*(.55+.63*day)*smoothstep(.015,.34,sub);
       float bright = smoothstep(.13,.67,floorColor.g);
-      floorColor *= 1.+causticGain*(.30+.70*bright);
+      floorColor *= 1.+causticGain*(.30+.70*bright)*(1.-.9*still);
       vec3 deep = mix(vec3(.012,.18,.24),vec3(.003,.315,.344),day);
       rgb = floorColor * transmit + deep * (1.-transmit);
       rgb.g += min(.132,path*.172)*(.36+.64*day)*(1.-.41*closeUp);
@@ -256,8 +262,8 @@ const ocean = /* glsl */ `
       float lobe = max(.0,dot(R,sun));
       float glitter = (pow(lobe,2430.)*.69+pow(lobe,148.)*.081)*(.4+.6*bright);
       float glints = smoothstep(.38,.81,abs(wave.y-.52*wave.x)) * (.018+.39*glare);
-      float visible = near*(1.-.94*closeUp)*above;
-      float sheen = (fresnel+.115*glare)*visible + bankHit*above*near*.27*(1.-.61*closeUp);
+      float visible = near*(1.-(.94-.39*still)*closeUp)*above;
+      float sheen = (fresnel+.115*glare+.24*still)*visible + bankHit*above*near*.27*(1.-.61*closeUp);
       rgb = mix(rgb,reflection,min(.8,sheen));
       rgb += (glints+glitter)*visible*tint*(.44+.56*day)*(1.-.86*bankHit)*(1.-.65*rgb);
       rgb += min(1.,wake)*above*near*.18*tint;
@@ -280,9 +286,10 @@ const ocean = /* glsl */ `
         float lip = 1.-smoothstep(.0005,.005+.008*lace,sub);
         float fringe = 1.-smoothstep(.001,.026+.061*froth,sub);
         float streak = smoothstep(.53,.75,fleck.a+.27*(lace-.5));
-        float bubbles = lip*(.16+.24*foam)+fringe*foam*streak*(.55+.21*abs(flow));
+        float bubbles = lip*(.16+.24*foam)+fringe*foam*streak*(.55+.21*abs(flow))*(1.-.93*still);
+        bubbles += still*(1.-smoothstep(.0,.012,abs(sub-.007)))*(.17+.28*lace);
         rgb = mix(rgb,vec3(.893,.989,1.)*(.37+.63*day),
-                  clamp(bubbles,0.,.89)*above*(1.-closeUp*.78));
+                  clamp(bubbles,0.,.89)*above*(1.-closeUp*(.78-.46*still)));
       }
     } else {
       rgb = seabed(uv,z);
@@ -332,6 +339,8 @@ export function createOcean(canvas) {
     sun: { value: sun },
     sunPV: { value: new Matrix4() },
     water: { value: 0 },
+    basins: { value: basins.map((b) => new Vector4(b.x, b.z, 1 / b.w, 1 / b.d)) },
+    retained: { value: new Float32Array(basins.length) },
     damp: { value: 0 },
     time: { value: 0 },
     day: { value: 1 },
@@ -381,6 +390,7 @@ export function createOcean(canvas) {
       currents.needsUpdate = true
     }
     shared.water.value = p.level
+    shared.retained.value.set(p.retained)
     shared.damp.value = p.wet
     shared.day.value = p.day
     shared.warmth.value = 4 * p.day * (1 - p.day)
@@ -392,7 +402,7 @@ export function createOcean(canvas) {
       const mark = p.tracks[i],
         age = p.time - mark.time
       if (age > 0.51) break
-      const depth = (p.level - mark.y) / mark.size
+      const depth = (waterAt(p, mark.x, mark.z) - mark.y) / mark.size
       if (age < 0 || depth <= 0 || depth > 0.115) continue
       const strength = 0.138 * mark.size * (1 - age / 0.51) * Math.sin((Math.PI * depth) / 0.115)
       uniforms.rings.value[uniforms.ringCount.value++].set(mark.x, mark.z, age * 0.61, strength)

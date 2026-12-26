@@ -1,12 +1,12 @@
 import { currentAt, waveFront } from './current.js'
-import { bed } from './habitat.js'
+import { bed, waterAt } from './habitat.js'
 import { clamp } from './math.js'
 
 export const MAX_PLUMES = 24
 const drift = {}
 export function scour(p, x, z, amount) {
   const y = bed(x, z)
-  if (p.level - y < 0.025 || amount < 0.05) return
+  if (waterAt(p, x, z) - y < 0.025 || amount < 0.05) return
   if (p.silt.length >= MAX_PLUMES) p.silt.shift()
   const v = currentAt(p, x, z, drift)
   p.silt.push({ x, z, y, amount, u: v.x * 0.16, v: v.z * 0.16, born: p.time })
@@ -23,8 +23,9 @@ export function settle(p, dt) {
     puff.x += dt * puff.u
     puff.z += dt * puff.v
     const ground = bed(puff.x, puff.z)
-    if (ground >= p.level) continue
-    puff.y = Math.min(p.level, ground + puff.amount * age * clamp(0.25 - 0.113 * age))
+    const level = waterAt(p, puff.x, puff.z)
+    if (ground >= level) continue
+    puff.y = Math.min(level, ground + puff.amount * age * clamp(0.25 - 0.113 * age))
     p.silt[count++] = puff
   }
   p.silt.length = count

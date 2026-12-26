@@ -1,17 +1,45 @@
-import { noise, randomStream, smooth, TAU } from './math.js'
+import { mix, noise, randomStream, smooth, TAU } from './math.js'
+
+// Sand hollows and their lowest lip. Local coordinates also delimit the
+// retained water in the renderer and the pointer hit test.
+export const basins = [
+  { x: 0.35, z: 2.36, w: 0.93, d: 0.61, lip: 0.59 },
+  { x: 2.39, z: -0.14, w: 0.71, d: 0.48, lip: 0.446 },
+  { x: -1.33, z: 1.58, w: 0.56, d: 0.42, lip: 0.29 },
+]
+
+const radius2 = (b, x, z) => ((x - b.x) / b.w) ** 2 + ((z - b.z) / b.d) ** 2
+export const highestLip = Math.max(...basins.map((b) => b.lip))
+
+export function waterAt(p, x, z) {
+  if (p.level < highestLip) {
+    for (let i = 0; i < basins.length; i++) {
+      if (p.retained[i] > p.level && radius2(basins[i], x, z) < 1) return p.retained[i]
+    }
+  }
+  return p.level
+}
 
 // One world unit is 10 cm. The gully to the north-west holds water at low tide.
 export function bed(x, z) {
   const shelf = x * 0.61 + z * 0.86 + Math.sin(z * 1.4 + x * 0.6) * 0.33
   const dune = Math.sin(z * 10.4 + x * 3.1 + 2 * Math.sin(x * 1.6 + z)) * 0.014
-  return (
+  const height =
     -0.85 +
     1.38 * smooth(-4.7, 1.4, shelf) +
     0.61 * smooth(1, 4.6, shelf) +
     (noise(x * 0.79 + 7, z * 0.74 + 3) - 0.5) * 0.19 +
     (noise(x * 2.6, z * 2.6) - 0.5) * 0.061 +
     dune
-  )
+  for (const b of basins) {
+    if (Math.abs(x - b.x) >= b.w || Math.abs(z - b.z) >= b.d) continue
+    const r2 = radius2(b, x, z)
+    if (r2 >= 1) continue
+    const shape = r2 + 0.087 * Math.sin(12 * z + 5 * x) + 0.16 * (noise(6 * x, 5 * z) - 0.5)
+    const bowl = b.lip + (0.265 * shape - 0.137) * b.w + dune
+    return mix(Math.min(bowl, height), height, smooth(0.55, 1, r2))
+  }
+  return height
 }
 
 // The same footprints are used by the mesh builder, the walkers and the fish.

@@ -1,6 +1,6 @@
 import { BufferAttribute, BufferGeometry, Points, ShaderMaterial } from 'three'
 import { MAX_PLUMES } from '../sim/silt.js'
-import { bed } from '../sim/habitat.js'
+import { bed, waterAt } from '../sim/habitat.js'
 import { randomStream, smooth } from '../sim/math.js'
 
 // One depth-tested batch. Coarser suspended grains fall out before the soft
@@ -63,12 +63,13 @@ export function suspendedSand(shared) {
       const w = puff.amount
       const age = smooth(0, 1.96, t)
       const r = (0.061 + 0.44 * Math.sqrt(age)) * w
+      const level = waterAt(p, puff.x, puff.z)
       for (let j = 0; j < 31; j++) {
         const a = j * 2.399 + puff.born * 13
         const fine = j < 6
         const d = r * (0.44 + 0.52 * Math.sin(j * 31.1))
         const y = puff.y + (fine ? 0.004 : (0.24 + 0.13 * Math.cos(j)) * t * (1 - 1.76 * t) * w)
-        if (y > p.level || (!fine && t > 0.6)) continue
+        if (y > level || (!fine && t > 0.6)) continue
         const opacity = fine ? 0.18 * (1 - age) ** 2 : 0.81 * (1 - smooth(0.19, 0.6, t))
         pos.setXYZ(n, puff.x + Math.sin(a) * d, y, puff.z + Math.cos(a) * d)
         style.setXYZ(n++, fine ? r * 2.1 : 0.009 + 0.011 * w, opacity * w, fine ? 0.08 : 0.56)

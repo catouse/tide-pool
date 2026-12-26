@@ -1,7 +1,7 @@
 import { PerspectiveCamera, Vector3 } from 'three'
 import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
 import { byId, EXCHANGE } from '../sim/pool.js'
-import { bed, surface } from '../sim/habitat.js'
+import { bed, surface, waterAt } from '../sim/habitat.js'
 
 const origin = new Vector3(0, 0.34, 0)
 const world = new Vector3()
@@ -158,7 +158,8 @@ export class Lens {
       const along =
         (target.x - this.target.x) * Math.sin(this.heading) + (target.z - this.target.z) * Math.cos(this.heading)
       const above = target.y - this.target.y
-      const sn = Math.sin(this.elevation), cs = Math.cos(this.elevation)
+      const sn = Math.sin(this.elevation),
+        cs = Math.cos(this.elevation)
       const depth = above * sn + along * cs
       const top = above * cs - along * sn + 0.61 * target.size
       const fit = depth + top / (tangent * 0.78)
@@ -209,7 +210,11 @@ export class Lens {
       this.tilt = tilt
     }
     const r = this.radius * Math.cos(this.tilt)
-    cam.position.set(c.x + Math.sin(this.yaw) * r, c.y + this.radius * Math.sin(this.tilt), c.z + Math.cos(this.yaw) * r)
+    cam.position.set(
+      c.x + Math.sin(this.yaw) * r,
+      c.y + this.radius * Math.sin(this.tilt),
+      c.z + Math.cos(this.yaw) * r,
+    )
     cam.lookAt(c)
     cam.updateMatrixWorld()
     this.closeUp = 1 - smooth(3.5, 8.4, this.radius * Math.min(1, this.camera.aspect * 1.42))
@@ -275,13 +280,13 @@ export class Lens {
       .normalize()
     // Once the lens is submerged, project the tap onto the bed. A water
     // plane behind the camera would otherwise catch every tap at the lens.
-    const level = water && cam.position.y > this.pool.level ? this.pool.level : -Infinity
     let lo = 0.01,
       hi = 28
     for (let i = 0; i < 16; i++) {
       const d = (lo + hi) / 2
       world.copy(cam.position).addScaledVector(aim, d)
-      if (world.y < Math.max(level, surface(world.x, world.z))) hi = d
+      const level = water ? waterAt(this.pool, world.x, world.z) : -Infinity
+      if (world.y < Math.max(level < cam.position.y ? level : -Infinity, surface(world.x, world.z))) hi = d
       else lo = d
     }
     return world
