@@ -114,6 +114,9 @@ export class Lens {
         : c.species === 'snail'
           ? [-1.09, 1.09, -0.52, 0.52, 0]
           : [-0.41, 0.41, 0]
+    // A fish can swim under a canopy. When the head-on view is blocked,
+    // look across the flank or along its wake before raising the camera.
+    if (c.species === 'fish') offsets.push(-1.43, 1.43, -2.25, 2.25)
     const points = [{ x: c.x, y: c.y + (c.shell ? 0.22 * c.size : 0), z: c.z }]
     if (shell) points.push({ x: shell.x, y: bed(shell.x, shell.z) + 0.22 * shell.size, z: shell.z })
     let best = Infinity,

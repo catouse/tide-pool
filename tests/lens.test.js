@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MeshBasicMaterial, Vector3 } from 'three'
+import { DoubleSide, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { createCrabs } from '../src/scene/crabs.js'
 import { createShells } from '../src/scene/shells.js'
 import { Lens } from '../src/scene/lens.js'
@@ -147,6 +147,23 @@ for (const [width, height] of [
     }
   })
 }
+
+test('a fish entering the northern weed bed is visible through a gap when first selected', () => {
+  const p = advanceSteps(createPool(), 7989)
+  const fish = p.fish[7]
+  const plant = new MeshBasicMaterial({ side: DoubleSide })
+  const reef = createReef({ plant })
+  const leaves = reef.root.getObjectByProperty('material', plant)
+  for (const size of [canvas(1280, 720), canvas(653, 344), canvas(390, 844)]) {
+    const lens = new Lens(p, size, reef.cover)
+    lens.select(fish.id)
+    lens.update(0, true)
+    const eye = lens.camera.position
+    const ray = new Vector3().copy(fish).sub(eye)
+    const sight = new Raycaster(eye, ray.clone().normalize(), 0, ray.length())
+    assert.equal(sight.intersectObject(leaves).length, 0)
+  }
+})
 
 test('the second crab and the new shell stay clear of foreground fronds in portrait mode', () => {
   const p = advanceSteps(createPool(), 330)
