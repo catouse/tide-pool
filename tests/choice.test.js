@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPool, byId, act, step, advanceSteps } from '../src/sim/pool.js'
+import { createPool, byId, act, step, advanceSteps, PERIOD, STEP } from '../src/sim/pool.js'
 import { exchanges } from '../src/sim/replay.js'
 
 function offer(style, index = 0) {
@@ -25,6 +25,32 @@ test('a chipped lip is inspected before rejection, leaving the shell for others'
   assert.equal(s.offeredTo, null)
   advanceSteps(p, 600)
   assert.equal(p.events.filter((e) => e.crab === c.id && e.shell === s.id && e.type === 'contact').length, 1)
+})
+
+test('a rejected shell must change location and spend a tide away to be noticed again', () => {
+  function encounter(age, travel) {
+    const p = createPool()
+    const c = p.crabs[0],
+      s = p.shells[3]
+    s.chipped = true
+    s.rejected = [c.id]
+    s.lastVisit = { x: s.x - travel, z: s.z, time: 0 }
+    p.tick = Math.round(age / STEP)
+    p.nextBreak = Infinity
+    c.wait = 0
+    step(p)
+    return { p, c, s }
+  }
+  assert.equal(encounter(3 * PERIOD, 0.16).c.target, null)
+  assert.equal(encounter(0.4 * PERIOD, 1.3).c.target, null)
+  const { p, c, s } = encounter(2 * PERIOD, 1.3)
+  assert.equal(c.target, s.id)
+  assert.equal(c.revisiting, true)
+  for (let i = 0; i < 750 && c.state !== 'decline'; i++) step(p)
+  assert.equal(c.reason, 'chip')
+  assert.deepEqual(s.rejected, [c.id])
+  assert.equal(s.lastVisit.time, p.time)
+  assert.equal(s.owner, null)
 })
 
 test('the smallest crab turns down a heavy spire but accepts a light shell', () => {

@@ -188,6 +188,7 @@ function actionText(pool, c) {
     case 'trial':
       return '背起新壳，试走几步'
     case 'approach': {
+      if (c.revisiting) return '又发现了被水流带走的' + names[s.kind]
       const previous = pool.crabs.findIndex((crab) => crab !== c && crab.previousShell === s.id)
       if (previous >= 0) return '靠近 ' + pad(previous + 1) + ' 号留下的' + names[s.kind]
       return '正向' + names[s.kind] + '靠近'

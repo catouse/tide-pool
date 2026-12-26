@@ -562,13 +562,22 @@ function carry(c, s) {
   if (c.state === 'trial') s.pitch += 0.1 * Math.sin(c.gait) * c.speed
 }
 
+// A known shell can wash into a different feeding area. Passing time alone,
+// or rocking back and forth at one spot, never resets the crab's decision.
+function movedSinceVisit(p, s) {
+  const at = s.lastVisit
+  return at && p.time - at.time > PERIOD * 1.25 && distance(at, s) > 0.76 * s.size
+}
+
 function findShell(p, c) {
   let best = null,
     score = 0,
     watch = null
   const oldFit = Math.abs(byId(p, c.shell).size / c.size - 1.07)
   for (const s of p.shells) {
-    if (s.falling || s.rolling || s.rejected?.includes(c.id) || (c.avoid === s.id && p.time < c.retryAt)) continue
+    if (s.falling || s.rolling || (c.avoid === s.id && p.time < c.retryAt)) continue
+    const moved = movedSinceVisit(p, s)
+    if (!moved && s.rejected?.includes(c.id)) continue
     const d = distance(s, c),
       offered = s.offeredTo === c.id
     const ratio = s.size / c.size
@@ -591,7 +600,7 @@ function findShell(p, c) {
         watch = s
       continue
     }
-    const novel = s.washedIn && d < 3.4
+    const novel = (s.washedIn || moved) && d < 3.4
     if (!offered && (ratio < 0.93 || ratio > 1.24 || (!novel && fit + 0.055 > oldFit) || d > 3.6)) continue
     if (p.crabs.some((other) => other !== c && distance(s, other) < turnRadius(p, other) + 0.36 * s.size)) continue
     if (!clearPath(p, c, s, novel ? reach(c, s) : carryDistance(s.size)) || !clearOfRocks(s.x, s.z, 0.49 * s.size))
@@ -638,11 +647,10 @@ function chooseGoal(p, c) {
   // approach. Favour an open vantage point, without reserving the shell.
   const prospect = p.shells.find(
     (s) =>
-      s.washedIn &&
+      ((s.washedIn && !s.rejected?.includes(c.id)) || movedSinceVisit(p, s)) &&
       !s.claimed &&
       !s.owner &&
       !s.rolling &&
-      !s.rejected?.includes(c.id) &&
       Math.abs(s.size / c.size - 1.07) < 0.14 &&
       distance(c, s) < 4.8,
   )
@@ -743,6 +751,7 @@ function advance(p, c, to, stop, seeking) {
 }
 
 function beginApproach(p, c, s) {
+  c.revisiting = !!movedSinceVisit(p, s)
   c.goal = null
   c.detour = false
   s.claimed = c.id
@@ -771,10 +780,12 @@ function transfer(p, c, current, next) {
   )
   if (t >= 1) {
     current.owner = null
+    current.lastVisit = { x: current.x, z: current.z, time: p.time }
     c.previousShell = current.id
     next.owner = c.id
     next.offeredTo = null
     next.rejected = null
+    next.lastVisit = null
     c.shell = next.id
     c.swaps++
     const returning = c.returning
@@ -940,7 +951,9 @@ function updateCrab(p, c) {
         if (reason) {
           c.reason = reason
           c.declined = target.id
-          ;(target.rejected ??= []).push(c.id)
+          target.lastVisit = { x: target.x, z: target.z, time: p.time }
+          target.rejected ??= []
+          if (!target.rejected.includes(c.id)) target.rejected.push(c.id)
           if (target.offeredTo === c.id) target.offeredTo = null
           log(p, 'decline', c, target)
           release(p, c)
