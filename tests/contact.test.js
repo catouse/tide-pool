@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { MeshBasicMaterial, Vector3 } from 'three'
 import { createCrabs } from '../src/scene/crabs.js'
 import { createShells } from '../src/scene/shells.js'
-import { createPool, step, byId, INSPECT, act } from '../src/sim/pool.js'
+import { createPool, step, byId, act } from '../src/sim/pool.js'
 import { delta } from '../src/sim/math.js'
 import { surface } from '../src/sim/habitat.js'
 import { exchanges } from '../src/sim/replay.js'
@@ -11,7 +11,12 @@ import { exchanges } from '../src/sim/replay.js'
 test('the rendered tip of the small claw remains on the food all the way to the mouth', () => {
   const p = createPool(),
     c = p.crabs[0]
-  const f = act(p, { type: 'feed', sunk: true, x: c.x + Math.sin(c.yaw) * 0.8, z: c.z + Math.cos(c.yaw) * 0.8 })
+  const f = act(p, {
+    type: 'feed',
+    sunk: true,
+    x: c.x + Math.sin(c.yaw) * 0.8,
+    z: c.z + Math.cos(c.yaw) * 0.8,
+  })
   const shells = createShells({}),
     basic = new MeshBasicMaterial()
   const crabs = createCrabs(p, { matte: basic, soft: basic, wet: basic, gloss: basic }, {})
@@ -77,7 +82,7 @@ test('both pincers stay on the turning shell lip without snapping across the mou
       const tip = hand.localToWorld(new Vector3(-0.078 * side, -0.005, 0.227))
       if (last.has(hand)) assert.ok(tip.distanceTo(last.get(hand)) < 0.055 * c.size, 'jump at ' + tick)
       last.set(hand, tip.clone())
-      if (c.elapsed < 0.12 * INSPECT || c.elapsed > 0.88 * INSPECT) continue
+      if (c.elapsed < 0.12 * c.wait || c.elapsed > 0.88 * c.wait) continue
       if (Math.abs(delta(c.yaw + Math.PI, target.yaw)) > 0.64) continue
       shell.worldToLocal(tip)
       let nearest = Infinity
@@ -91,6 +96,40 @@ test('both pincers stay on the turning shell lip without snapping across the mou
     }
   }
   assert.equal(checked.size, 4)
+})
+
+test('the large pincer reaches the physical notch twice with a recoil in between', () => {
+  const p = createPool()
+  const c = p.crabs[0],
+    item = act(p, { type: 'offer', id: c.id, style: 'chipped' })
+  const shells = createShells({}),
+    basic = new MeshBasicMaterial()
+  const crabs = createCrabs(p, { matte: basic, soft: basic, wet: basic, gloss: basic }, {})
+  const hand = crabs.root.children[0].getObjectByName('major')
+  const distances = []
+  let prior,
+    jump = 0
+  for (let i = 0; i < 600 && c.state !== 'decline'; i++) {
+    step(p)
+    if (c.state !== 'inspect') continue
+    shells.update(p)
+    crabs.update(p, shells.models)
+    const mesh = shells.models.get(item.id)
+    const tip = hand.localToWorld(new Vector3(0.078, -0.005, 0.227))
+    if (prior) jump = Math.max(jump, prior.distanceTo(tip) / c.size)
+    prior = tip.clone()
+    const { columns, rim } = mesh.geometry.userData
+    const notch = new Vector3().fromBufferAttribute(
+      mesh.geometry.attributes.position,
+      rim + Math.round(columns * 0.23),
+    )
+    distances.push(mesh.worldToLocal(tip).distanceTo(notch))
+  }
+  const at = (t) => distances[Math.round((distances.length - 1) * t)]
+  assert.ok(at(0.65) < 0.024 && at(0.81) < 0.024)
+  assert.ok(at(0.73) > 0.085)
+  assert.ok(jump < 0.059, 'pincer jumped ' + jump)
+  assert.equal(c.reason, 'chip')
 })
 
 test('antennae slide around the lip, stay above the bed and bend the same way on rewind', () => {

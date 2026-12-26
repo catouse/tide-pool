@@ -193,6 +193,8 @@ function actionText(pool, c) {
     }
     case 'inspect':
       if (Math.cos(s.yaw - c.yaw) > -0.45) return '把壳口转向自己'
+      if ((s.nicked || s.chipped) && c.elapsed > c.wait * 0.59) return '沿着缺口再探一次'
+      if (c.wait > 3.85 && c.elapsed > c.wait * 0.45) return '掂量新壳，再看看原壳'
       return '用螯足试探壳口'
     case 'exchange':
       if (c.elapsed < EXCHANGE * 0.28) return '从旧壳中探出身体'

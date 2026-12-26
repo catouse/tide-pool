@@ -14,7 +14,7 @@ export function createFrame(pool) {
   const xyz = ['x', 'y', 'z']
   const view = track(pool, ['time', 'level', 'wet', 'day'])
   view.crabs = pool.crabs.map((c) => {
-    const pose = track(c, [...xyz, 'yaw', 'gait', 'tuck', 'speed', 'elapsed'])
+    const pose = track(c, [...xyz, 'yaw', 'gait', 'tuck', 'speed', 'elapsed', 'strain'])
     pose.feet = c.feet.map((f) => track(f, [...xyz, 'sink']))
     pose.claw = track(c.claw, [...xyz, 'weight', 'open'])
     return pose
@@ -36,7 +36,7 @@ export function createFrame(pool) {
       departures = pool.departures
     }
     while (view.shells.length < pool.shells.length) {
-      view.shells.push(track(pool.shells[view.shells.length], [...xyz, 'yaw', 'pitch']))
+      view.shells.push(track(pool.shells[view.shells.length], [...xyz, 'yaw', 'pitch', 'roll']))
     }
   }
   additions()

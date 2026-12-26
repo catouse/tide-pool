@@ -1,7 +1,7 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
 import { basins, bed, clearOfRocks, surface, waterAt } from './habitat.js'
 import { ledges, runoff } from './runoff.js'
-import { offerings, assess, cost, load, unwieldy, weather, advantage } from './choice.js'
+import { offerings, assess, cost, load, unwieldy, weather, advantage, inspection } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
@@ -13,8 +13,8 @@ export const STEP = 1 / 60
 export const PERIOD = 144
 export const LOW = 0.045,
   HIGH = 1.59
-export const INSPECT = 3.6,
-  EXCHANGE = 2.45
+export { INSPECT } from './choice.js'
+export const EXCHANGE = 2.45
 export const MAX_SHELLS = 20
 export const MAX_TRACKS = 48
 export const tideHeight = (phase) => mix(LOW, HIGH, 0.5 - 0.5 * Math.cos(phase * TAU))
@@ -62,6 +62,7 @@ function addShell(pool, x, z, yaw, size, kind, owner = null) {
     claimed: null,
     falling: false,
     pitch: -0.15,
+    roll: 0,
   }
   pool.shells.push(shell)
   return shell
@@ -115,11 +116,13 @@ export function createPool(seed = 27) {
       target: null,
       goal: null,
       state: 'rest',
+      notice: null,
       elapsed: 0,
       wait: 1.4 + pool.crabs.length * 5,
       check: 0,
       gait: 0,
       speed: 0,
+      strain: 0,
       claw: { x, y: bed(x, z), z, weight: 0, open: 0 },
       tuck: 0,
       swaps: 0,
@@ -167,6 +170,7 @@ function log(p, type, c, s) {
 
 function setState(c, state, wait = 0) {
   c.state = state
+  c.notice = null
   c.elapsed = 0
   c.wait = wait
   c.speed = 0
@@ -644,7 +648,15 @@ function carry(c, s) {
     0.014 * Math.sin(c.gait * 2) * c.speed
   s.yaw = c.yaw
   s.pitch = 0.24 * (1 - c.tuck) + 0.034 * c.speed * Math.sin(c.gait)
-  if (c.state === 'trial') s.pitch += 0.1 * Math.sin(c.gait) * c.speed
+  s.roll = c.strain * 0.19 * Math.sign(c.trialSide || 1)
+  if (c.state === 'trial') {
+    s.pitch += 0.1 * Math.sin(c.gait) * c.speed - 0.16 * c.strain
+    s.y = Math.max(bed(s.x, s.z) + shellLift(s.size), s.y - c.strain * 0.066 * c.size)
+  } else if (c.state === 'settle') {
+    const adjust = Math.sin(Math.PI * smooth(0.1, 1.83, c.elapsed))
+    s.roll += 0.093 * Math.sin(c.elapsed * 7.1) * adjust
+    s.pitch -= 0.125 * adjust
+  }
 }
 
 // A known shell can wash into a different feeding area. Passing time alone,
@@ -654,7 +666,7 @@ function movedSinceVisit(p, s) {
   return at && p.time - at.time > PERIOD * 1.25 && distance(at, s) > 0.76 * s.size
 }
 
-function findShell(p, c) {
+function findShell(p, c, lookOnly = false) {
   let best = null,
     score = 0,
     watch = null
@@ -716,6 +728,7 @@ function findShell(p, c) {
       score = value
     }
   }
+  if (lookOnly) return best?.id ?? watch?.id
   if (!best) {
     if (!watch) return false
     c.watching = watch.id
@@ -869,8 +882,10 @@ function beginApproach(p, c, s) {
 
 function transfer(p, c, current, next) {
   const t = clamp(c.elapsed / EXCHANGE)
-  const turn = smooth(0.14, 0.78, t),
-    back = smooth(0.32, 0.94, t)
+  // Brace between the two lips, pivot quickly while exposed, then pull
+  // the last segment of abdomen inside before lifting the new shell.
+  const turn = 0.11 * smooth(0.07, 0.35, t) + 0.89 * smooth(0.31, 0.755, t),
+    back = 0.16 * smooth(0.18, 0.47, t) + 0.84 * smooth(0.435, 0.865, t)
   const d = carryDistance(next.size)
   const a = c.startYaw
   const side = c.arc * Math.sin(Math.PI * smooth(0.06, 0.96, t))
@@ -931,7 +946,14 @@ function chooseTrialSide(p, c) {
 
 function tryShell(p, c, shell) {
   const t = c.elapsed / c.wait
-  const d = c.trialSide * (0.5 * smooth(0.08, 0.38, t) + 0.5 * smooth(0.45, 0.76, t))
+  const weight = smooth(1.2, 1.9, load(c, shell))
+  const stumble = weight * Math.sin(Math.PI * smooth(0.31, 0.63, t))
+  const d =
+    c.trialSide *
+    (0.5 * smooth(0.08, 0.38, t) -
+      0.138 * stumble +
+      (0.5 - weight * 0.16) * smooth(0.45 + weight * 0.14, 0.8 + weight * 0.07, t))
+  c.strain = 0.61 * stumble + 0.38 * weight * Math.sin(Math.PI * clamp(t))
   const x = c.trialX + Math.cos(c.yaw) * d,
     z = c.trialZ - Math.sin(c.yaw) * d
   const back = {
@@ -1009,6 +1031,9 @@ function updateCrab(p, c) {
       if (c.elapsed >= c.wait) setState(c, 'rest', 1.2)
       break
     case 'rest':
+      if (c.wait > 0.7 && c.elapsed >= c.wait - 0.46 && c.notice === null) {
+        c.notice = findShell(p, c, true)
+      }
       if (c.elapsed > c.wait || (c.elapsed > 2 && c.y > waterAt(p, c.x, c.z) + 0.21)) {
         if (!findShell(p, c) && !findMeal(p, c)) chooseGoal(p, c)
       } else if (c.elapsed > 0.45 && p.tick % 31 === c.profile && c.claw.weight === 0) {
@@ -1043,21 +1068,25 @@ function updateCrab(p, c) {
     }
     case 'approach':
       if (advance(p, c, target, reach(c, target), true)) {
-        setState(c, 'inspect')
+        setState(c, 'inspect', inspection(c, shell, target))
         c.targetYaw = target.yaw
         log(p, 'contact', c, target)
       }
       break
     case 'inspect': {
-      const progress = c.elapsed / INSPECT
-      target.yaw = angle(c.targetYaw, c.yaw - Math.PI, smooth(0.12, 0.78, progress))
+      const progress = clamp(c.elapsed / c.wait)
+      const secondLook = target.nicked || target.chipped || c.wait > 3.85
+      const hesitate = secondLook ? Math.sin(Math.PI * smooth(0.52, 0.95, progress)) : 0
+      target.yaw =
+        angle(c.targetYaw, c.yaw - Math.PI, smooth(0.12, secondLook ? 0.55 : 0.78, progress)) +
+        hesitate * 0.14
       // Lever the lip off the sand before turning over the shell.
-      const lift = Math.sin(Math.PI * smooth(0.15, 0.94, progress))
+      const lift = Math.sin(Math.PI * smooth(0.15, 0.94, progress)) * (1 - 0.46 * hesitate)
       target.y =
         bed(target.x, target.z) +
         shellLift(target.size) +
         (0.067 * c.size * lift) / Math.max(1, load(c, target))
-      target.pitch = -0.15 + 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU)
+      target.pitch = -0.15 + 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU) + 0.11 * hesitate
       if (progress >= 1) {
         const reason = c.returning ? null : assess(c, shell, target)
         // A familiar, intact shell is worth trying again under water.
@@ -1108,8 +1137,10 @@ function updateCrab(p, c) {
       break
   }
   const flow = p.breaker || p.strokes.length ? currentAt(p, c.x, c.z, drift) : null
+  if (c.state !== 'trial') c.strain = Math.max(0, c.strain - 5 * STEP)
   const brace = flow && !c.target ? flow.crest * 0.32 : 0
-  const hidden = c.state === 'hide' ? 1 - smooth(2.1, 3.35, c.elapsed) : brace
+  const settle = c.state === 'settle' ? 0.34 * Math.sin(Math.PI * smooth(0, 1.72, c.elapsed)) : 0
+  const hidden = c.state === 'hide' ? 1 - smooth(2.1, 3.35, c.elapsed) : Math.max(brace, settle)
   c.tuck += (hidden - c.tuck) * 0.25
   if (c.tuck < 0.0001) c.tuck = 0
   c.y = bed(c.x, c.z)
@@ -1221,7 +1252,9 @@ function feet(pool, c, travelled, shell, target) {
     }
     if (!f.phase) {
       const soft = f.y <= bed(f.x, f.z) + 0.002
-      const pressure = soft ? clamp(load(c, shell), 0.74, 1.85) * c.size * 0.012 : 0
+      const pressure = soft
+        ? (clamp(load(c, shell), 0.74, 1.85) + (c.trialSide * side > 0 ? c.strain : 0)) * c.size * 0.012
+        : 0
       f.sink += 0.29 * (pressure - f.sink)
       continue
     }

@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Vector3 } from 'three'
 import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
-import { byId, EXCHANGE, INSPECT } from '../sim/pool.js'
+import { byId, EXCHANGE } from '../sim/pool.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
 
 const origin = new Vector3(0, 0.34, 0)
@@ -312,7 +312,7 @@ export class Lens {
     if (object.state === 'inspect' || object.state === 'exchange') {
       weight =
         object.state === 'inspect'
-          ? smooth(0.045, 0.65, object.elapsed / INSPECT)
+          ? smooth(0.045, 0.65, object.elapsed / object.wait)
           : 1 - smooth(0.31, 1, object.elapsed / EXCHANGE)
       target = aperture(object.target)
     } else if (object.state === 'decline' && object.elapsed < 0.67 && object.declined) {

@@ -145,7 +145,8 @@ test('a trial and a return keep the two shells on opposite sides of the shot', (
 })
 
 test('a distant discovery eases out of a portrait close-up before the crab reaches the shell', () => {
-  const p = advanceSteps(createPool(21), 26460)
+  // The new inspection times move this discovery to step 26539.
+  const p = advanceSteps(createPool(21), 26530)
   const c = p.crabs[2]
   const lens = new Lens(p, canvas(390, 844), cover)
   lens.select(c.id)

@@ -2,6 +2,24 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPool, byId, act, step, advanceSteps, PERIOD, STEP, tideHeight } from '../src/sim/pool.js'
 import { exchanges } from '../src/sim/replay.js'
+import { inspection } from '../src/sim/choice.js'
+
+test('noticing a shell does not reserve it, and familiarity and a close choice change the rhythm', () => {
+  const p = advanceSteps(createPool(), 70)
+  const c = p.crabs[0],
+    s = byId(p, c.notice)
+  assert.equal(s.id, 'shell-4')
+  assert.equal(s.claimed, null)
+  const old = byId(p, c.shell)
+  const first = inspection(c, old, s)
+  const similar = { ...old, size: s.size, kind: s.kind }
+  assert.ok(inspection(c, similar, s) > first)
+  assert.ok(inspection({ ...c, profile: 1 }, similar, s) < inspection({ ...c, profile: 2 }, similar, s))
+  assert.ok(inspection({ ...c, previousShell: s.id }, similar, s) < first)
+  assert.ok(inspection({ ...c, returning: true }, similar, s) < 2)
+  act(p, { type: 'splash', x: c.x, z: c.z })
+  assert.equal(c.notice, null)
+})
 
 function offer(style, index = 0) {
   const p = createPool()
@@ -124,7 +142,9 @@ test('a heavy shell is tried on, walked in and returned through a second physica
     c = p.crabs[0],
     old = byId(p, c.shell)
   const s = act(p, { type: 'offer', id: c.id, style: 'heavy' })
-  let start
+  let start,
+    peak = 0,
+    lean = 0
   for (let i = 0; i < 1250 && c.state !== 'settle'; i++) {
     history.advance()
     assert.equal(p.shells.filter((a) => a.owner === c.id).length, 1)
@@ -134,9 +154,15 @@ test('a heavy shell is tried on, walked in and returned through a second physica
       assert.equal(act(p, { type: 'offer', id: c.id }), false)
       start = { x: c.x, z: c.z, tick: p.tick }
     }
+    if (c.state === 'trial') {
+      peak = Math.max(peak, c.strain)
+      lean = Math.max(lean, Math.abs(s.roll))
+    }
     if (c.returning && c.state === 'approach') assert.ok(Math.hypot(c.x - start.x, c.z - start.z) > 0.1)
   }
   assert.ok(c.returned)
+  assert.ok(peak > 0.9 && lean > 0.16)
+  assert.equal(c.strain, 0)
   assert.equal(old.owner, c.id)
   assert.equal(s.owner, null)
   assert.equal(s.claimed, null)

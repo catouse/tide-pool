@@ -64,3 +64,22 @@ export function assess(c, old, shell) {
   if (cost(c, old) - cost(c, shell) < caution) return load(c, shell) > 1.6 ? 'heavy' : 'keep'
   return null
 }
+
+export const INSPECT = 3.6
+
+// Set the inspection rhythm once at contact. The verdict still depends
+// on the circumstances at release, even if the tide turned in between.
+export function inspection(c, old, s) {
+  if (c.returning) return 1.84
+  const familiar = c.previousShell === s.id || s.rejected?.includes(c.id)
+  const pace = [1, 0.89, 1.07][c.profile]
+  if (familiar) return pace * (s.chipped ? 2.41 : 2.63)
+  if (s.chipped) return pace * INSPECT
+  // With a cramped home the first usable opening gets a full, direct
+  // inspection. A marginal improvement calls for more comparison.
+  if (old.size * cavity[old.kind] < 0.91 * c.size && load(c, s) < 1.6 && !s.nicked) return INSPECT
+  const close = Math.abs(cost(c, old) - cost(c, s))
+  const compare = 1 - smooth(0.022, 0.1, close)
+  const heft = smooth(1.42, 1.94, load(c, s))
+  return pace * (INSPECT + compare * 0.79 + 0.4 * heft + (s.nicked ? 0.35 : 0))
+}

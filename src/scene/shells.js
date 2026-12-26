@@ -159,11 +159,13 @@ function whorls(kind, close, damage) {
 // The closed finger follows the rolled lip. While a shell is facing away,
 // brace against its near flank until the opening rotates within reach.
 const sample = new Vector3()
-export function shellContact(mesh, relative, side, motion, result) {
+export function shellContact(mesh, relative, side, motion, result, trace = 0) {
   const { columns, rim, rows } = mesh.geometry.userData
   const positions = mesh.geometry.attributes.position
   const angle = Math.atan2(-relative.elements[8], -relative.elements[10])
-  const u = (side < 0 ? 0.924 : 0.711) - 0.08 * angle + 0.027 * motion
+  const at = (side < 0 ? 0.924 : 0.711) - 0.08 * angle + 0.027 * motion
+  // Trace the cast rim around to the fracture, going over the UV seam.
+  const u = trace ? mix(at, 1.23, trace) % 1 : at
   const k = clamp(u, 0, 0.99999) * columns
   const i = Math.floor(k)
   result
@@ -235,7 +237,7 @@ export function createShells(shared) {
       mesh.visible = true
       mesh.material.uniforms.patina.value = mesh.userData.patina + s.wear * 0.61
       mesh.position.set(s.x, s.y - (s.dive ?? 0) * s.size, s.z)
-      mesh.rotation.set(s.pitch, s.yaw, 0, 'YXZ')
+      mesh.rotation.set(s.pitch, s.yaw, s.roll, 'YXZ')
       mesh.userData.id = s.owner ?? s.id
     }
     for (const [id, mesh] of models) {
