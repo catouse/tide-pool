@@ -1,22 +1,32 @@
 import { Color, Group, Vector3 } from 'three'
 import { bed, surface, rocks, rockRadius, rockHeight } from '../sim/habitat.js'
-import { clamp, randomStream, smooth, TAU } from '../sim/math.js'
+import { clamp, mix, randomStream, smooth, TAU } from '../sim/math.js'
 import { Patch } from './geometry.js'
 import { sites } from '../sim/grazing.js'
 
 const pick = (values, random) => values[Math.floor(random() * values.length)]
 
+// Sample one footprint around the route. The tube feet bridge fine cracks
+// instead of stepping straight down a discontinuous rock edge.
+function foothold(x, z) {
+  const heights = Float32Array.from({ length: 41 * 41 }, (_, i) =>
+    surface(x + ((i % 41) - 20) / 20, z + (Math.floor(i / 41) - 20) / 20),
+  )
+  return (px, pz) => {
+    const u = 20 + 20 * (px - x),
+      v = 20 + 20 * (pz - z)
+    const i = Math.floor(u) + 41 * Math.floor(v)
+    return mix(mix(heights[i], heights[i + 1], u % 1), mix(heights[i + 41], heights[i + 42], u % 1), v % 1)
+  }
+}
+
 // A sea star is a continuous five-lobed disc, draped over the local relief.
 // The arms have unequal lengths, curled tips and a line of pale ossicles.
-function seaStar(p, x, z, size, rotation, palette, random) {
+function seaStar(p, x, z, size, rotation, palette, random, [dx, dz, duration]) {
   const [orange, rust, cream] = palette
-  const base = surface(x, z)
-  const point = (a, r, lift) => {
-    const px = x + Math.cos(a) * r,
-      pz = z + Math.sin(a) * r
-    const ground = surface(px, pz)
-    return [px, clamp(ground, base - r * 0.57, base + r * 0.97) + size * lift, pz]
-  }
+  const footholdAt = foothold(x, z)
+  const base = footholdAt(x, z)
+  const anchors = []
   const lobes = Array.from({ length: 5 }, () => [0.87 + random() * 0.19, random() * 0.4 - 0.2])
   function at(u, v) {
     const phase = u * 5,
@@ -29,7 +39,11 @@ function seaStar(p, x, z, size, rotation, palette, random) {
     const height =
       (0.044 + 0.154 * (1 - v ** 2.3) ** 0.67 + 0.034 * Math.cos(t * TAU) * v) *
       (v < 0.96 ? 1 : 1 - (v - 0.96) * 32)
-    return point(a, d, height)
+    const px = x + Math.cos(a) * d,
+      pz = z + Math.sin(a) * d
+    const ground = clamp(footholdAt(px, pz), base - d * 0.57, base + d * 0.97)
+    anchors.push({ start: p.p.length, px, pz, ground, a, d, flex: v * v })
+    return [px, ground + size * height, pz]
   }
   p.grid(
     110,
@@ -49,6 +63,30 @@ function seaStar(p, x, z, size, rotation, palette, random) {
         const [px, py, pz] = at((i + row * 0.068 * (1 - d * 0.71)) / 5, v)
         const w = size * (0.012 + random() * 0.014) * (row === 0 ? 1.3 : 0.87)
         p.oval(px, py, pz, w, w * 0.76, w, j % 3 === 0 || row === 0 ? cream : orange, 5, 3)
+      }
+    }
+  }
+  const end = p.p.length
+  // Bend the rays against the relief. Each plate rides its own patch of
+  // skin, including when a replay seeks backwards through a tide.
+  return (time, rest, out) => {
+    const phase = (Math.PI * time) / duration
+    const travel = (1 - Math.cos(phase)) * 0.5
+    const side = 0.22 * Math.sin(phase)
+    const cx = x + dx * travel - dz * side,
+      cz = z + dz * travel + dx * side
+    const h = footholdAt(cx, cz)
+    for (let i = 0; i < anchors.length; i++) {
+      const { start, px, pz, ground, a, d, flex } = anchors[i]
+      const bend = travel * (0.23 + 0.16 * flex * Math.sin(3 * phase + 2 * a))
+      const qx = cx + d * Math.cos(a + bend),
+        qz = cz + d * Math.sin(a + bend)
+      const lift = clamp(footholdAt(qx, qz), h - d * 0.57, h + d * 0.97) - ground
+      const stop = anchors[i + 1]?.start ?? end
+      for (let j = start; j < stop; j += 3) {
+        out[j] = rest[j] + (qx - px)
+        out[j + 1] = rest[j + 1] + lift
+        out[j + 2] = rest[j + 2] + (qz - pz)
       }
     }
   }
@@ -306,10 +344,12 @@ export function createReef(mat) {
   const stars = new Patch(),
     armour = new Patch(),
     spines = new Patch()
-  seaStar(stars, -2.94, 1.15, 0.615, 0.21, [0xea5615, 0xb5360e, 0xffb659], random)
-  seaStar(stars, 2.49, -0.48, 0.49, 0.58, [0xf68934, 0xb74616, 0xffdab1], random)
-  seaStar(stars, 3.45, 2.36, 0.44, -0.26, [0xae444b, 0x791e39, 0xff9b7e], random)
-  seaStar(stars, -2.36, -2.64, 0.46, -0.14, [0xee6734, 0xb93c22, 0xffae55], random)
+  const creep = [
+    seaStar(stars, -2.94, 1.15, 0.615, 0.21, [0xea5615, 0xb5360e, 0xffb659], random, [-0.24, -0.065, 1380]),
+    seaStar(stars, 2.49, -0.48, 0.49, 0.58, [0xf68934, 0xb74616, 0xffdab1], random, [-0.38, 0.14, 1010]),
+    seaStar(stars, 3.45, 2.36, 0.44, -0.26, [0xae444b, 0x791e39, 0xff9b7e], random, [-0.46, -0.21, 1750]),
+    seaStar(stars, -2.36, -2.64, 0.46, -0.14, [0xee6734, 0xb93c22, 0xffae55], random, [0.31, 0.26, 1190]),
+  ]
   shellBed(armour, random)
   for (const [x, z, r] of [
     [-3.5, -1.28, 0.34],
@@ -325,7 +365,21 @@ export function createReef(mat) {
     urchin(spines, x, z, r, random)
   }
   const weeds = wrack(mat, random)
-  root.add(stars.mesh(mat.wet), armour.mesh(mat.wet), spines.mesh(mat.soft), weeds)
+  const rays = stars.mesh(mat.wet)
+  rays.userData.excursion = new Vector3(0.68, 0.6, 0.55)
+  root.add(rays, armour.mesh(mat.wet), spines.mesh(mat.soft), weeds)
+  const points = rays.geometry.attributes.position
+  const rest = points.array.slice()
+  let last = 0
+  function update(p) {
+    // A half-second of travel is under a tenth of a millimetre.
+    const time = Math.floor(p.time * 2) / 2
+    if (time === last) return
+    last = time
+    for (const move of creep) move(time, rest, points.array)
+    points.needsUpdate = true
+    rays.geometry.computeVertexNormals()
+  }
 
   // A small height map of the actual fronds avoids raycasting the entire
   // thicket every frame. It influences camera placement only.
@@ -341,5 +395,5 @@ export function createReef(mat) {
     if (Math.abs(x) >= 8 || Math.abs(z) >= 8) return y
     return Math.max(y, canopy[cell(x, z)])
   }
-  return { root, cover }
+  return { root, cover, update }
 }

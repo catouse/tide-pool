@@ -16,6 +16,34 @@ import { Lens } from '../src/scene/lens.js'
 import { createReef } from '../src/scene/reef.js'
 import { createShore } from '../src/scene/shore.js'
 import { createPool } from '../src/sim/pool.js'
+import { surface } from '../src/sim/habitat.js'
+
+test('sea stars creep across the relief and rewind without drifting or moving the mussel beds', () => {
+  const reef = createReef({})
+  const [stars, bed] = reef.root.children
+  const points = stars.geometry.attributes.position
+  const rest = points.array.slice()
+  const stride = points.count / 4
+  const at = (i) => new Vector3().fromBufferAttribute(points, i)
+  const centres = [0, 1, 2, 3].map((i) => at(i * stride))
+  reef.update({ time: 1200 })
+  const moved = points.array.slice()
+  for (const [i, centre] of centres.entries()) {
+    const next = at(i * stride)
+    const shift = next.clone().sub(centre)
+    assert.ok(shift.length() > 0.2 && shift.length() < 0.6)
+    const height = next.y - surface(next.x, next.z)
+    assert.ok(height > 0.05 && height < 0.16)
+    const tip = i * stride + 13 * 110
+    const oldTip = new Vector3().fromArray(rest, 3 * tip)
+    assert.ok(at(tip).sub(oldTip).distanceTo(shift) > 0.025)
+  }
+  reef.update({ time: 1200.5 })
+  assert.ok(points.array.every((value, i) => Math.abs(value - moved[i]) < 0.012))
+  reef.update({ time: 0 })
+  assert.deepEqual(points.array, rest)
+  assert.equal(bed.geometry.attributes.position.version, 0)
+})
 
 test('a swaying frond can enter the frame even when its rest pose is outside', () => {
   const patch = new Patch()
