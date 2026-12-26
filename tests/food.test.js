@@ -50,6 +50,18 @@ test('each crab can reach a grounded strip, pinch before lifting and eat it in t
   }
 })
 
+test('a small crab does not keep reaching for an inaccessible strip above its stance on the slope', () => {
+  const p = createPool(3123),
+    c = p.crabs[2]
+  Object.assign(c, { x: 1.253, z: -1.329, y: surface(1.253, -1.329), yaw: 0.69 })
+  const f = act(p, { type: 'feed', x: 1.458, z: -1.083, sunk: true })
+  assert.ok(f.y - c.y > 0.245 * c.size)
+  for (let t = 0; t < 200; t++) {
+    step(p)
+    assert.notEqual(c.meal, f.id)
+  }
+})
+
 test('a splash or an offered shell interrupts feeding without losing the unconsumed strip', () => {
   for (const type of ['splash', 'offer']) {
     const p = createPool(),

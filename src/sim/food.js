@@ -1,5 +1,5 @@
 import { currentAt } from './current.js'
-import { surface, waterAt } from './habitat.js'
+import { bed, surface, waterAt } from './habitat.js'
 import { angle, distance, mix, randomStream, smooth, TAU } from './math.js'
 
 export const MAX_FLAKES = 12
@@ -63,13 +63,22 @@ export function dropMeal(p, c) {
   c.meal = null
 }
 
+export const feedingReach = (c) => 0.505 * c.size
+export function withinReach(c, f, d = 0) {
+  // Estimate the standing height at the end of the approach. Check again
+  // from the actual stance before the pincer closes on a sloping shelf.
+  const t = d > feedingReach(c) + 0.013 ? 1 - feedingReach(c) / d : 0
+  const y = t ? bed(mix(c.x, f.x, t), mix(c.z, f.z, t)) : c.y
+  return Math.abs(f.y - y) <= 0.245 * c.size
+}
+
 // Close the minor chela on the actual strip, then carry the same strip to
 // the palps. A fish can still take it while the pincer is opening.
 export function gather(p, c, f) {
   const t = c.elapsed
   const claw = c.claw
   if (!f.heldBy) {
-    if (!f.grounded || distance(f, c) > 0.59 * c.size || Math.abs(f.y - c.y) > 0.245 * c.size) return false
+    if (!f.grounded || distance(f, c) > 0.59 * c.size || !withinReach(c, f)) return false
     claw.weight = smooth(0, 0.51, t)
     claw.open = 0.94 * (1 - smooth(0.47, 0.73, t))
     claw.x = f.x

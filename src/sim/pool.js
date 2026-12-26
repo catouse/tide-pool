@@ -5,7 +5,7 @@ import { offerings, assess, load, unwieldy } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
-import { driftFood, dropMeal, feed, gather, washFood, wrack } from './food.js'
+import { driftFood, dropMeal, feed, feedingReach, gather, washFood, withinReach, wrack } from './food.js'
 
 export const STEP = 1 / 60
 export const PERIOD = 144
@@ -607,7 +607,7 @@ function findMeal(p, c) {
     if (!f.bites || !f.grounded || f.heldBy || (c.avoid === f.id && p.time < c.retryAt)) continue
     const d = distance(f, c)
     if (d < 0.19 * c.size || d >= near || !clearOfRocks(f.x, f.z, 0.08 * c.size)) continue
-    if (!clearPath(p, c, f, 0.5 * c.size)) continue
+    if (!withinReach(c, f, d) || !clearPath(p, c, f, feedingReach(c))) continue
     best = f
     near = d
   }
@@ -898,7 +898,7 @@ function updateCrab(p, c) {
       const swept = p.breaker && currentAt(p, c.x, c.z, drift).crest > 0.12
       if (f && !swept && (!f.heldBy || f.heldBy === c.id)) {
         if (c.state === 'forage' && f.grounded) {
-          if (advance(p, c, f, 0.505 * c.size, true)) setState(c, 'feed')
+          if (advance(p, c, f, feedingReach(c), true)) setState(c, 'feed')
           break
         }
         if (c.state === 'feed' && gather(p, c, f)) break
