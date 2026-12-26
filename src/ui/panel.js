@@ -181,12 +181,12 @@ function actionText(pool, c) {
     return names[c.kind] + (c.rolling ? ' · 随浪滚入' : c.chipped ? ' · 壳口有缺损' : ' · 空壳')
   if (pool.shells.some((s) => s.offeredTo === c.id && s.falling)) return '等待空壳落底'
   const s = byId(pool, c.target)
-  if (c.returning && c.state !== 'exchange') return '新壳太重，回头检查原壳'
+  if (c.returning && c.state !== 'exchange') return '背着太重，回头检查原壳'
   switch (c.state) {
     case 'watch':
       return '等在一旁，留意' + names[byId(pool, c.watching).kind]
     case 'trial':
-      return '背起新壳，试走几步'
+      return c.comparing ? '再穿上以前的壳，试走几步' : '背起新壳，试走几步'
     case 'approach': {
       if (c.revisiting) return '又发现了被水流带走的' + names[s.kind]
       const previous = pool.crabs.findIndex((crab) => crab !== c && crab.previousShell === s.id)

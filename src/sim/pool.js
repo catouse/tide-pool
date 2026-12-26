@@ -1,7 +1,7 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
 import { basins, bed, clearOfRocks, surface, waterAt } from './habitat.js'
 import { ledges, runoff } from './runoff.js'
-import { offerings, assess, load, unwieldy } from './choice.js'
+import { offerings, assess, cost, load, unwieldy } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
@@ -792,7 +792,7 @@ function transfer(p, c, current, next) {
     release(p, c)
     c.returned = returning
     if (returning) current.rejected = [c.id]
-    if (!returning && load(c, next) > 1.74) {
+    if (!returning && (c.comparing || load(c, next) > 1.74)) {
       // Walk across the line between the shells. The discarded shell stays
       // free to roll or be taken until the crab actually turns back for it.
       log(p, 'try', c, next)
@@ -842,7 +842,7 @@ function tryShell(p, c, shell) {
   if (t < 1) return
   const old = byId(p, c.previousShell)
   if (
-    unwieldy(c, shell) &&
+    (unwieldy(c, shell) || (c.comparing && cost(c, shell) > cost(c, old))) &&
     !old.owner &&
     !old.claimed &&
     distance(c, old) < 1.6 * c.size &&
@@ -948,7 +948,18 @@ function updateCrab(p, c) {
       target.pitch = -0.15 + 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU)
       if (progress >= 1) {
         const reason = c.returning ? null : assess(c, shell, target)
-        if (reason) {
+        // A familiar, intact shell is worth trying again under water.
+        // Its extra load is easier to judge after a few steps. A cracked
+        // lip or a poor opening still rules it out before either transfer.
+        c.comparing =
+          reason === 'keep' &&
+          c.revisiting &&
+          c.previousShell === target.id &&
+          !target.rejected?.includes(c.id) &&
+          !target.chipped &&
+          waterAt(p, target.x, target.z) > target.y + 0.24 * target.size &&
+          load(c, target) > 1.1 * load(c, shell)
+        if (reason && !c.comparing) {
           c.reason = reason
           c.declined = target.id
           target.lastVisit = { x: target.x, z: target.z, time: p.time }

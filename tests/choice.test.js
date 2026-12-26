@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPool, byId, act, step, advanceSteps, PERIOD, STEP } from '../src/sim/pool.js'
+import { createPool, byId, act, step, advanceSteps, PERIOD, STEP, tideHeight } from '../src/sim/pool.js'
 import { exchanges } from '../src/sim/replay.js'
 
 function offer(style, index = 0) {
@@ -51,6 +51,48 @@ test('a rejected shell must change location and spend a tide away to be noticed 
   assert.deepEqual(s.rejected, [c.id])
   assert.equal(s.lastVisit.time, p.time)
   assert.equal(s.owner, null)
+})
+
+test('a familiar shell in deep water can be tried, kept or returned without a new offering', () => {
+  function compare(size, phase) {
+    const p = createPool(27)
+    const c = p.crabs[0],
+      s = p.shells[3],
+      old = p.shells[0]
+    Object.assign(old, { size, kind: 4 })
+    s.lastVisit = { x: -1, z: 0, time: 0 }
+    c.previousShell = s.id
+    p.tick = (2 * PERIOD) / STEP
+    p.phase = phase
+    p.level = tideHeight(phase)
+    p.nextBreak = Infinity
+    const rec = exchanges(p)
+    let tried = false
+    for (let i = 0; i < 1300; i++) {
+      rec.advance()
+      if (c.state === 'trial') {
+        assert.ok(c.comparing)
+        assert.equal(s.owner, c.id)
+        tried = true
+      }
+      if (c.state === 'settle' || c.state === 'decline') break
+    }
+    assert.equal(p.inputs.length, 0)
+    return { c, s, old, rec, tried }
+  }
+  const low = compare(1.085, 0.94)
+  assert.ok(!low.tried)
+  assert.equal(low.c.state, 'decline')
+  const keep = compare(1.11, 0.415)
+  assert.ok(keep.tried)
+  assert.equal(keep.c.state, 'settle')
+  assert.equal(keep.c.shell, keep.s.id)
+  const back = compare(1.085, 0.415)
+  assert.ok(back.tried && back.c.returned)
+  assert.equal(back.c.shell, back.old.id)
+  const replay = back.rec.open(back.c.id)
+  replay.seek(Infinity)
+  assert.deepEqual(replay.pool.crabs[0], back.c)
 })
 
 test('the smallest crab turns down a heavy spire but accepts a light shell', () => {
