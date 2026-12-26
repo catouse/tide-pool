@@ -10,6 +10,19 @@ function copy({ random, inputs, ...state }) {
 export function exchanges(live) {
   const pending = new Map()
   const saved = new Map()
+  const vacancies = new Map()
+  let chain = new Map()
+
+  // A later exchange can replace the most recent individual clip without
+  // erasing a handoff. Only unclaimed vacancies retain a possible prefix.
+  function link(id, clip) {
+    const prior = vacancies.get(clip.took)
+    vacancies.delete(clip.took)
+    const sequence = new Map(prior?.has(id) ? undefined : prior)
+    sequence.set(id, clip)
+    vacancies.set(clip.freed, sequence)
+    if (sequence.size >= 2 && sequence.size >= chain.size) chain = sequence
+  }
 
   function advance() {
     step(live)
@@ -20,17 +33,32 @@ export function exchanges(live) {
         continue
       }
       const attempt = pending.get(c.id)
-      if (attempt && c.state === 'settle') {
-        const inputs = live.inputs.slice(attempt.index)
-        saved.set(c.id, { start: attempt.start, inputs, end: live.tick, freed: c.previousShell, took: c.shell })
+      if (attempt && (c.state === 'settle' || c.state === 'decline')) {
+        const clip = {
+          subject: c.id,
+          start: attempt.start,
+          inputs: live.inputs.slice(attempt.index),
+          end: live.tick,
+        }
+        if (c.state === 'decline') {
+          // The empty shell owns this clip. Keep the crab's last successful
+          // exchange available independently, even after a refusal.
+          saved.set(c.declined, clip)
+        } else {
+          clip.freed = c.previousShell
+          clip.took = c.shell
+          saved.set(c.id, clip)
+          if (!c.returned) link(c.id, clip)
+        }
       }
       pending.delete(c.id)
     }
   }
 
-  function open(id) {
-    if (!saved.has(id)) return null
-    const { start, inputs, end } = saved.get(id)
+  function open(id, relay = false) {
+    const clip = (relay ? chain : saved).get(id)
+    if (!clip) return null
+    const { start, inputs, end, subject } = clip
     const pool = copy(start)
     let index = 0
     function next() {
@@ -46,23 +74,10 @@ export function exchanges(live) {
       }
       while (pool.tick < tick) next()
     }
-    return { pool, next, seek, start: start.tick, end }
+    return { pool, next, seek, start: start.tick, end, subject, declined: id !== subject }
   }
-  // Connect the latest clips by the actual shell that changed hands, never
-  // by crab order. A retry or a replaced clip can break a chain.
   function relay(id) {
-    if (!saved.has(id)) return []
-    const clips = [...saved.entries()].sort((a, b) => a[1].end - b[1].end)
-    const ids = [id]
-    for (const [other, clip] of clips.toReversed()) {
-      const first = saved.get(ids[0])
-      if (clip.end < first.start.tick && clip.freed === first.took) ids.unshift(other)
-    }
-    for (const [other, clip] of clips) {
-      const last = saved.get(ids.at(-1))
-      if (last.end < clip.start.tick && last.freed === clip.took) ids.push(other)
-    }
-    return ids
+    return chain.has(id) ? [...chain.keys()] : saved.has(id) ? [id] : []
   }
   return { advance, open, relay, has: (id) => saved.has(id) }
 }

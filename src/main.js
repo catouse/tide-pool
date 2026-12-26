@@ -52,19 +52,18 @@ async function start() {
     replay: null,
     hasReplay: history.has,
     relay: history.relay,
-    review(chain = false) {
-      const id = this.lens.follow
+    review(id, chain = false) {
       if (!history.has(id)) return
       Object.assign(live, { debt: this.debt, rate: this.rate, paused: this.paused })
       this.startClip(chain ? history.relay(id) : [id], 0)
     },
     startClip(ids, index) {
       const id = ids[index]
-      const replay = history.open(id)
+      const replay = history.open(id, ids.length > 1)
       replay.ids = ids
       replay.index = index
       const rate = index ? this.rate : 1
-      Object.assign(this, scene(replay.pool, id, false), { replay, rate })
+      Object.assign(this, scene(replay.pool, replay.subject, false), { replay, rate })
       this.reset = redraw = true
     },
     seek(tick) {

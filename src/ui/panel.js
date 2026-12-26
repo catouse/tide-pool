@@ -94,8 +94,8 @@ function markup() {
         ${button('relay', null, '接力回看', '接力回看')}
         ${button('old', null, '看旧壳', '看旧壳')}
       </div>
-      <nav id="review" class="glass" hidden aria-label="换壳回放">
-        <span>换壳回放</span>
+      <nav id="review" class="glass" hidden aria-labelledby="review-title">
+        <span id="review-title">换壳回放</span>
         <input type="range" min="0" value="0" aria-label="回放进度">
         ${button('resume', 'close', '返回现场（Esc）', '返回现场')}
       </nav>
@@ -239,6 +239,7 @@ export function createPanel(player) {
   audio.preload = 'none'
   audio.src = import.meta.env.BASE_URL + 'shore.mp3'
   let sound = false,
+    reviewId,
     feeding = false,
     notice = '',
     popup = null,
@@ -420,7 +421,7 @@ export function createPanel(player) {
         case 'resume':
           notice = ''
           hint.hidden = true
-          if (cmd !== 'resume') player.review(cmd === 'relay')
+          if (cmd !== 'resume') player.review(cmd === 'relay' ? lens.follow : reviewId, cmd === 'relay')
           else player.resume()
           playAudio()
           break
@@ -535,23 +536,33 @@ export function createPanel(player) {
       'aria-label',
       replay ? '潮池 · Tide Pool，返回现场' : '潮池 · Tide Pool，回到全景',
     )
+    reviewId = c?.state === 'decline' ? c.declined : c?.id
     const ready =
       !lens.flight &&
       !feeding &&
       !replay &&
       !notice &&
-      c?.shell &&
-      !c.target &&
-      c.state !== 'trial' &&
-      player.hasReplay(c.id)
-    const chain = ready && player.relay(c.id).length > 1
+      !c?.target &&
+      c?.state !== 'trial' &&
+      player.hasReplay(reviewId)
+    const chain = ready && c.shell && player.relay(c.id).length > 1
+    if (ready) {
+      const label = reviewId.startsWith('shell-') ? '回看试壳' : '回看换壳'
+      control('review').title = label
+      control('review').setAttribute('aria-label', label)
+      write(control('review').querySelector('span'), label)
+    }
     control('review').hidden = !ready
     control('relay').hidden = !chain
-    control('old').hidden = !ready || chain || !c.previousShell || c.returned
+    control('old').hidden = !ready || chain || !c.previousShell || c.returned || c.state === 'decline'
     if (replay) {
       write(
         $('#review > span'),
-        replay.ids.length > 1 ? '接力 ' + (replay.index + 1) + ' / ' + replay.ids.length : '换壳回放',
+        replay.ids.length > 1
+          ? '接力 ' + (replay.index + 1) + ' / ' + replay.ids.length
+          : replay.declined
+            ? '试壳回放'
+            : '换壳回放',
       )
       const time = pool.tick - replay.start
       const length = replay.end - replay.start
