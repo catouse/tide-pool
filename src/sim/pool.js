@@ -1,5 +1,6 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
 import { bed, clearOfRocks, surface } from './habitat.js'
+import { offerings, assess, load } from './choice.js'
 
 export const STEP = 1 / 60
 export const PERIOD = 144
@@ -88,6 +89,7 @@ export function createPool(seed = 27) {
     const c = {
       id,
       size,
+      profile: pool.crabs.length,
       x,
       z,
       y: bed(x, z),
@@ -150,6 +152,7 @@ function release(p, c) {
   if (shell?.claimed === c.id) {
     shell.claimed = null
     shell.pitch = -0.15
+    if (!shell.owner) shell.y = bed(shell.x, shell.z) + shellLift(shell.size)
   }
   c.target = null
   c.goal = null
@@ -232,17 +235,21 @@ function freeSpot(p, pos, c, radius, canPush = false) {
   )
 }
 
-function offer(p, c) {
+function offer(p, c, style) {
   if (!c?.shell || c.target || p.shells.length >= MAX_SHELLS || c.state === 'hide') return false
   if (p.shells.some((s) => s.falling && s.offeredTo === c.id)) return false
-  const newSize = c.size * 1.07
+  if (style && !Object.hasOwn(offerings, style)) return false
+  const count = p.shells.length - 6
+  const type = offerings[style] ?? offerings[['roomy', 'light', 'heavy', 'chipped'][count % 4]]
+  const newSize = c.size * type.scale
   for (let i = 0; i < 32; i++) {
     const yaw = c.yaw + i * 2.4,
       radius = (1.56 - 0.4 * (i / 32)) * c.size
     const x = c.x + radius * Math.sin(yaw),
       z = c.z + radius * Math.cos(yaw)
     if (!freeSpot(p, { x, z }, c, newSize * 0.52)) continue
-    const s = addShell(p, x, z, yaw + Math.PI - 0.85, newSize, (byId(p, c.shell).kind + 1) % 5)
+    const s = addShell(p, x, z, yaw + Math.PI - 0.85, newSize, type.kind)
+    s.chipped = !!type.chipped
     s.y = Math.max(s.y, p.level) + 1.3
     s.falling = true
     s.landingYaw = s.yaw
@@ -263,7 +270,7 @@ function offer(p, c) {
 export function act(p, input) {
   let result = true
   if (input.type === 'splash') disturb(p, input.x, input.z)
-  else if (input.type === 'offer') result = offer(p, byId(p, input.id))
+  else if (input.type === 'offer') result = offer(p, byId(p, input.id), input.style)
   else if (input.type === 'tide') {
     // Reflect the phase around high tide to reverse the current without
     // jumping the water line or winding through the opposite extreme.
@@ -381,7 +388,14 @@ function findShell(p, c) {
     score = 0
   const oldFit = Math.abs(byId(p, c.shell).size / c.size - 1.07)
   for (const s of p.shells) {
-    if (s.owner || s.claimed || s.falling || (c.avoid === s.id && p.time < c.retryAt)) continue
+    if (
+      s.owner ||
+      s.claimed ||
+      s.falling ||
+      s.rejected?.includes(c.id) ||
+      (c.avoid === s.id && p.time < c.retryAt)
+    )
+      continue
     const d = distance(s, c),
       offered = s.offeredTo === c.id
     const ratio = s.size / c.size
@@ -389,7 +403,7 @@ function findShell(p, c) {
     if (!offered && (ratio < 0.93 || ratio > 1.24 || fit + 0.055 > oldFit || d > 3.6)) continue
     if (p.crabs.some((other) => other !== c && distance(s, other) < turnRadius(p, other) + 0.36 * s.size)) continue
     if (!clearPath(p, c, s, carryDistance(s.size)) || !clearOfRocks(s.x, s.z, 0.49 * s.size)) continue
-    const value = (offered ? 100 : 10) - fit * 8 - d
+    const value = (offered ? 16 : 10) - fit * 8 - d
     if (value > score) {
       best = s
       score = value
@@ -515,6 +529,7 @@ function transfer(p, c, current, next) {
     c.previousShell = current.id
     next.owner = c.id
     next.offeredTo = null
+    next.rejected = null
     c.shell = next.id
     c.swaps++
     release(p, c)
@@ -532,6 +547,7 @@ function updateCrab(p, c) {
     wasZ = c.z,
     wasYaw = c.yaw
   switch (c.state) {
+    case 'decline':
     case 'hide':
     case 'settle':
       if (c.elapsed >= c.wait) setState(c, 'rest', 1.2)
@@ -560,8 +576,22 @@ function updateCrab(p, c) {
     case 'inspect': {
       const progress = c.elapsed / INSPECT
       target.yaw = angle(c.targetYaw, c.yaw - Math.PI, smooth(0.12, 0.78, progress))
+      // Lever the lip off the sand before turning over the shell.
+      const lift = Math.sin(Math.PI * smooth(0.15, 0.94, progress))
+      target.y =
+        bed(target.x, target.z) + shellLift(target.size) + (0.067 * c.size * lift) / Math.max(1, load(c, target))
       target.pitch = -0.15 + 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU)
       if (progress >= 1) {
+        const reason = assess(c, shell, target)
+        if (reason) {
+          c.reason = reason
+          ;(target.rejected ??= []).push(c.id)
+          if (target.offeredTo === c.id) target.offeredTo = null
+          log(p, 'decline', c, target)
+          release(p, c)
+          setState(c, 'decline', 2.4)
+          break
+        }
         c.startYaw = c.yaw
         c.arc = -0.265 * c.size
         const x = mix(c.x, target.x, 0.25),

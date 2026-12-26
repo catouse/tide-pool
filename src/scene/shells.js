@@ -64,7 +64,7 @@ const glaze = /* glsl */ `
   }
 `
 
-function whorls(kind, close) {
+function whorls(kind, close, chipped) {
   const [, , , rate, height, lean, ribs] = forms[kind]
   const geo = new Patch()
   const axis = new Vector3(lean, Math.sqrt(1 - lean * lean), -0.23).normalize()
@@ -103,7 +103,8 @@ function whorls(kind, close) {
       mouth * 0.99,
     )
     const light = 0.35 + 0.65 * smooth(-0.48, 0.66, Math.cos(b)) - 0.15 * (1 - s)
-    geo.add(x, y, z, ao.setRGB(light, 1, 1), u, t)
+    const chip = chipped ? 0.104 * (1 - smooth(0, 0.054, Math.abs(u - 0.23))) * (1 - smooth(0, 0.085, t)) : 0
+    geo.add(x, y, z - chip, ao.setRGB(light, 1, 1), u, t)
   })
 
   // Turn the lip inwards into a closed, shaded cavity. The deeper whorls
@@ -183,7 +184,8 @@ export function createShells(shared) {
       })
     }
     const type = types.get(s.kind)
-    const geometry = (type[close ? 'near' : 'far'] ??= whorls(s.kind, close))
+    const key = (close ? 'near' : 'far') + (s.chipped ? 'Chip' : '')
+    const geometry = (type[key] ??= whorls(s.kind, close, s.chipped))
     const mesh = models.get(s.id)
     if (mesh) {
       mesh.geometry = geometry

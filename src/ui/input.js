@@ -97,7 +97,7 @@ export function bindInput(player, ui) {
       ' ': 'play',
       p: 'play',
       c: 'follow',
-      s: 'offer',
+      s: e.shiftKey ? 'choose' : 'offer',
       h: 'hide',
       f: 'full',
       0: 'home',

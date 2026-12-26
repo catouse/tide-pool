@@ -1,5 +1,6 @@
 import { byId, tideHeight, tideLabel, act, EXCHANGE, STEP, HIGH, LOW, MAX_SHELLS } from '../sim/pool.js'
 import { names } from '../scene/shells.js'
+import { offerings } from '../sim/choice.js'
 import { icon } from './icons.js'
 
 const button = (id, symbol, label, text = '', style = '') =>
@@ -25,6 +26,20 @@ const waveD = Array.from(
   { length: 121 },
   (_, i) => (i ? 'L' : 'M') + i * 1.5 + ' ' + curveY(i / 120).toFixed(2),
 ).join('')
+
+const shellNotes = {
+  light: '小巧 · 薄壁',
+  roomy: '宽口 · 圆润',
+  heavy: '大号 · 厚重',
+  chipped: '中号 · 壳口有缺损',
+}
+const rejections = {
+  chip: '壳口有缺损，放下了',
+  tight: '壳口太窄，放下了',
+  loose: '壳太大，放下了',
+  heavy: '新壳太重，留下原壳',
+  keep: '转了转，还是原壳合适',
+}
 
 function markup() {
   return `
@@ -79,6 +94,24 @@ function markup() {
         <input type="range" min="0" value="0" aria-label="回放进度">
         ${button('resume', 'close', '返回现场（Esc）', '返回现场')}
       </nav>
+      <section id="shells" class="glass pop" aria-label="挑选空壳" hidden>
+        <h2>挑选空壳 ${button('close', 'close', '关闭')}</h2>
+        ${Object.entries(offerings)
+          .map(
+            ([style, s]) => `<button data-action="drop-${style}">
+          <svg aria-hidden="true" viewBox="0 0 36 32" style="--size:${s.scale}"><use href="#shell-shape"/></svg>
+          ${names[s.kind]}<small>${shellNotes[style]}</small>
+        </button>`,
+          )
+          .join('')}
+        <svg aria-hidden="true" style="position:absolute;width:0;height:0">
+          <symbol id="shell-shape" viewBox="0 0 36 32">
+            <path d="M3 25C-1 15 5 7 13 6L29 2Q31 3 30 7Q35 9 32 15Q34 21 27 25C21 31 8 32 3 25" fill="currentColor"/>
+            <path d="M22 5Q30 6 32 15M14 6Q25 7 28 25M9 8Q19 11 22 28" fill="none" stroke="#192125" stroke-opacity=".43" stroke-width="3.5"/>
+            <ellipse cx="10" cy="21" rx="6" ry="9" transform="rotate(-32 10 21)" stroke="#f3e4c9" stroke-width="2" fill="#3e3229"/>
+          </symbol>
+        </svg>
+      </section>
       <nav id="dock" class="glass" aria-label="观察与互动">
         ${button('home', 'home', '全景（0）', '全景')}
         <i></i>
@@ -89,7 +122,10 @@ function markup() {
           ${button('next', 'right', '下一只寄居蟹')}
         </div>
         <i></i>
-        ${button('offer', 'shell', '在寄居蟹附近放一枚空壳（S）', '投放空壳')}
+        <div class="offering">
+          ${button('offer', 'shell', '投放空壳（S），长按挑选', '投放空壳')}
+          <button data-action="choose" aria-controls="shells" aria-expanded="false" title="挑选空壳（Shift + S）" aria-label="挑选空壳">${icon('up')}</button>
+        </div>
       </nav>
     </div>
     <div class="edge">
@@ -100,6 +136,7 @@ function markup() {
           <dt>平移镜头</dt><dd>右键或双指拖动</dd>
           <dt>缩放</dt><dd>滚轮或双指捏合</dd>
           <dt>跟拍</dt><dd>点寄居蟹或空壳</dd>
+          <dt>挑选空壳</dt><dd>长按投放空壳</dd>
           <dt>惊动寄居蟹</dt><dd>轻点它身旁的水面</dd>
           <dt>切换潮位</dt><dd>点潮汐曲线</dd>
           <dt>暂停或继续</dt><dd>空格</dd>
@@ -132,6 +169,8 @@ function actionText(pool, c) {
       return '倒退钻进' + names[s.kind]
     case 'settle':
       return '换壳成功 · ' + names[byId(pool, c.shell).kind]
+    case 'decline':
+      return rejections[c.reason]
     case 'hide':
       return '受到惊动，缩进壳里'
     case 'walk':
@@ -152,6 +191,7 @@ export function createPanel(player) {
   const wave = $('#readout'),
     phases = $('#phase'),
     help = $('#guidebook')
+  const tray = $('#shells')
   const level = $('#height'),
     status = $('#activity'),
     hint = $('#hint')
@@ -182,6 +222,7 @@ export function createPanel(player) {
     popup = null
     wave.setAttribute('aria-expanded', 'false')
     control('help').setAttribute('aria-expanded', 'false')
+    control('choose').setAttribute('aria-expanded', 'false')
     return true
   }
   function show(panel) {
@@ -190,7 +231,7 @@ export function createPanel(player) {
     if (!open) {
       popup = panel
       panel.hidden = false
-      const trigger = panel === phases ? wave : control('help')
+      const trigger = panel === phases ? wave : control(panel === tray ? 'choose' : 'help')
       trigger.setAttribute('aria-expanded', 'true')
     }
   }
@@ -206,7 +247,7 @@ export function createPanel(player) {
     hint.hidden = true
     sync()
   }
-  function offer() {
+  function offer(style) {
     const focused = byId(pool, lens.follow)
     const candidates = focused?.shell ? [focused] : pool.crabs
     const c =
@@ -219,7 +260,7 @@ export function createPanel(player) {
     if (c.state === 'hide') return inform('等它探出身子再投壳')
     if (pool.shells.some((s) => s.falling && s.offeredTo === c.id)) return inform('空壳正在下落')
     if (pool.shells.length >= MAX_SHELLS) return inform('池中螺壳已达上限')
-    const s = act(pool, { type: 'offer', id: c.id })
+    const s = act(pool, { type: 'offer', id: c.id, style })
     if (!s) return inform('附近没有放壳的空地')
     inform(player.paused ? '继续播放后，空壳会落下' : '已投放' + names[s.kind], 1350)
   }
@@ -260,7 +301,11 @@ export function createPanel(player) {
       if (!['play', 'speed', 'audio', 'full', 'plus', 'minus', 'hide', 'resume'].includes(cmd)) return
     }
     if (cmd === 'tides') show(phases)
-    else if (cmd === 'help') show(help)
+    else if (cmd === 'choose') show(tray)
+    else if (cmd.startsWith('drop-')) {
+      close()
+      offer(cmd.slice(5))
+    } else if (cmd === 'help') show(help)
     else if (cmd === 'close') close()
     else if (cmd.startsWith('phase-')) {
       const i = Number(cmd.at(-1))
@@ -322,7 +367,25 @@ export function createPanel(player) {
     }
     sync()
   }
+  const drop = control('offer')
+  let press,
+    held = false
+  drop.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button !== 0) return
+    held = false
+    press = setTimeout(() => {
+      held = true
+      if (popup !== tray) run('choose')
+    }, 420)
+  })
+  for (const event of ['pointercancel', 'pointerleave', 'pointerup'])
+    drop.addEventListener(event, () => clearTimeout(press))
+  drop.addEventListener('contextmenu', (e) => e.preventDefault())
   ui.addEventListener('click', (e) => {
+    if (held && e.detail && drop.contains(e.target)) {
+      held = false
+      return
+    }
     const item = e.target.closest('[data-action]')
     if (item) run(item.dataset.action)
   })
@@ -374,7 +437,10 @@ export function createPanel(player) {
     const c = byId(pool, lens.follow)
     $('#dock').hidden = $('#tides').hidden = control('help').hidden = !!replay
     $('#review').hidden = !replay
-    control('title').setAttribute('aria-label', replay ? '潮池 · Tide Pool，返回现场' : '潮池 · Tide Pool，回到全景')
+    control('title').setAttribute(
+      'aria-label',
+      replay ? '潮池 · Tide Pool，返回现场' : '潮池 · Tide Pool，回到全景',
+    )
     control('review').hidden = !!replay || !!notice || !c?.shell || !!c.target || !player.hasReplay(c.id)
     if (replay) {
       const time = pool.tick - replay.start
@@ -391,7 +457,7 @@ export function createPanel(player) {
     $('#select').hidden = !c?.shell
     if (c?.shell) write($('.subject b'), '寄居蟹 ' + pad(pool.crabs.indexOf(c) + 1))
     const text = notice || (c ? actionText(pool, c) : '')
-    status.hidden = !text
+    status.hidden = !text || popup === tray
     if (text) write($('#activity span'), text)
     status.classList.toggle('success', c?.state === 'settle')
     if (replay && pool.tick === replay.end) symbol(playback, 'replay', '重新播放（空格）')

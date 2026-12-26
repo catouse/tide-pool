@@ -425,6 +425,81 @@ header {
 .pop h2 svg {
   width: 18px;
 }
+.offering {
+  display: flex;
+  align-items: center;
+}
+#dock [data-action='offer'] {
+  padding-right: 4px;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+#dock [data-action='choose'] {
+  padding: 0;
+  width: 30px;
+}
+#dock [data-action='choose'] svg {
+  width: 16px;
+  height: 16px;
+}
+#shells {
+  width: min(285px, calc(100vw - 28px));
+  padding: 17px 12px 12px;
+  right: 0;
+  max-height: calc(100dvh - 100px);
+  overflow: auto;
+}
+#shells h2 {
+  margin: 0 10px 9px;
+}
+#shells > button {
+  height: 46px;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 0 10px;
+  gap: 12px;
+  border-radius: 12px;
+}
+#shells small {
+  margin-left: auto;
+  color: #cfdfd9;
+  font-size: 12px;
+}
+#shells > button svg {
+  width: 30px;
+  height: 30px;
+  transform: scale(var(--size));
+  color: #e9af60;
+}
+#shells [data-action='drop-light'] svg {
+  color: #8fcfc3;
+}
+#shells [data-action='drop-roomy'] svg {
+  color: #ffe3be;
+}
+#shells [data-action='drop-heavy'] svg {
+  color: #e58c63;
+}
+#ui:has(#shells:not([hidden])) .center {
+  z-index: 3;
+}
+@media (min-width: 1050px) {
+  #shells {
+    right: -169px;
+  }
+}
+@media (max-width: 600px) {
+  #shells {
+    right: 50%;
+    transform: translateX(50%);
+  }
+  #dock [data-action='choose'] {
+    width: 25px;
+  }
+  #dock [data-action='home'] span {
+    display: none;
+  }
+}
 #guidebook {
   width: 302px;
   right: 0;
