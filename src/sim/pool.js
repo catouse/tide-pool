@@ -5,6 +5,7 @@ import { offerings, assess, load, unwieldy } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
+import { driftFood, feed, washFood, wrack } from './food.js'
 
 export const STEP = 1 / 60
 export const PERIOD = 144
@@ -87,6 +88,7 @@ export function createPool(seed = 27) {
     events: [],
     inputs: [],
     ...makeCurrent(seed),
+    ...wrack(),
     fish: [],
   }
   pool.anemones = anemones.map(([x, z, r, kind], i) => {
@@ -289,6 +291,7 @@ function offer(p, c, style) {
 export function act(p, input) {
   let result = true
   if (input.type === 'splash') disturb(p, input.x, input.z)
+  else if (input.type === 'feed') result = feed(p, input.x, input.z, input.sunk ? 'bed' : 'float')
   else if (input.type === 'wave') result = breakWave(p)
   else if (input.type === 'stroke') {
     result = stroke(p, input)
@@ -327,6 +330,7 @@ function environment(p) {
   if (p.breaker && !p.breaker.passed && p.time - p.breaker.start >= 1.1) {
     p.breaker.passed = true
     washIn(p)
+    washFood(p)
   }
   runoff(p, STEP, ripple)
   settle(p, STEP)
@@ -1047,6 +1051,7 @@ function feet(pool, c, travelled, shell, target) {
 export function step(p) {
   p.time = ++p.tick * STEP
   environment(p)
+  driftFood(p, STEP)
   for (const a of p.anemones) {
     if (p.breaker && currentAt(p, a.x, a.z, drift).crest > 0.7) a.retreat = 0.9
     a.retreat = Math.max(0, a.retreat - STEP)

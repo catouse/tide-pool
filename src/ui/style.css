@@ -37,6 +37,9 @@ body {
 #sea:active {
   cursor: grabbing;
 }
+#sea.feeding {
+  cursor: crosshair;
+}
 #loading {
   display: flex;
   gap: 14px;
@@ -517,6 +520,7 @@ header {
   #dock [data-action='choose'] {
     width: 25px;
   }
+  #dock [data-action='feed'] span,
   #dock [data-action='home'] span {
     display: none;
   }
@@ -612,7 +616,7 @@ dd {
     color: var(--mint);
   }
 }
-@media (max-width: 960px) {
+@media (max-width: 1000px) {
   :root {
     --pad-x: 22px;
     --bottom: 22px;
@@ -629,7 +633,7 @@ dd {
     display: none;
   }
 }
-@media (max-width: 800px) {
+@media (max-width: 920px) {
   #dock button {
     padding: 0 12px;
   }
@@ -755,6 +759,9 @@ dd {
   }
 }
 @media (max-width: 365px) {
+  #dock [data-action='offer'] span {
+    display: none;
+  }
   #dock button {
     padding: 0 8px;
     font-size: 12px;
@@ -816,7 +823,7 @@ dd {
     display: none;
   }
 }
-@media (max-height: 540px) and (max-width: 740px) {
+@media (max-height: 540px) and (max-width: 825px) {
   #tides,
   .edge,
   #ui:has(#activity:not([hidden])) #tides,

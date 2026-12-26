@@ -1,7 +1,23 @@
-import { Color, Group, Quaternion, Vector3 } from 'three'
+import { Color, Euler, Group, Quaternion, Vector3 } from 'three'
 import { randomStream, TAU } from '../sim/math.js'
 import { Instances, Patch, pigment } from './geometry.js'
 import { surface } from '../sim/habitat.js'
+
+// A folded strip of kelp, with a lighter midrib and a torn margin.
+function blade() {
+  const patch = new Patch()
+  patch.grid(10, 18, (u, v, i, j) => {
+    const across = u * 2 - 1
+    const nick = i === 10 && (j === 8 || j === 15) ? 0.48 : 1
+    const width = (0.017 + 0.056 * Math.sin(v * 2.96)) * (0.91 + 0.09 * Math.sin(v * 33 + u))
+    const x = width * across * nick + 0.015 * Math.sin(v * 6)
+    const y = 0.006 + 0.01 * Math.cos(v * 9) + across * across * (0.018 + 0.021 * Math.sin(v * 12 + u))
+    const z = (v - 0.5) * 0.285 + 0.014 * Math.cos(u * 13) * v
+    const color = i === 5 ? 0xe3df62 : i === 0 || i === 10 ? 0xb5ce46 : 0x77a62e
+    patch.add(x, y, z, color, u, v, 0.87 + 0.13 * Math.sin(v * 48 - across * 4))
+  })
+  return patch.geometry()
+}
 
 function minnow() {
   const p = new Patch()
@@ -102,18 +118,35 @@ function polyp(kind) {
   return p.geometry()
 }
 
-function tiltAt(x, z, r) {
-  const n = new Vector3(surface(x - r, z) - surface(x + r, z), r * 2, surface(x, z - r) - surface(x, z + r))
-  return new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), n.normalize())
+const up = new Vector3(0, 1, 0),
+  normal = new Vector3()
+function tiltAt(x, z, r, out = new Quaternion()) {
+  normal.set(surface(x - r, z) - surface(x + r, z), r * 2, surface(x, z - r) - surface(x, z + r))
+  return out.setFromUnitVectors(up, normal.normalize())
 }
 
 export function createAnimals(pool, mat) {
   const root = new Group()
   const fish = new Instances(minnow(), mat.fish, pool.fish.length)
+  const scraps = new Instances(blade(), mat.wet, pool.food.length)
+  const tilt = new Euler(0, 0, 0, 'YXZ')
+  const slope = new Quaternion(),
+    turn = new Quaternion()
   const colonies = [0, 1, 2].map((kind) => new Instances(polyp(kind), mat.anemone, pool.anemones.length))
   const normals = pool.anemones.map((a) => tiltAt(a.x, a.z, a.r * 0.32))
-  root.add(fish, ...colonies)
+  root.add(fish, scraps, ...colonies)
   function update(p) {
+    scraps.count = 0
+    for (const f of p.food) {
+      if (!f.bites) continue
+      const flutter = f.heldBy ? 0.65 : f.grounded ? 0 : 0.39 * Math.sin(4.2 * p.time + f.x)
+      const size = 0.25 + 0.25 * f.bites
+      turn.setFromEuler(tilt.set(flutter, f.yaw, flutter * 0.64))
+      if (f.grounded && !f.heldBy) turn.premultiply(tiltAt(f.x, f.z, 0.096 * size, slope))
+      scraps.place(f.x, f.y, f.z, size, size, size, turn, f.push > 0.63 ? 0xffd490 : 0xffffff)
+    }
+    scraps.visible = !!scraps.count
+    scraps.flush()
     fish.count = 0
     for (let i = 0; i < p.fish.length; i++) {
       const f = p.fish[i]

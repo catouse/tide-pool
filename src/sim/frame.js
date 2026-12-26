@@ -6,7 +6,7 @@ export function createFrame(pool) {
   const poses = []
   function track(source, keys) {
     const pose = Object.create(source)
-    const before = {}
+    const before = { id: source.id }
     for (const key of keys) before[key] = source[key]
     poses.push({ source, pose, before, keys })
     return pose
@@ -20,6 +20,7 @@ export function createFrame(pool) {
     return pose
   })
   view.fish = pool.fish.map((f) => track(f, [...xyz, 'yaw', 'beat']))
+  view.food = pool.food.map((f) => track(f, [...xyz, 'yaw']))
   view.anemones = pool.anemones.map((a) => track(a, ['open']))
   view.shells = []
   function additions() {
@@ -32,6 +33,7 @@ export function createFrame(pool) {
   function capture() {
     additions()
     for (const { source, before, keys } of poses) {
+      before.id = source.id
       for (const key of keys) before[key] = source[key]
     }
   }
@@ -41,7 +43,7 @@ export function createFrame(pool) {
       for (const key of keys) {
         const a = before[key],
           b = source[key]
-        if (key === 'elapsed' && b < a) pose[key] = b
+        if ((key === 'elapsed' && b < a) || before.id !== source.id) pose[key] = b
         else pose[key] = key === 'yaw' ? angle(a, b, t) : mix(a, b, t)
       }
     }

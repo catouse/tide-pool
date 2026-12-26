@@ -42,6 +42,10 @@ async function start() {
 
   const player = {
     ...live,
+    invalidate() {
+      this.frame.sample(this.debt / STEP)
+      redraw = true
+    },
     reset: true,
     replay: null,
     hasReplay: history.has,

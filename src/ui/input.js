@@ -61,6 +61,7 @@ export function bindInput(player, ui) {
       !drag &&
       !pan &&
       !picked &&
+      !ui.feeding &&
       !dismissed &&
       !player.paused &&
       !player.replay &&
@@ -102,7 +103,8 @@ export function bindInput(player, ui) {
     }
     if (drag || pan || dismissed || e.type !== 'pointerup' || ui.restore()) return
     if (player.replay) return
-    if (picked) ui.select(picked.id)
+    if (ui.feeding) ui.feedAt(start)
+    else if (picked) ui.select(picked.id)
     else if (!player.paused) {
       const hit = player.lens.point(start.x, start.y)
       act(player.pool, { type: 'splash', x: hit.x, z: hit.z })
@@ -130,6 +132,7 @@ export function bindInput(player, ui) {
       ' ': 'play',
       p: 'play',
       c: 'follow',
+      b: 'feed',
       s: e.shiftKey ? 'choose' : 'offer',
       h: 'hide',
       f: 'full',
@@ -145,7 +148,7 @@ export function bindInput(player, ui) {
     }[e.key.toLowerCase()]
     if (e.key === 'Escape') {
       if (ui.close() || ui.restore()) return
-      cmd = 'home'
+      cmd = ui.feeding ? 'feed' : 'home'
     }
     if (cmd) {
       e.preventDefault()
@@ -159,7 +162,7 @@ export function bindInput(player, ui) {
     }
   })
   return (now) => {
-    if (player.replay && hoverAt) clearHover()
+    if ((player.replay || ui.feeding) && hoverAt) clearHover()
     if (!hoverAt || now - lastHover < 85) return
     lastHover = now
     const { x, y } = hoverAt,

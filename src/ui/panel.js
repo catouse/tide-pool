@@ -130,6 +130,8 @@ function markup() {
           ${button('offer', 'shell', '投放空壳（S），长按挑选', '投放空壳')}
           <button data-action="choose" aria-controls="shells" aria-expanded="false" title="挑选空壳（Shift + S）" aria-label="挑选空壳">${icon('up')}</button>
         </div>
+        <i></i>
+        ${button('feed', 'leaf', '投喂海藻（B），再点投放位置', '投喂')}
       </nav>
     </div>
     <div class="edge">
@@ -141,6 +143,7 @@ function markup() {
           <dt>缩放</dt><dd>滚轮或双指捏合</dd>
           <dt>跟拍</dt><dd>点寄居蟹或空壳</dd>
           <dt>挑选空壳</dt><dd>长按投放空壳</dd>
+          <dt>投喂海藻</dt><dd>按 B 再点水面或沙地</dd>
           <dt>惊动寄居蟹</dt><dd>轻点它身旁的水面</dd>
           <dt>切换潮位</dt><dd>点潮汐曲线</dd>
           <dt>拨动水流</dt><dd>按住水面片刻再划动</dd>
@@ -216,6 +219,7 @@ export function createPanel(player) {
   audio.preload = 'none'
   audio.src = import.meta.env.BASE_URL + 'shore.mp3'
   let sound = false,
+    feeding = false,
     notice = '',
     popup = null,
     timeout,
@@ -255,9 +259,23 @@ export function createPanel(player) {
   }
   function select(id) {
     close()
+    feeding = false
     notice = ''
     lens.select(id)
     hint.hidden = true
+    sync()
+  }
+  function feedAt(at) {
+    const sunk = lens.closeUp > 0.55
+    const { x, z } = lens.point(at.x, at.y, !sunk)
+    if (act(pool, { type: 'feed', x, z, sunk })) {
+      feeding = false
+      player.invalidate()
+      if (player.paused) inform(sunk ? '已放下藻片，继续播放可观察觅食' : '继续播放后，藻片会随水漂动')
+    } else if (pool.food.every((f) => f.bites)) {
+      feeding = false
+      inform('池里的藻片够多了，等一会儿再投喂')
+    } else inform('请在潮池内投喂')
     sync()
   }
   function offer(style) {
@@ -328,6 +346,7 @@ export function createPanel(player) {
       if (cmd === 'home' || cmd === 'title') cmd = 'resume'
       if (!['play', 'speed', 'audio', 'full', 'plus', 'minus', 'hide', 'resume'].includes(cmd)) return
     }
+    if (!['feed', 'plus', 'minus', 'play', 'speed', 'audio', 'full'].includes(cmd)) feeding = false
     if (cmd === 'tides') show(phases)
     else if (cmd === 'choose') show(tray)
     else if (cmd.startsWith('drop-')) {
@@ -358,6 +377,12 @@ export function createPanel(player) {
         }
         case 'offer':
           offer()
+          break
+        case 'feed':
+          notice = ''
+          feeding = !feeding
+          ui.hidden = false
+          hint.hidden = true
           break
         case 'wave':
           if (!act(pool, { type: 'wave' })) inform('上一阵浪还未退去')
@@ -479,7 +504,8 @@ export function createPanel(player) {
       'aria-label',
       replay ? '潮池 · Tide Pool，返回现场' : '潮池 · Tide Pool，回到全景',
     )
-    const ready = !replay && !notice && c?.shell && !c.target && c.state !== 'trial' && player.hasReplay(c.id)
+    const ready =
+      !feeding && !replay && !notice && c?.shell && !c.target && c.state !== 'trial' && player.hasReplay(c.id)
     const chain = ready && player.relay(c.id).length > 1
     control('review').hidden = !ready
     control('relay').hidden = !chain
@@ -498,12 +524,16 @@ export function createPanel(player) {
         (time * STEP).toFixed(1) + ' 秒，共 ' + (length * STEP).toFixed(1) + ' 秒',
       )
     }
-    control('home').classList.toggle('active', !c && !lens.manual)
+    control('home').classList.toggle('active', !feeding && !c && !lens.manual)
+    control('feed').classList.toggle('active', feeding)
+    control('feed').setAttribute('aria-pressed', feeding)
+    lens.canvas.classList.toggle('feeding', feeding)
     control('follow').hidden = !!c?.shell
     $('#select').hidden = !c?.shell
     if (c?.shell) write($('.subject b'), '寄居蟹 ' + pad(pool.crabs.indexOf(c) + 1))
     const subject = replay?.ids.length > 1 && c ? pad(pool.crabs.indexOf(c) + 1) + ' 号 · ' : ''
-    const text = notice || (c ? subject + actionText(pool, c) : '')
+    const instruction = lens.closeUp > 0.55 ? '点沙地放下藻片' : '点水面或沙地投下藻片'
+    const text = notice || (feeding ? instruction : c ? subject + actionText(pool, c) : '')
     status.hidden = !text || popup === tray
     if (text) write($('#activity span'), text)
     status.classList.toggle('success', c?.state === 'settle')
@@ -552,6 +582,10 @@ export function createPanel(player) {
     sync,
     close,
     hover,
+    feedAt,
+    get feeding() {
+      return feeding
+    },
     restore() {
       if (!ui.hidden) return false
       ui.hidden = false
