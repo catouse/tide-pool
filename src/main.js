@@ -11,6 +11,7 @@ import { materials } from './scene/materials.js'
 import { createShells } from './scene/shells.js'
 import { createCrabs } from './scene/crabs.js'
 import { Lens } from './scene/lens.js'
+import { Observer } from './scene/observer.js'
 import { createPanel } from './ui/panel.js'
 import { bindInput } from './ui/input.js'
 
@@ -42,6 +43,7 @@ async function start() {
 
   const player = {
     ...live,
+    observer: new Observer(live.lens, matchMedia('(prefers-reduced-motion: reduce)').matches),
     invalidate() {
       this.frame.sample(this.debt / STEP)
       redraw = true
@@ -80,6 +82,7 @@ async function start() {
       this.reset = redraw = true
     },
   }
+  if (params.has('observe')) player.observer.start()
   const ui = createPanel(player)
   const hover = bindInput(player, ui)
   const measure = params.has('stats') ? (await import('./stats.js')).meter(canvas, player, ocean.renderer) : null
@@ -156,7 +159,8 @@ async function start() {
       frame.sample(player.debt / STEP)
       redraw = true
     }
-    const moving = lens.update(dt)
+    if (!replay && !player.paused) player.observer.update(dt)
+    const moving = player.paused && lens.flight ? false : lens.update(dt)
     const high = player.paused && !moving
     if (high !== still) {
       still = high

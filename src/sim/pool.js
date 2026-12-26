@@ -134,6 +134,7 @@ export function createPool(seed = 27) {
       z = -2.6 + (Math.floor(i / 4) + pool.random()) * 0.28
     pool.fish.push({
       id: 'fish-' + i,
+      species: 'fish',
       x,
       z,
       y: bed(x, z) + 0.19,
@@ -148,6 +149,7 @@ export function createPool(seed = 27) {
 
 export function byId(pool, id) {
   if (typeof id !== 'string') return
+  if (id.startsWith('fish-')) return pool.fish.find((f) => f.id === id)
   if (id.startsWith('snail-')) return pool.snails.find((s) => s.id === id)
   if (id.startsWith('anemone-')) return pool.anemones.find((s) => s.id === id)
   return pool.crabs.find((c) => c.id === id) ?? pool.shells.find((s) => s.id === id)

@@ -46,6 +46,7 @@ export function bindInput(player, ui) {
     pan = e.button !== 0 || e.shiftKey
     drag = false
     dismissed = ui.close()
+    if (!dismissed && player.observer.enabled) player.observer.stop()
     picked = player.lens.pick(start.x, start.y, e.pointerType !== 'mouse')
   })
   canvas.addEventListener('pointermove', (e) => {
@@ -119,6 +120,7 @@ export function bindInput(player, ui) {
       e.preventDefault()
       clearHover()
       ui.close()
+      if (player.observer.enabled) player.observer.stop()
       const units = e.deltaMode === 0 ? 1 : e.deltaMode === 1 ? 16 : innerHeight
       player.lens.zoom(clamp(e.deltaY * units * (e.ctrlKey ? 0.009 : 0.00194), -0.48, 0.48), e.clientX, e.clientY)
     },
@@ -132,6 +134,7 @@ export function bindInput(player, ui) {
       ' ': 'play',
       p: 'play',
       c: 'follow',
+      a: 'observe',
       b: 'feed',
       s: e.shiftKey ? 'choose' : 'offer',
       h: 'hide',
@@ -148,13 +151,14 @@ export function bindInput(player, ui) {
     }[e.key.toLowerCase()]
     if (e.key === 'Escape') {
       if (ui.close() || ui.restore()) return
-      cmd = ui.feeding ? 'feed' : 'home'
+      cmd = ui.feeding ? 'feed' : player.observer.enabled ? 'observe' : 'home'
     }
     if (cmd) {
       e.preventDefault()
       if (!e.repeat || cmd === 'plus' || cmd === 'minus') ui.run(cmd)
     } else if (e.key.startsWith('Arrow')) {
       e.preventDefault()
+      if (player.observer.enabled) player.observer.stop()
       const x = (e.key === 'ArrowLeft') - (e.key === 'ArrowRight')
       const y = (e.key === 'ArrowUp') - (e.key === 'ArrowDown')
       if (e.shiftKey && !player.replay) player.lens.pan(x * 0.064, y * 0.064)

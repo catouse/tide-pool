@@ -54,6 +54,7 @@ function markup() {
         <div class="glass playback">
           ${button('play', 'pause', '暂停（空格）')}<i></i>${button('speed', null, '切换速度', '1×')}
         </div>
+        ${button('observe', 'binoculars', '自然观察（A）', '', 'glass circle')}
         ${button('audio', 'mute', '开启水声', '', 'glass circle')}
         ${button('full', 'full', '全屏（F）', '', 'glass circle')}
       </div>
@@ -141,7 +142,8 @@ function markup() {
           <dt>旋转视角</dt><dd>拖动</dd>
           <dt>平移镜头</dt><dd>右键或双指拖动</dd>
           <dt>缩放</dt><dd>滚轮或双指捏合</dd>
-          <dt>跟拍</dt><dd>点寄居蟹、空壳、小螺或海葵</dd>
+          <dt>跟拍</dt><dd>点生物或空壳</dd>
+          <dt>自然观察</dt><dd>按 A，拖动可接管</dd>
           <dt>挑选空壳</dt><dd>长按投放空壳</dd>
           <dt>投喂海藻</dt><dd>按 B 再点水面或沙地</dd>
           <dt>惊动寄居蟹</dt><dd>轻点它身旁的水面</dd>
@@ -159,6 +161,11 @@ function markup() {
 }
 
 function actionText(pool, c) {
+  if (c.species === 'fish') {
+    if (c.fear > 0.13) return '小鱼受惊，游离鱼群'
+    if (c.chasing) return '小鱼追逐水中的藻片'
+    return pool.trend > 0 ? '小鱼随潮水游动' : '小鱼在水中结群'
+  }
   if (c.species === 'snail') {
     if (c.retreat > 0) return '小螺收回触角，紧贴岩面'
     return c.active > 0.5 ? '小螺正在刮食岩上的藻膜' : '小螺停在岩面上'
@@ -272,6 +279,7 @@ export function createPanel(player) {
   }
   function select(id) {
     close()
+    player.observer.stop()
     feeding = false
     notice = ''
     lens.select(id)
@@ -359,6 +367,7 @@ export function createPanel(player) {
       if (cmd === 'home' || cmd === 'title') cmd = 'resume'
       if (!['play', 'speed', 'audio', 'full', 'plus', 'minus', 'hide', 'resume'].includes(cmd)) return
     }
+    if (['review', 'relay', 'offer', 'choose', 'feed', 'plus', 'minus'].includes(cmd)) player.observer.stop()
     if (!['feed', 'plus', 'minus', 'play', 'speed', 'audio', 'full'].includes(cmd)) feeding = false
     if (cmd === 'tides') show(phases)
     else if (cmd === 'choose') show(tray)
@@ -426,6 +435,15 @@ export function createPanel(player) {
         case 'audio':
           sound = !sound
           playAudio()
+          break
+        case 'observe':
+          if (player.observer.enabled) {
+            player.observer.stop()
+            notice = ''
+          } else {
+            player.observer.start()
+            inform(player.paused ? '继续播放后自动跟拍' : '自然观察 · 拖动可接管', 1650)
+          }
           break
         case 'full':
           full()
@@ -499,7 +517,7 @@ export function createPanel(player) {
     }
   }
   function symbol(item, key, label) {
-    if (item.dataset.symbol === key) return
+    if (item.dataset.symbol === key && item.title === label) return
     item.dataset.symbol = key
     item.innerHTML = icon(key)
     item.title = label
@@ -518,7 +536,14 @@ export function createPanel(player) {
       replay ? '潮池 · Tide Pool，返回现场' : '潮池 · Tide Pool，回到全景',
     )
     const ready =
-      !feeding && !replay && !notice && c?.shell && !c.target && c.state !== 'trial' && player.hasReplay(c.id)
+      !lens.flight &&
+      !feeding &&
+      !replay &&
+      !notice &&
+      c?.shell &&
+      !c.target &&
+      c.state !== 'trial' &&
+      player.hasReplay(c.id)
     const chain = ready && player.relay(c.id).length > 1
     control('review').hidden = !ready
     control('relay').hidden = !chain
@@ -537,7 +562,12 @@ export function createPanel(player) {
         (time * STEP).toFixed(1) + ' 秒，共 ' + (length * STEP).toFixed(1) + ' 秒',
       )
     }
-    control('home').classList.toggle('active', !feeding && !c && !lens.manual)
+    const observing = player.observer.enabled
+    const observe = control('observe')
+    observe.hidden = !!replay
+    observe.setAttribute('aria-pressed', observing)
+    symbol(observe, 'binoculars', observing ? '退出自然观察（A）' : '自然观察（A）')
+    control('home').classList.toggle('active', !feeding && !observing && !c && !lens.manual)
     control('feed').classList.toggle('active', feeding)
     control('feed').setAttribute('aria-pressed', feeding)
     lens.canvas.classList.toggle('feeding', feeding)
@@ -583,7 +613,7 @@ export function createPanel(player) {
       hint.hidden = true
       return
     }
-    const name = obj.species === 'snail' ? '小螺' : obj.species === 'anemone' ? '海葵' : null
+    const name = { snail: '小螺', anemone: '海葵', fish: '小鱼' }[obj.species]
     write(hint, name ?? (obj.shell ? '寄居蟹 ' + pad(pool.crabs.indexOf(obj) + 1) : names[obj.kind] + ' · 空壳'))
     hint.hidden = false
     hint.style.transform =

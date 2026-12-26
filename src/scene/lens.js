@@ -44,6 +44,7 @@ export class Lens {
   }
 
   home() {
+    this.flight = null
     this.follow = this.exchange = null
     this.manual = false
     this.factor = 1
@@ -54,6 +55,7 @@ export class Lens {
   }
 
   select(id) {
+    this.flight = null
     const obj = byId(this.pool, id)
     if (!obj) return this.home()
     if (obj.owner) return this.select(obj.owner)
@@ -63,6 +65,24 @@ export class Lens {
     this.factor = 1
     this.elevation = obj.species ? 0.94 : 0.71
     this.heading = this.clearAngle(obj.yaw, obj)
+  }
+
+  watch(id, reduced) {
+    this.select(id)
+    if (id) {
+      this.factor = 1.12
+      this.compose()
+    }
+    if (reduced) return this.update(0, true)
+    const travel = this.center.distanceTo(this.target)
+    this.flight = {
+      tilt: this.tilt,
+      progress: 0,
+      arch: 0,
+      age: 0,
+      duration: clamp(1.28 + travel * 0.19 + Math.abs(this.range - this.radius) * 0.092, 1.5, 3.14),
+      lift: Math.min(4.25, travel * 0.92) * (1 - smooth(4, 9, Math.max(this.radius, this.range))),
+    }
   }
 
   // Pick a side once, when the subject or the intended shell changes.
@@ -111,7 +131,7 @@ export class Lens {
     }
     let span = 1.77 * c.size
     if (!worn) {
-      this.target.set(c.x, c.y + (c.species ? 0.238 * c.size : 0), c.z)
+      this.target.set(c.x, c.y + (c.species && c.species !== 'fish' ? 0.238 * c.size : 0), c.z)
       span *= 0.84
     } else {
       // Retain both shells through the instant ownership changes, then
@@ -174,11 +194,29 @@ export class Lens {
   update(dt, snap = false) {
     if (this.follow) this.compose()
     const damping = snap ? 1 : 1 - Math.exp(-dt * (this.manual ? 17 : 6.9))
-    this.center.lerp(this.target, damping)
-    const limit = this.manual || snap ? Math.PI : 2.5 * dt
-    this.yaw += clamp(delta(this.yaw, this.heading) * damping, -limit, limit)
-    this.radius = mix(this.radius, this.range, damping)
-    let tilt = clamp(this.elevation, 0.495 + 0.285 * smooth(3.4, 9, this.radius), 1.49)
+    const flight = this.flight
+    let elevation = this.elevation
+    if (flight && !snap) {
+      flight.age += dt
+      const t = smooth(0, flight.duration, flight.age)
+      // Integrate only the remaining fraction. A moving target can change
+      // course during the approach, especially at accelerated tide speeds.
+      const approach = Math.min(damping, (t - flight.progress) / (1 - flight.progress))
+      this.center.lerp(this.target, approach)
+      this.yaw += clamp(delta(this.yaw, this.heading) * approach, -1.8 * dt, 1.8 * dt)
+      const arch = 4 * t * (1 - t) * flight.lift
+      this.radius = mix(this.radius - flight.arch, this.range, approach) + arch
+      flight.arch = arch
+      flight.progress = t
+      elevation = mix(flight.tilt, this.elevation, t)
+      if (t >= 1) this.flight = null
+    } else {
+      this.center.lerp(this.target, damping)
+      const limit = this.manual || snap ? Math.PI : 2.5 * dt
+      this.yaw += clamp(delta(this.yaw, this.heading) * damping, -limit, limit)
+      this.radius = mix(this.radius, this.range, damping)
+    }
+    let tilt = clamp(elevation, 0.495 + 0.285 * smooth(3.4, 9, this.radius), 1.49)
     const c = this.center,
       cam = this.camera
     const x = Math.sin(this.yaw),
@@ -201,11 +239,12 @@ export class Lens {
     }
     this.tilt = mix(this.tilt, tilt, damping)
     const moving =
+      !!this.flight ||
       Math.abs(this.radius - this.range) +
         this.center.distanceTo(this.target) +
         Math.abs(delta(this.yaw, this.heading)) +
         Math.abs(this.tilt - tilt) >
-      0.0002
+        0.0002
     if (!moving) {
       this.center.copy(this.target)
       this.yaw = this.heading
@@ -228,7 +267,7 @@ export class Lens {
   // filter: a still frame must look the same after scrubbing in either direction.
   autofocus(crabs, shells) {
     const object = byId(this.pool, this.follow)
-    if (!object || this.closeUp < 0.01) return this.focus.set(this.radius, 0.42, 1.36)
+    if (!object || this.closeUp < 0.01 || this.flight) return this.focus.set(this.radius, 0.42, 1.36)
     const view = this.camera.matrixWorldInverse
     const size = object.size
     if (object.species) return this.focus.set(this.radius - 0.09 * size, 0.22 * size, 1.19 * size)
@@ -267,6 +306,10 @@ export class Lens {
 
   take() {
     if (this.manual) return
+    if (this.flight) {
+      this.flight = null
+      this.follow = null
+    }
     this.manual = true
     this.heading = this.yaw
     this.elevation = this.tilt
@@ -360,6 +403,7 @@ export class Lens {
     }
     for (const c of this.pool.crabs) check(c.id, c.x, c.y + 0.21 * c.size, c.z, 0.57 * c.size)
     for (const s of this.pool.shells) check(s.owner ?? s.id, s.x, s.y, s.z, 0.48 * s.size)
+    for (const f of this.pool.fish) check(f.id, f.x, f.y, f.z, 0.14 * f.size)
     for (const s of this.pool.snails) check(s.id, s.x, s.y + 0.21 * s.size, s.z, 0.345 * s.size)
     for (const a of this.pool.anemones)
       check(a.id, a.x, a.y + a.r * (0.14 + 0.42 * a.open), a.z, a.r * (0.53 + 0.52 * a.open))

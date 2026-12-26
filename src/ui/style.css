@@ -295,6 +295,7 @@ header {
   height: 24px;
 }
 #dock button.active,
+.transport [data-action='observe'][aria-pressed='true'],
 .phases .active {
   background: #f9f9eb;
   color: #133a3a;
