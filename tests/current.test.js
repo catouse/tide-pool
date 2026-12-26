@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createPool, act, advanceSteps, byId, step } from '../src/sim/pool.js'
 import { currentAt, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
 import { distance } from '../src/sim/math.js'
-import { basins, bed, surface, waterAt } from '../src/sim/habitat.js'
+import { basins, bed, clearOfRocks, surface, waterAt } from '../src/sim/habitat.js'
 import { MAX_PLUMES } from '../src/sim/silt.js'
 import { swashAt } from '../src/sim/swash.js'
 
@@ -99,6 +99,24 @@ test('a crab pinned at the end of a sidestep rests even a fraction short of the 
     step(pool)
     assert.equal(c.yaw, 0)
     assert.equal(c.state, gap === 0.01 ? 'walk' : 'rest')
+  }
+})
+
+test('after a close transfer a crab can step away from a ledge but not deeper into it', () => {
+  for (const direction of [-1, 1]) {
+    const p = createPool(338)
+    const c = p.crabs[0],
+      worn = byId(p, c.shell)
+    const x = -1.763,
+      z = 0.647
+    const goal = { x: x + 0.5 * direction, z }
+    Object.assign(c, { x, z, yaw: direction * Math.PI / 2, check: 2, state: 'walk', goal })
+    Object.assign(worn, { x: x - direction * 0.363 * worn.size, z })
+    assert.ok(clearOfRocks(x, z, 0.35 * c.size))
+    assert.ok(!clearOfRocks(x, z, 0.55 * c.size))
+    advanceSteps(p, 50)
+    if (direction < 0) assert.equal(c.x, x)
+    else assert.ok(c.x > x + 0.1 && clearOfRocks(c.x, c.z, 0.55 * c.size))
   }
 })
 

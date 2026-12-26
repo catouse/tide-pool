@@ -158,12 +158,16 @@ export function surface(x, z) {
   return y
 }
 
-export function clearOfRocks(x, z, margin) {
+export function clearOfRocks(x, z, margin, from) {
   for (const r of margin > reach ? rocks : nearby(x, z)) {
     if (Math.abs(x - r.x) > r.w * 1.1 + margin || Math.abs(z - r.z) > r.d * 1.1 + margin) continue
-    const dx = (x - r.x) / (r.w * 1.065 + margin),
-      dz = (z - r.z) / (r.d * 1.065 + margin)
-    if (dx * dx + dz * dz < 1) return false
+    const w = r.w * 1.065 + margin,
+      d = r.d * 1.065 + margin
+    const radius = ((x - r.x) / w) ** 2 + ((z - r.z) / d) ** 2
+    if (radius >= 1) continue
+    // A transfer can end within the walking margin. Allow steps that
+    // increase clearance from every ledge still within reach.
+    if (!from || radius <= ((from.x - r.x) / w) ** 2 + ((from.z - r.z) / d) ** 2) return false
   }
   return true
 }

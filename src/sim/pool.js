@@ -866,7 +866,7 @@ function advance(p, c, to, stop, seeking) {
   }
   const radius = turnRadius(p, c)
   const blocked =
-    !clearOfRocks(next.x, next.z, 0.55 * c.size) ||
+    !clearOfRocks(next.x, next.z, 0.55 * c.size, c) ||
     p.crabs.some(
       (other) =>
         other !== c &&
