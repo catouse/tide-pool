@@ -233,6 +233,8 @@ function turnRadius(p, c) {
   return Math.max(0.51 * c.size, 0.714 * byId(p, c.shell).size)
 }
 
+const pushLimit = (c, s) => 0.37 * c.size + 0.33 * s.size
+
 function clearPath(p, a, b, stop = 0) {
   const length = Math.max(0, distance(a, b) - stop)
   const count = Math.ceil(length * 5)
@@ -250,8 +252,11 @@ function clearPath(p, a, b, stop = 0) {
   }
   const radius = turnRadius(p, a)
   for (const s of p.shells) {
-    if (!s.owner && s !== b && (s.claimed || b.id || !a.detour) && crosses(s, radius + 0.38 * s.size))
-      return false
+    if (s.owner || s === b) continue
+    // A loose shell jammed against rock can no longer give way. Pick a
+    // tangent or a way out before trying to push in the same direction.
+    if (a.detour && !b.id && !s.claimed && distance(a, s) > pushLimit(a, s) + 0.008) continue
+    if (crosses(s, radius + 0.38 * s.size)) return false
   }
   for (let i = 1; i <= count; i++) {
     const d = (length * i) / count
@@ -848,12 +853,17 @@ function advance(p, c, to, stop, seeking) {
     p.shells.some((s) => {
       if (s.owner || s === to) return false
       const push = c.detour && !seeking && !s.claimed && !s.falling
-      const room = push ? 0.37 * c.size + 0.33 * s.size : radius + 0.37 * s.size
+      const room = push ? pushLimit(c, s) : radius + 0.37 * s.size
       return (
         (distance(s, next) < room && distance(s, next) < distance(s, c)) ||
         (distance(s, back) < 0.341 * (worn.size + s.size) && distance(s, back) < distance(s, worn))
       )
     })
+  // Let the feet finish turning towards that tangent before stepping.
+  if (blocked && c.detour && !seeking && !sidestep && Math.abs(turn) > STEP * 2.6) {
+    c.speed = 0
+    return false
+  }
   // A final sidestep can end a few ulps short of the goal. Treat that
   // as stopped even when the shell prevents turning to face the target.
   if (blocked || (sidestep && stride < 1e-10) || c.elapsed > 21) {

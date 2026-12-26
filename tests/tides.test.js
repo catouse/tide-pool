@@ -7,6 +7,22 @@ import { bed } from '../src/sim/habitat.js'
 import { exchanges } from '../src/sim/replay.js'
 import { createShells } from '../src/scene/shells.js'
 
+test('a crab turns clear of a vacancy wedged at the foot of the west ledge', () => {
+  const p = createPool(4562)
+  const c = p.crabs[0],
+    s = p.shells[3]
+  Object.assign(c, { x: -1.584134, z: 0.535598, yaw: -11.848, wait: 0, detour: true })
+  Object.assign(p.shells[0], { size: 1.029, kind: 4 })
+  Object.assign(s, { x: -1.65998, z: 1.25971, size: 1.029, washedIn: true, rejected: [c.id] })
+  s.y = bed(s.x, s.z) + s.size * 0.32
+  const start = { x: c.x, z: c.z }
+  for (let i = 0; i < 600; i++) {
+    step(p)
+    assert.ok(Math.hypot(s.x - c.x, s.z - c.z) >= 0.727)
+  }
+  assert.ok(Math.hypot(start.x - c.x, start.z - c.z) > 0.8)
+})
+
 test('the same crab weighs exposure, dry travel and wear without ignoring a broken lip', () => {
   const p = createPool()
   const c = p.crabs[0],
