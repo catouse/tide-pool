@@ -1,9 +1,9 @@
-import { Color, Group, Matrix4, SphereGeometry, Vector3 } from 'three'
+import { Color, Group, Matrix4, Quaternion, Vector3 } from 'three'
 import { randomStream, TAU, smooth, mix, clamp } from '../sim/math.js'
 import { bed } from '../sim/habitat.js'
 import { EXCHANGE, INSPECT } from '../sim/pool.js'
 import { Instances, Patch } from './geometry.js'
-import { material } from './materials.js'
+import { localWater, material } from './materials.js'
 import { shellContact } from './shells.js'
 
 const palette = [
@@ -13,26 +13,51 @@ const palette = [
 ]
 
 const cuticle = /* glsl */ `
+  ${localWater}
   void main() {
+    vec3 view = normalize(cameraPosition-P);
     vec3 n = normalize(N);
-    if (dot(n,cameraPosition - P) < 0.) n = -n;
+    if (dot(n,view) < 0.) n = -n;
     vec2 p = local.xz * vec2(3.5,3.2) + local.y * vec2(1.7,-3.45);
     #ifdef USE_INSTANCING
       p = (local.xz + local.y*vec2(1.7,-3.45))*.256;
     #endif
     vec4 tiny = texture2D(grain,p*2.9);
-    float spot = smoothstep(.775,.874,field(p*3.72));
-    float spot2 = smoothstep(.725,.86,field(p*1.48));
-    n = normalize(n+(tiny.rgb-.5)*.26);
-    vec3 base = mix(C,vec3(1.,.73,.45),spot*.47+.13*spot2);
-    base *= .68+.53*tiny.b+.13*tiny.a;
+    float detail = 1.-smoothstep(.014,.058,length(fwidth(p)));
+    float spot = smoothstep(.742,.854,field(p*3.72+.089*tiny.rg));
+    float spot2 = smoothstep(.702,.86,field(p*1.48));
+    float stipple = smoothstep(.81,.973,field(p*8.63))*detail;
+    n = normalize(n+(tiny.rgb-.5)*(.19+.12*detail));
+    vec3 base = mix(C,vec3(1.,.71,.37),spot*.39+.17*spot2+.24*stipple);
+    base *= .61+.56*tiny.b+.20*tiny.a;
     #ifdef USE_INSTANCING
       float band = abs(UV.y-.23+.039*(tiny.b-.5));
       float scale = smoothstep(.52,.91,field(p*1.8));
       base = mix(base,vec3(.97,.54,.23),(.24+.51*scale)*(1.-smoothstep(.02,.076,band)));
       base *= .76+.28*smoothstep(.025,.12,min(UV.y,1.-UV.y));
+      base = mix(base,vec3(.94,.63,.29),smoothstep(1.05,1.46,length(local.xz)));
     #endif
-    gl_FragColor=vec4(shade(base*vec3(1.37,1.09,.91),n,101.,.244,1.),1.);
+    float film = 1.-smoothstep(-.01,.31,P.y-max(damp,waterAt(P.xz,true)));
+    float rim = pow(1.-max(0.,dot(n,view)),2.6);
+    float spec = (.16+.32*film)*(.77+.43*tiny.g)+.14*rim;
+    vec3 lit = shade(base*vec3(1.17,1.04,.93),n,mix(62.,142.,film),spec,1.);
+    lit += vec3(.172,.069,.024)*rim*(.44+.56*day)*(.52+.48*max(0.,-dot(n,sun)));
+    gl_FragColor=vec4(lit,1.);
+  }
+`
+
+const membrane = /* glsl */ `
+  void main() {
+    vec3 n = normalize(N), v = normalize(cameraPosition-P);
+    float edge = pow(1.-abs(dot(n,v)),2.);
+    float ridge = .5+.5*cos(local.y*17.+sin(local.x*3.));
+    float fleck = field(local.xz*.57+.19*local.y);
+    vec3 base = mix(C,vec3(.91,.394,.128),.1+.17*ridge+.12*fleck);
+    float thin = smoothstep(.18,.82,abs(local.y));
+    float scatter = (.19+.57*thin+.24*edge)*(.29+.71*max(.0,-dot(n,sun)));
+    vec3 color = shade(base,n,78.,.29,.77+.20*ridge);
+    color += vec3(.34,.162,.046)*scatter*(.47+.53*day);
+    gl_FragColor=vec4(color,1.);
   }
 `
 
@@ -67,8 +92,6 @@ function carapace(mat, skin, colors, rng) {
       14,
     )
     eyes.oval(0.099 * s, 0.19, 0.217, 0.033, 0.036, 0.032, 0x1e130c, 20, 13)
-    eyes.oval(0.098 * s - 0.01, 0.21, 0.242, 0.007, 0.006, 0.005, 0xffefd3, 10, 6)
-    eyes.oval(0.098 * s + 0.012, 0.205, 0.247, 0.0035, 0.0035, 0.003, 0xf8faff, 8, 5)
     const eye = eyes.mesh(mat.gloss)
     eye.position.set(0.076 * s, 0.042, 0.145)
     eye.geometry.translate(-eye.position.x, -eye.position.y, -eye.position.z)
@@ -104,7 +127,8 @@ function abdomen(mat, colors) {
   // The flexible abdomen tapers into an asymmetric hook inside the whorl.
   const curve = []
   for (let i = 0; i <= 36; i++) {
-    const t = i / 36, a = 2.25 * t
+    const t = i / 36,
+      a = 2.25 * t
     const ridge = Math.sin(Math.PI * 6 * t) ** 2
     curve.push([
       -0.018 + 0.097 * (1 - Math.cos(a)),
@@ -221,6 +245,33 @@ function claw(side, skin, colors, rng) {
       4,
     )
   }
+  // Very short combs along the biting edges catch the light as the thumb
+  // pivots. The tip of the fixed finger remains the contact point.
+  for (let i = 0; i < 12; i++) {
+    const t = (i + 0.5) / 12,
+      l = 0.011 + 0.014 * rng()
+    const x = side * (0.023 - 0.056 * t),
+      z = 0.152 + 0.062 * t,
+      y = -0.023 + 0.017 * t
+    palm.tube(
+      [
+        [x, y, z, 0.0016, rust],
+        [x - side * l * 0.39, y + l * 0.73, z + l * 0.22, 0.0009, cream],
+        [x - side * l * 0.72, y + l, z + l * 0.57, 0.00014, cream],
+      ],
+      3,
+    )
+    const a = -side * (0.032 + 0.013 * t),
+      h = 0.048 + t * 0.082
+    thumb.tube(
+      [
+        [a, 0.039, h, 0.0017, orange],
+        [a - side * l * 0.37, 0.043 + l * 0.51, h + l * 0.46, 0.0009, rust],
+        [a - side * l * 0.76, 0.04 + l, h + l, 0.0001, cream],
+      ],
+      3,
+    )
+  }
   const finger = thumb.mesh(skin)
   finger.position.set(-0.045 * side, 0.038, 0.066)
   hand.add(palm.mesh(skin), finger)
@@ -252,17 +303,18 @@ function limbShape() {
     },
     true,
   )
-  for (let i = 0; i < 10; i++) {
-    const t = (i + 0.5) / 10,
-      a = i * 2.4,
+  for (let i = 0; i < 18; i++) {
+    const t = (i + 0.5) / 18,
+      a = i * 2.4 + 0.41 * Math.sin(i * 3.72),
       x = Math.cos(a),
       z = Math.sin(a),
-      r = 0.93 - 0.2 * t
+      r = 0.93 - 0.2 * t,
+      hair = 0.52 + 0.32 * Math.sin(i * 5.91) ** 2
     seg.tube(
       [
-        [x * r, t - 0.5, z * r, 0.071, 0xdc7c3a],
-        [x * (r + 0.27), t - 0.474, z * (r + 0.27), 0.039, 0xfed291],
-        [x * (r + 0.42), t - 0.443, z * (r + 0.42), 0.002, 0xffedbf],
+        [x * r, t - 0.5, z * r, 0.019, 0xdc7c3a],
+        [x * (r + hair * 0.65), t - 0.441, z * (r + hair * 0.65), 0.009, 0xfed291],
+        [x * (r + hair), t - 0.34, z * (r + hair), 0.001, 0xffedbf],
       ],
       4,
     )
@@ -270,7 +322,22 @@ function limbShape() {
   return seg.geometry()
 }
 
-function makeCrab(c, index, mat, skin, geo) {
+function folds() {
+  const patch = new Patch()
+  patch.grid(
+    12,
+    12,
+    (u, v) => {
+      const a = u * TAU,
+        r = (0.45 + 0.55 * Math.sin(Math.PI * v)) * (1 + 0.054 * Math.sin(v * TAU * 3.0))
+      patch.add(Math.cos(a) * r, v * 1.84 - 0.92, Math.sin(a) * r, 0xffdbb8, u, v)
+    },
+    true,
+  )
+  return patch.geometry()
+}
+
+function makeCrab(c, index, mat, skin, geo, hinge) {
   const colors = palette[index],
     [red, orange, deep, rust, cream] = colors
   const rng = randomStream(1326 + index)
@@ -278,7 +345,7 @@ function makeCrab(c, index, mat, skin, geo) {
   const { face, stalks } = carapace(mat, skin, colors, rng)
   const tail = abdomen(mat, colors)
   const limbs = new Instances(geo, skin, 30)
-  const joints = new Instances(new SphereGeometry(1, 10, 6), mat.wet, 42)
+  const joints = new Instances(hinge.shape, hinge.mat, 16)
   const tips = new Instances(geo, mat.matte, 10)
   const hands = [],
     feelers = []
@@ -303,7 +370,13 @@ function makeCrab(c, index, mat, skin, geo) {
     r = new Vector3(),
     foot = new Vector3()
   const pale = new Color(cream).multiplyScalar(1.25)
-  const vertex = (v, size, tint) => joints.place(v.x, v.y, v.z, size, size * 0.96, size, 0, tint)
+  const jointAxis = new Vector3(),
+    up = new Vector3(0, 1, 0),
+    orientation = new Quaternion()
+  const vertex = (v, size, tint, start, end) => {
+    orientation.setFromUnitVectors(up, jointAxis.subVectors(end, start).normalize())
+    joints.place(v.x, v.y, v.z, size, size * 1.1, size * 0.94, orientation, tint)
+  }
   const relative = new Matrix4(),
     contact = new Vector3(),
     tip = new Vector3()
@@ -372,11 +445,11 @@ function makeCrab(c, index, mat, skin, geo) {
       r.set(foot.x * 0.75 + reach * 0.034 * s, y + 0.076 + foot.y * 0.48 - tucked * 0.09, bend + nose * 0.23)
       limbs.bone(p, q, 0.056, orange, 0.84)
       limbs.bone(q, r, 0.046, orange, 0.87)
-      vertex(q, 0.039, deep)
-      vertex(r, 0.033, deep)
+      vertex(q, 0.039, deep, p, r)
       p.set(mix(r.x, foot.x, 0.78) + s * 0.052 * reach, mix(r.y, foot.y, 0.61), mix(r.z, foot.z, 0.72))
       limbs.bone(r, p, 0.033, orange, 0.71)
-      vertex(p, 0.026, rust)
+      vertex(r, 0.033, deep, q, p)
+      vertex(p, 0.026, rust, r, foot)
       q.lerpVectors(p, foot, 0.62)
       q.x += s * 0.012
       tips.bone(p, q, 0.021, pale)
@@ -421,8 +494,8 @@ function makeCrab(c, index, mat, skin, geo) {
       q.y += bend * (grip * 0.39 + 0.05) + 0.05 * tucked
       limbs.bone(p, q, 0.056, deep)
       limbs.bone(q, r, 0.063, red)
-      vertex(q, 0.053, red)
-      vertex(r, 0.054, rust)
+      vertex(q, 0.053, red, p, r)
+      vertex(r, 0.054, rust, q, hand.position)
     }
     limbs.flush()
     joints.flush()
@@ -435,7 +508,8 @@ export function createCrabs(pool, mat, shared) {
   const root = new Group(),
     skin = material(shared, cuticle),
     limb = limbShape()
-  const crabs = pool.crabs.map((c, i) => makeCrab(c, i, mat, skin, limb))
+  const hinge = { shape: folds(), mat: material(shared, membrane) }
+  const crabs = pool.crabs.map((c, i) => makeCrab(c, i, mat, skin, limb, hinge))
   for (const crab of crabs) root.add(crab.root)
   return {
     root,

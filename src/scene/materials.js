@@ -229,7 +229,17 @@ const solid = /* glsl */ `
       float flash = pow(max(0.,dot(n,normalize(sun+normalize(cameraPosition-P)))),9.);
       base += vec3(.39,.62,.72)*flank*(.22+1.2*flash);
     #endif
-    gl_FragColor = vec4(shade(base,n,gloss,spec,ao),1.);
+    vec3 light = shade(base,n,gloss,spec,ao);
+    #ifdef EYES
+      // Reflected sky and the bright sun move together over each dark dome.
+      if (base.r<.045) {
+        vec3 v = normalize(cameraPosition-P), r = reflect(-v,n);
+        float sky = smoothstep(-.06,.36,r.y+.14*field(r.xz*.41));
+        float catchlight = smoothstep(.971,.995,dot(n,normalize(.63*v+vec3(-.46,.57,.24))));
+        light = light*.62 + (vec3(.072,.127,.156)*sky + vec3(.77,.87,.92)*catchlight*catchlight)*(.44+.56*day);
+      }
+    #endif
+    gl_FragColor = vec4(light,1.);
   }
 `
 
@@ -265,7 +275,7 @@ export async function materials(shared) {
     basalt: material(shared, basalt, { stoneColor, stoneNormal, veinColor, veinNormal }),
     matte: material(shared, solid, { gloss: 38, spec: 0.045 }, { MOTTLE: 1 }),
     wet: material(shared, solid, { gloss: 83, spec: 0.28 }, { MOTTLE: 1 }),
-    gloss: material(shared, solid, { gloss: 124, spec: 0.48 }),
+    gloss: material(shared, solid, { gloss: 161, spec: 0.64 }, { EYES: 1 }),
     plant: material(shared, solid, { gloss: 62, spec: 0.15 }, { FRONDS: 1 }),
     fish: material(shared, solid, { gloss: 70, spec: 0.63, beats: new Float32Array(8) }, { SHOAL: 1 }),
     anemone: material(shared, solid, { gloss: 63, spec: 0.29 }, { ANEMONE: 1 }),
