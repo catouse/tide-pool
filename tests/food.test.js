@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { act, advanceSteps, createPool, STEP } from '../src/sim/pool.js'
+import { act, advanceSteps, createPool, step, STEP } from '../src/sim/pool.js'
 import { bite, driftFood, MAX_FLAKES } from '../src/sim/food.js'
 import { createFrame } from '../src/sim/frame.js'
 import { surface } from '../src/sim/habitat.js'
@@ -10,6 +10,62 @@ function balance(p) {
   const { supplied, lost, crab, fish, anemone } = p.meals
   assert.equal(supplied, lost + crab + fish + anemone + p.food.reduce((sum, f) => sum + f.bites, 0))
 }
+
+function serve(p, c) {
+  return act(p, {
+    type: 'feed',
+    sunk: true,
+    x: c.x + Math.sin(c.yaw) * 0.76 * c.size,
+    z: c.z + Math.cos(c.yaw) * 0.76 * c.size,
+  })
+}
+
+test('each crab can reach a grounded strip, pinch before lifting and eat it in three bites', () => {
+  for (let i = 0; i < 3; i++) {
+    const p = createPool(),
+      c = p.crabs[i],
+      f = serve(p, c)
+    const states = new Set(),
+      portions = new Set()
+    for (let t = 0; t < 290; t++) {
+      step(p)
+      states.add(c.state)
+      portions.add(f.bites)
+      if (f.heldBy) {
+        assert.equal(f.heldBy, c.id)
+        assert.equal(c.claw.weight, 1)
+        assert.equal(c.claw.open, 0)
+        for (const k of ['x', 'y', 'z']) assert.equal(f[k], c.claw[k])
+        if (c.elapsed < 1.7) assert.equal(f.bites, 3)
+        else assert.ok(f.y > c.y + 0.13 * c.size)
+      }
+      balance(p)
+    }
+    assert.deepEqual([...states], ['rest', 'forage', 'feed'])
+    assert.deepEqual([...portions], [3, 2, 1, 0])
+    assert.equal(p.meals.crab, 3)
+    assert.equal(c.meal, null)
+    assert.equal(f.heldBy, null)
+    assert.ok(c.fedUntil > p.time)
+  }
+})
+
+test('a splash or an offered shell interrupts feeding without losing the unconsumed strip', () => {
+  for (const type of ['splash', 'offer']) {
+    const p = createPool(),
+      c = p.crabs[0],
+      f = serve(p, c)
+    advanceSteps(p, 200)
+    assert.equal(f.heldBy, c.id)
+    assert.equal(f.bites, 2)
+    assert.ok(act(p, { type, x: c.x, z: c.z, id: c.id }))
+    assert.equal(c.meal, null)
+    assert.equal(f.heldBy, null)
+    advanceSteps(p, 41)
+    assert.equal(f.bites, 2)
+    balance(p)
+  }
+})
 
 test('a wave delivers drifting kelp through the inlet, with bounded, balanced portions', () => {
   const p = createPool()

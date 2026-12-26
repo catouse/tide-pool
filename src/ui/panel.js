@@ -188,6 +188,10 @@ function actionText(pool, c) {
       return rejections[c.reason]
     case 'hide':
       return '受到惊动，缩进壳里'
+    case 'forage':
+      return '发现了落在沙地上的藻片'
+    case 'feed':
+      return c.elapsed < 1.43 ? '用小螯夹起藻片' : '把藻片送到口边，一口口吃掉'
     case 'walk':
       return c.y > waterAt(pool, c.x, c.z) ? '爬向浅水' : '在沙地上觅食'
     default:

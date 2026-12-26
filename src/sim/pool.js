@@ -5,7 +5,7 @@ import { offerings, assess, load, unwieldy } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
-import { driftFood, feed, washFood, wrack } from './food.js'
+import { driftFood, dropMeal, feed, gather, washFood, wrack } from './food.js'
 
 export const STEP = 1 / 60
 export const PERIOD = 144
@@ -163,6 +163,7 @@ function setState(c, state, wait = 0) {
 }
 
 function release(p, c) {
+  if (c.meal) dropMeal(p, c)
   const shell = byId(p, c.target)
   if (shell?.claimed === c.id) {
     shell.claimed = null
@@ -278,6 +279,7 @@ function offer(p, c, style) {
     s.pitch = 0.23
     s.velocity = 0
     s.offeredTo = c.id
+    if (c.meal) dropMeal(p, c)
     c.goal = null
     c.detour = false
     setState(c, 'rest', 1)
@@ -597,6 +599,26 @@ function findShell(p, c) {
   return true
 }
 
+function findMeal(p, c) {
+  if (p.time < c.fedUntil || p.shells.some((s) => s.falling && s.offeredTo === c.id)) return false
+  let best = null,
+    near = 1.46 + c.size * 0.68
+  for (const f of p.food) {
+    if (!f.bites || !f.grounded || f.heldBy || (c.avoid === f.id && p.time < c.retryAt)) continue
+    const d = distance(f, c)
+    if (d < 0.19 * c.size || d >= near || !clearOfRocks(f.x, f.z, 0.08 * c.size)) continue
+    if (!clearPath(p, c, f, 0.5 * c.size)) continue
+    best = f
+    near = d
+  }
+  if (!best) return false
+  c.goal = null
+  c.detour = false
+  c.meal = best.id
+  setState(c, 'forage')
+  return true
+}
+
 function chooseGoal(p, c) {
   let best = -Infinity
   // A crab circling a recently uncovered shell may not yet have a clear
@@ -853,13 +875,16 @@ function updateCrab(p, c) {
       if (c.elapsed >= c.wait) setState(c, 'rest', 1.2)
       break
     case 'rest':
-      if ((c.elapsed > c.wait || (c.elapsed > 2 && c.y > waterAt(p, c.x, c.z) + 0.21)) && !findShell(p, c))
-        chooseGoal(p, c)
+      if (c.elapsed > c.wait || (c.elapsed > 2 && c.y > waterAt(p, c.x, c.z) + 0.21)) {
+        if (!findShell(p, c) && !findMeal(p, c)) chooseGoal(p, c)
+      } else if (c.elapsed > 0.45 && p.tick % 31 === c.profile && c.claw.weight === 0) {
+        findMeal(p, c)
+      }
       break
     case 'walk':
       if (c.check < 0) {
         c.check = 1.5
-        if (findShell(p, c)) break
+        if (findShell(p, c) || findMeal(p, c)) break
       }
       if (advance(p, c, c.goal, 0.03, false)) {
         c.goal = null
@@ -867,6 +892,21 @@ function updateCrab(p, c) {
         setState(c, 'rest', 3 + p.random() * 6)
       }
       break
+    case 'forage':
+    case 'feed': {
+      const f = p.food.find((item) => item.id === c.meal && item.bites)
+      const swept = p.breaker && currentAt(p, c.x, c.z, drift).crest > 0.12
+      if (f && !swept && (!f.heldBy || f.heldBy === c.id)) {
+        if (c.state === 'forage' && f.grounded) {
+          if (advance(p, c, f, 0.505 * c.size, true)) setState(c, 'feed')
+          break
+        }
+        if (c.state === 'feed' && gather(p, c, f)) break
+      }
+      dropMeal(p, c)
+      setState(c, 'rest', 1.75)
+      break
+    }
     case 'approach':
       if (advance(p, c, target, reach(c, target), true)) {
         setState(c, 'inspect')
@@ -920,7 +960,7 @@ function updateCrab(p, c) {
   const travelled = Math.hypot(c.x - wasX, c.z - wasZ) / c.size + 0.31 * Math.abs(delta(wasYaw, c.yaw))
   c.gait += travelled * 15.4
   feet(p, c, travelled, shell, target)
-  sift(p, c)
+  if (c.state !== 'feed') sift(p, c)
   if (c.state !== 'exchange') {
     const worn = byId(p, c.shell)
     const x = worn.x,

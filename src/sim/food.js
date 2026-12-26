@@ -1,6 +1,6 @@
 import { currentAt } from './current.js'
 import { surface, waterAt } from './habitat.js'
-import { randomStream, smooth, TAU } from './math.js'
+import { angle, distance, mix, randomStream, smooth, TAU } from './math.js'
 
 export const MAX_FLAKES = 12
 const flow = {}
@@ -52,6 +52,52 @@ export function bite(p, f, eater) {
   if (!f.bites) return
   p.meals[eater]++
   if (!--f.bites) f.heldBy = null
+}
+
+export function dropMeal(p, c) {
+  const f = p.food.find((item) => item.heldBy === c.id)
+  if (f) {
+    f.heldBy = null
+    f.buoyancy = 0
+  }
+  c.meal = null
+}
+
+// Close the minor chela on the actual strip, then carry the same strip to
+// the palps. A fish can still take it while the pincer is opening.
+export function gather(p, c, f) {
+  const t = c.elapsed
+  const claw = c.claw
+  if (!f.heldBy) {
+    if (!f.grounded || distance(f, c) > 0.59 * c.size || Math.abs(f.y - c.y) > 0.245 * c.size) return false
+    claw.weight = smooth(0, 0.51, t)
+    claw.open = 0.94 * (1 - smooth(0.47, 0.73, t))
+    claw.x = f.x
+    claw.y = f.y
+    claw.z = f.z
+    if (t < 0.73) return true
+    f.heldBy = c.id
+    f.grounded = false
+    c.pickup = { x: f.x, y: f.y, z: f.z, yaw: f.yaw }
+    c.biteAt = 1.71
+  }
+  const lift = smooth(0.73, 1.54, t)
+  const chew = Math.sin(((t - 1.71) * TAU) / 0.68)
+  const sn = Math.sin(c.yaw),
+    cs = Math.cos(c.yaw)
+  const reach = (0.258 - 0.016 * chew) * c.size,
+    side = 0.065 * c.size
+  f.x = claw.x = mix(c.pickup.x, c.x + sn * reach + cs * side, lift)
+  f.z = claw.z = mix(c.pickup.z, c.z + cs * reach - sn * side, lift)
+  f.y = claw.y =
+    mix(c.pickup.y, c.y + (0.165 + 0.013 * chew) * c.size, lift) + Math.sin(lift * Math.PI) * c.size * 0.044
+  f.yaw = angle(c.pickup.yaw, c.yaw + 0.28 + 0.05 * chew, lift)
+  if (t >= c.biteAt) {
+    bite(p, f, 'crab')
+    c.biteAt += 0.68
+    c.fedUntil = p.time + 21 + c.profile * 4
+  }
+  return !!f.bites
 }
 
 export function driftFood(p, dt) {

@@ -437,7 +437,10 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         scan + glance * 0.63,
         side * (0.16 * inspect - scan * 0.4) - glance * 0.23,
       )
-      const pluck = Math.sin(time * 16.8 + side * 1.26 + 2.3 * Math.sin(pulse)) * (0.54 + 0.46 * pause)
+      const pluck =
+        c.state === 'feed' && c.elapsed > 1.32
+          ? 1.42 * Math.sin(((c.elapsed - 1.71) * TAU * 3) / 0.68 + side * 0.62)
+          : Math.sin(time * 16.8 + side * 1.26 + 2.3 * Math.sin(pulse)) * (0.54 + 0.46 * pause)
       palps[i].rotation.set(0.18 * pluck, side * (0.16 * pluck - 0.11), 0.12 * side * pluck)
     }
     for (let i = 0; i < feelers.length; i++) {
@@ -516,7 +519,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
           dz = (c.claw.z - c.z) / c.size
         contact.set(dx * cs - dz * sn, (c.claw.y - c.y) / c.size, dx * sn + dz * cs)
         hand.rotation.x = mix(hand.rotation.x, clamp(0.61 - contact.y * 1.15, 0.12, 0.86), pinch)
-        hand.rotation.y = mix(hand.rotation.y, clamp(contact.x - 0.23, -0.55, 0.4), pinch)
+        const fold = c.state === 'feed' ? 0.79 * smooth(0.72, 1.56, c.elapsed) : 0
+        hand.rotation.y = mix(hand.rotation.y, clamp(contact.x - 0.23, -0.55, 0.4) - fold, pinch)
         hand.rotation.z = mix(hand.rotation.z, -0.24, pinch)
         tip.set(-0.078, -0.005, 0.227).applyQuaternion(hand.quaternion)
         hand.position.lerp(contact.addScaledVector(tip, -hand.scale.x), pinch)

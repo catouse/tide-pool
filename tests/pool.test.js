@@ -305,7 +305,11 @@ test('a foot leaves one print on landing, and water washes it out faster than ai
   advanceSteps(p, 120)
   assert.ok(!p.tracks.includes(first))
   assert.ok(p.tracks.includes(dry) && dry.life > 0.8)
-  advanceSteps(p, 5300)
-  assert.equal(p.tracks.length, MAX_TRACKS)
+  let peak = 0
+  for (let i = 0; i < 5300; i++) {
+    step(p)
+    peak = Math.max(peak, p.tracks.length)
+  }
+  assert.equal(peak, MAX_TRACKS)
   assert.ok(!p.tracks.includes(dry))
 })

@@ -8,6 +8,27 @@ import { delta } from '../src/sim/math.js'
 import { surface } from '../src/sim/habitat.js'
 import { exchanges } from '../src/sim/replay.js'
 
+test('the rendered tip of the small claw remains on the food all the way to the mouth', () => {
+  const p = createPool(),
+    c = p.crabs[0]
+  const f = act(p, { type: 'feed', sunk: true, x: c.x + Math.sin(c.yaw) * 0.8, z: c.z + Math.cos(c.yaw) * 0.8 })
+  const shells = createShells({}),
+    basic = new MeshBasicMaterial()
+  const crabs = createCrabs(p, { matte: basic, soft: basic, wet: basic, gloss: basic }, {})
+  const hand = crabs.root.children[0].getObjectByName('minor')
+  let held = 0
+  for (let i = 0; i < 310; i++) {
+    step(p)
+    if (!f.heldBy) continue
+    shells.update(p)
+    crabs.update(p, shells.models)
+    const tip = hand.localToWorld(new Vector3(-0.078, -0.005, 0.227))
+    assert.ok(tip.distanceTo(f) < 0.002)
+    held++
+  }
+  assert.ok(held > 120)
+})
+
 test('same-species shells keep their own glaze and physical notch through a detail change', () => {
   const p = createPool(),
     models = createShells({})
