@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { act, createPool, step, advanceSteps, STEP } from '../src/sim/pool.js'
 import { swim } from '../src/sim/shoal.js'
-import { surface } from '../src/sim/habitat.js'
+import { bed, surface } from '../src/sim/habitat.js'
 import { distance } from '../src/sim/math.js'
 
 function centre(p) {
@@ -77,4 +77,32 @@ test('a minnow can swim round an advancing occupied shell during a slow ebb', ()
     assert.ok(f.y + 0.06 * f.size <= p.level)
   }
   assert.ok(f.z < 0)
+})
+
+test('squeezing out of a shell pile leaves room under water for the beating tail', () => {
+  // A splash and a receding wave push this fish between two vacant shells
+  // on the edge of the sand ridge. Its centre stays in deeper water.
+  const p = createPool(7732)
+  const f = p.fish[4]
+  Object.assign(f, { x: 0.176, y: 0.397, z: -0.321, yaw: -2.521, beat: 3863.5, fear: 0.292 })
+  p.fish = [f]
+  p.shells = [
+    { x: 0.162, z: -0.807, size: 0.798 },
+    { x: -0.359, z: -0.501, size: 0.8816 },
+    { x: 0.408, z: -1.254, size: 0.619 },
+  ]
+  for (const s of p.shells) s.y = bed(s.x, s.z) + 0.32 * s.size
+  for (let i = 0; i < 240; i++) {
+    p.day = 0.53 - i * 0.0007
+    p.level = 0.48 - 0.000502 * i
+    p.time = (23570 + i) * STEP
+    swim(p, f, 4, p.level, STEP)
+    const across = 0.064 * Math.sin(f.beat - 0.22 * 11.8)
+    const x = f.x + f.size * (-0.22 * Math.sin(f.yaw) + across * Math.cos(f.yaw))
+    const z = f.z + f.size * (-0.22 * Math.cos(f.yaw) - across * Math.sin(f.yaw))
+    assert.ok(f.y + 0.06 * f.size < p.level)
+    assert.ok(f.y - 0.04 * f.size > surface(x, z))
+    assert.ok(p.shells.every((s) => distance(s, f) > 0.42 * s.size))
+  }
+  assert.ok(f.z < -1.6)
 })

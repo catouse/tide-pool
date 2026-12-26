@@ -52,7 +52,15 @@ function clearance(p, f, x, z) {
   return room
 }
 
-function clearShells(p, f, shallows) {
+// Match the lateral tail stroke and the nose of the shoal mesh. A sloping
+// bank can ground either end while the middle is still in deep water.
+function endHeight(x, z, sx, sz, beat) {
+  const tail = bed(x - 0.22 * sx + beat * sz, z - 0.22 * sz - beat * sx)
+  const head = bed(x + 0.16 * sx, z + 0.16 * sz)
+  return Math.max(tail, head)
+}
+
+function clearShells(p, f, shallows, sx, sz, beat) {
   const room = clearance(p, f, f.x, f.z)
   if (room < 0) {
     // Search both sides of a tight gap. A push away from one shell can
@@ -60,7 +68,13 @@ function clearShells(p, f, shallows) {
     const d = Math.min(0.038, -room + 0.003)
     const floor = bed(f.x, f.z)
     const urgent = 1 - smooth(0.24, 0.41, (shallows - floor) / f.size)
-    let best = room,
+    // The deeper side is attractive on an ebb, but a shell over that
+    // slope must steer the fish along its rim before it descends.
+    const slope = urgent * (1.3 + 3.7 * smooth(-0.09, -0.03, room / f.size))
+    const ceiling = p.level - 0.134 * f.size
+    const shallow = p.level - floor < 0.36 * f.size
+    const rise = (x, z) => (shallow ? Math.max(0, endHeight(x, z, sx, sz, beat) - ceiling) : 0)
+    let best = room - 6 * rise(f.x, f.z),
       x = f.x,
       z = f.z
     for (let i = 0; i < 10; i++) {
@@ -69,7 +83,7 @@ function clearShells(p, f, shallows) {
         nz = f.z + Math.cos(a) * d
       const h = bed(nx, nz)
       if ((p.level < h + 0.215 * f.size && h > floor) || !clearOfRocks(nx, nz, 0.295 * f.size)) continue
-      const score = clearance(p, f, nx, nz) + 5 * urgent * (floor - h)
+      const score = clearance(p, f, nx, nz) + slope * (floor - h) - 6 * rise(nx, nz)
       if (score > best) {
         best = score
         x = nx
@@ -227,19 +241,17 @@ export function swim(p, f, i, shallows, dt) {
     }
     if (!slid) f.yaw = angle(f.yaw, heading, 0.24)
   }
-  const above = clearShells(p, f, shallows)
-  const floor = f.x === nx && f.z === nz ? bottom : bed(f.x, f.z)
   const sx = Math.sin(f.yaw) * f.size,
     sz = Math.cos(f.yaw) * f.size
-  // Include the lateral stroke of the tail, as in the shoal vertex shader.
   const beat = 0.064 * Math.sin(f.beat - 0.22 * 11.8)
-  const tail = bed(f.x - 0.22 * sx + beat * sz, f.z - 0.22 * sz - beat * sx)
-  const head = bed(f.x + 0.16 * sx, f.z + 0.16 * sz)
+  const above = clearShells(p, f, shallows, sx, sz, beat)
+  const floor = f.x === nx && f.z === nz ? bottom : bed(f.x, f.z)
+  const ends = endHeight(f.x, f.z, sx, sz, beat)
   const depth = (p.level - floor) * (0.4 + 0.16 * Math.sin(i + t))
   const target = food ? food.y : floor + depth
   f.y = Math.max(
     Math.min(p.level - 0.068 * f.size, Math.max(above, f.y + clamp(target - f.y, -dt * 0.72, dt * 0.83))),
-    Math.max(tail, head, floor) + 0.065 * f.size,
+    Math.max(ends, floor) + 0.065 * f.size,
   )
   if (food) {
     const gap = Math.hypot(f.x + 0.17 * sx - food.x, f.y - food.y, f.z + 0.17 * sz - food.z)
