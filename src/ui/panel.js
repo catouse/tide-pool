@@ -88,6 +88,8 @@ function markup() {
       <div id="activity" class="glass" hidden>
         <em></em><span aria-live="polite"></span>
         ${button('review', 'replay', '回看换壳', '回看换壳')}
+        ${button('relay', null, '接力回看', '接力回看')}
+        ${button('old', null, '看旧壳', '看旧壳')}
       </div>
       <nav id="review" class="glass" hidden aria-label="换壳回放">
         <span>换壳回放</span>
@@ -156,6 +158,8 @@ function actionText(pool, c) {
   const s = byId(pool, c.target)
   if (c.returning && c.state !== 'exchange') return '新壳太重，回头检查原壳'
   switch (c.state) {
+    case 'watch':
+      return '等在一旁，留意' + names[byId(pool, c.watching).kind]
     case 'trial':
       return '背起新壳，试走几步'
     case 'approach': {
@@ -273,6 +277,17 @@ export function createPanel(player) {
     inform(player.paused ? '继续播放后，空壳会落下' : '已投放' + names[s.kind], 1350)
   }
   function togglePlay() {
+    const { replay } = player
+    if (
+      player.paused &&
+      player.pool.tick === replay?.end &&
+      replay.index > 0 &&
+      replay.index === replay.ids.length - 1
+    ) {
+      player.startClip(replay.ids, 0)
+      if (sound) playAudio()
+      return
+    }
     if (player.paused && player.pool.tick === player.replay?.end) player.seek(0)
     player.paused = !player.paused
     player.reset = true
@@ -339,11 +354,17 @@ export function createPanel(player) {
         case 'offer':
           offer()
           break
+        case 'old': {
+          const old = byId(pool, mainCrab().previousShell)
+          if (old) select(old.claimed ?? old.id)
+          break
+        }
+        case 'relay':
         case 'review':
         case 'resume':
           notice = ''
           hint.hidden = true
-          if (cmd === 'review') player.review()
+          if (cmd !== 'resume') player.review(cmd === 'relay')
           else player.resume()
           playAudio()
           break
@@ -449,8 +470,16 @@ export function createPanel(player) {
       'aria-label',
       replay ? '潮池 · Tide Pool，返回现场' : '潮池 · Tide Pool，回到全景',
     )
-    control('review').hidden = !!replay || !!notice || !c?.shell || !!c.target || !player.hasReplay(c.id)
+    const ready = !replay && !notice && c?.shell && !c.target && c.state !== 'trial' && player.hasReplay(c.id)
+    const chain = ready && player.relay(c.id).length > 1
+    control('review').hidden = !ready
+    control('relay').hidden = !chain
+    control('old').hidden = !ready || chain || !c.previousShell || c.returned
     if (replay) {
+      write(
+        $('#review > span'),
+        replay.ids.length > 1 ? '接力 ' + (replay.index + 1) + ' / ' + replay.ids.length : '换壳回放',
+      )
       const time = pool.tick - replay.start
       const length = replay.end - replay.start
       timeline.max = length
@@ -464,7 +493,8 @@ export function createPanel(player) {
     control('follow').hidden = !!c?.shell
     $('#select').hidden = !c?.shell
     if (c?.shell) write($('.subject b'), '寄居蟹 ' + pad(pool.crabs.indexOf(c) + 1))
-    const text = notice || (c ? actionText(pool, c) : '')
+    const subject = replay?.ids.length > 1 && c ? pad(pool.crabs.indexOf(c) + 1) + ' 号 · ' : ''
+    const text = notice || (c ? subject + actionText(pool, c) : '')
     status.hidden = !text || popup === tray
     if (text) write($('#activity span'), text)
     status.classList.toggle('success', c?.state === 'settle')

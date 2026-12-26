@@ -56,3 +56,24 @@ test('an interrupted inspection produces no clip, and separate crabs keep indepe
     assert.notEqual(recorder.open(crab.id).pool, clip.pool)
   }
 })
+
+test('watching never takes ownership and the relay follows physical shell IDs', () => {
+  const pool = createPool(27),
+    rec = exchanges(pool)
+  const [first, second, third] = pool.crabs
+  while (pool.tick < 600) rec.advance()
+  assert.equal(second.watching, first.shell)
+  assert.equal(second.target, null)
+  assert.equal(pool.shells[0].owner, first.id)
+  while (pool.tick < 710) rec.advance()
+  assert.deepEqual(rec.relay(first.id), [first.id])
+  while (pool.tick < 2400) rec.advance()
+  assert.deepEqual(rec.relay(second.id), [first.id, second.id])
+  while (pool.tick < 11000) rec.advance()
+  for (const c of pool.crabs) assert.deepEqual(rec.relay(c.id), [first.id, second.id, third.id])
+  const a = rec.open(first.id),
+    b = rec.open(second.id)
+  a.seek(Infinity)
+  assert.equal(a.pool.crabs[0].previousShell, b.pool.crabs[1].target)
+  assert.equal(pool.tick, 11000)
+})

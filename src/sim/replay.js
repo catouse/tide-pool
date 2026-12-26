@@ -22,7 +22,7 @@ export function exchanges(live) {
       const attempt = pending.get(c.id)
       if (attempt && c.state === 'settle') {
         const inputs = live.inputs.slice(attempt.index)
-        saved.set(c.id, { start: attempt.start, inputs, end: live.tick })
+        saved.set(c.id, { start: attempt.start, inputs, end: live.tick, freed: c.previousShell, took: c.shell })
       }
       pending.delete(c.id)
     }
@@ -48,5 +48,21 @@ export function exchanges(live) {
     }
     return { pool, next, seek, start: start.tick, end }
   }
-  return { advance, open, has: (id) => saved.has(id) }
+  // Connect the latest clips by the actual shell that changed hands, never
+  // by crab order. A retry or a replaced clip can break a chain.
+  function relay(id) {
+    if (!saved.has(id)) return []
+    const clips = [...saved.entries()].sort((a, b) => a[1].end - b[1].end)
+    const ids = [id]
+    for (const [other, clip] of clips.toReversed()) {
+      const first = saved.get(ids[0])
+      if (clip.end < first.start.tick && clip.freed === first.took) ids.unshift(other)
+    }
+    for (const [other, clip] of clips) {
+      const last = saved.get(ids.at(-1))
+      if (last.end < clip.start.tick && last.freed === clip.took) ids.push(other)
+    }
+    return ids
+  }
+  return { advance, open, relay, has: (id) => saved.has(id) }
 }

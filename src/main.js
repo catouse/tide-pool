@@ -45,12 +45,20 @@ async function start() {
     reset: true,
     replay: null,
     hasReplay: history.has,
-    review() {
+    relay: history.relay,
+    review(chain = false) {
       const id = this.lens.follow
-      const replay = history.open(id)
-      if (!replay) return
+      if (!history.has(id)) return
       Object.assign(live, { debt: this.debt, rate: this.rate, paused: this.paused })
-      Object.assign(this, scene(replay.pool, id, false), { replay })
+      this.startClip(chain ? history.relay(id) : [id], 0)
+    },
+    startClip(ids, index) {
+      const id = ids[index]
+      const replay = history.open(id)
+      replay.ids = ids
+      replay.index = index
+      const rate = index ? this.rate : 1
+      Object.assign(this, scene(replay.pool, id, false), { replay, rate })
       this.reset = redraw = true
     },
     seek(tick) {
@@ -114,6 +122,11 @@ async function start() {
         else history.advance()
         player.debt -= STEP
         if (replay && pool.tick === replay.end) {
+          if (replay.index + 1 < replay.ids.length) {
+            player.startClip(replay.ids, replay.index + 1)
+            ui.sync()
+            return requestAnimationFrame(animate)
+          }
           frame.sample(1)
           player.debt = 0
           redraw = true

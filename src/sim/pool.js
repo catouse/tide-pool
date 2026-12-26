@@ -158,6 +158,7 @@ function release(p, c) {
   }
   c.target = null
   c.goal = null
+  c.watching = null
   c.returning = false
 }
 
@@ -390,21 +391,33 @@ function carry(c, s) {
 
 function findShell(p, c) {
   let best = null,
-    score = 0
+    score = 0,
+    watch = null
   const oldFit = Math.abs(byId(p, c.shell).size / c.size - 1.07)
   for (const s of p.shells) {
-    if (
-      s.owner ||
-      s.claimed ||
-      s.falling ||
-      s.rejected?.includes(c.id) ||
-      (c.avoid === s.id && p.time < c.retryAt)
-    )
-      continue
+    if (s.falling || s.rejected?.includes(c.id) || (c.avoid === s.id && p.time < c.retryAt)) continue
     const d = distance(s, c),
       offered = s.offeredTo === c.id
     const ratio = s.size / c.size
     const fit = Math.abs(ratio - 1.07)
+    // A rival can keep an eye on either side of an exchange. Only the
+    // first crab to approach holds a claim. Watching never reserves a shell.
+    if (s.owner || s.claimed) {
+      const other = byId(p, s.owner || s.claimed)
+      if (
+        other !== c &&
+        (other.state === 'inspect' || other.state === 'exchange' || (s.claimed && other.state === 'approach')) &&
+        d < 2.85 &&
+        d > c.size &&
+        ratio >= 0.91 &&
+        ratio <= 1.25 &&
+        fit < oldFit + 0.01 &&
+        p.time >= (c.watchAfter ?? 0) &&
+        clearPath(p, c, s, 1.2 * c.size)
+      )
+        watch = s
+      continue
+    }
     if (!offered && (ratio < 0.93 || ratio > 1.24 || fit + 0.055 > oldFit || d > 3.6)) continue
     if (p.crabs.some((other) => other !== c && distance(s, other) < turnRadius(p, other) + 0.36 * s.size)) continue
     if (!clearPath(p, c, s, carryDistance(s.size)) || !clearOfRocks(s.x, s.z, 0.49 * s.size)) continue
@@ -414,7 +427,12 @@ function findShell(p, c) {
       score = value
     }
   }
-  if (!best) return false
+  if (!best) {
+    if (!watch) return false
+    c.watching = watch.id
+    setState(c, 'watch', 7.2)
+    return true
+  }
   beginApproach(p, c, best)
   return true
 }
@@ -618,6 +636,31 @@ function updateCrab(p, c) {
     wasZ = c.z,
     wasYaw = c.yaw
   switch (c.state) {
+    case 'watch': {
+      const s = byId(p, c.watching)
+      const other = byId(p, s.owner || s.claimed)
+      // Finish the step to a nearby vantage point rather than braking in
+      // the middle of a stride or walking into the inspecting crab.
+      if (c.goal && distance(c, c.goal) > 0.03 && distance(c, s) > 1.65 * c.size) {
+        if (advance(p, c, c.goal, 0.03, false)) c.goal = null
+        if (c.state !== 'watch') break
+      } else {
+        c.speed = 0
+        const turn = clamp(delta(c.yaw, bearing(c, s)), -STEP * 1.5, STEP * 1.5)
+        const rear = {
+          x: c.x - Math.sin(c.yaw + turn) * carryDistance(shell.size),
+          z: c.z - Math.cos(c.yaw + turn) * carryDistance(shell.size),
+        }
+        if (p.shells.every((o) => o === shell || distance(rear, o) > 0.39 * (o.size + shell.size))) c.yaw += turn
+      }
+      if (!other || (s.owner && !other.target) || c.elapsed >= c.wait) {
+        c.watching = null
+        c.watchAfter = p.time + 10
+        if (c.goal) setState(c, 'walk')
+        else setState(c, 'rest', other ? 1.2 : 0.32)
+      }
+      break
+    }
     case 'trial':
       tryShell(p, c, shell)
       break

@@ -361,6 +361,27 @@ header {
 #activity button:hover {
   background: #aff9e52b;
 }
+#activity button:has(~ button:not([hidden])) {
+  margin-right: -4px;
+}
+@media (max-width: 500px) {
+  #activity {
+    max-width: calc(100vw - 18px);
+    gap: 5px;
+  }
+  #activity span[aria-live] {
+    white-space: normal;
+    line-height: 1.45;
+  }
+  #activity button {
+    padding: 0 8px;
+    margin-left: 0;
+  }
+  #activity em,
+  #activity button svg {
+    display: none;
+  }
+}
 #activity svg,
 #review svg {
   width: 16px;
