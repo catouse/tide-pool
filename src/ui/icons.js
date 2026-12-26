@@ -28,3 +28,30 @@ export const icon = (name) =>
   '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' +
   shapes[name] +
   '</svg>'
+
+// The aperture, spire and markings should still be distinguishable at 30 px.
+const shells = {
+  light: `
+    <path fill="currentColor" d="M4 22C1 12 11 6 18 7Q29 2 32 12C35 21 26 27 15 27Q6 29 4 22"/>
+    <path stroke="#32645c" stroke-width="2.5" d="M10 11Q19 9 23 25M15 8Q26 9 28 21M20 7Q32 7 31 16"/>
+    <path stroke="#d5e9c8" stroke-width="1.6" d="M31 13C29 6 20 8 23 12Q25 15 27 12"/>
+    <ellipse cx="11.6" cy="20.1" rx="8.3" ry="5.9" transform="rotate(33 11.6 20.1)" stroke="#e6efd9" stroke-width="1.8" fill="#1b393b"/>`,
+  roomy: `
+    <path fill="currentColor" d="M4 22C1 14 7 6 15 6Q19 2 23 4L29 2Q32 3 31 8Q35 11 32 16C34 25 21 32 10 29Q5 28 4 22"/>
+    <path stroke="#b16c46" stroke-width="2.2" d="M22 5Q30 6 31 15M15 7Q26 6 29 22M10 9Q20 8 24 27"/>
+    <path stroke="#fff7dc" stroke-width="2" fill="#78432e" d="M6 12C13 8 23 19 20 26S-1 26 6 12Z"/>
+    <path fill="#362529" d="M6 14C10 11 18 19 17 23S2 25 6 14"/>`,
+  heavy: `
+    <path fill="currentColor" d="M4 23Q2 16 10 13Q10 9 16 9Q16 5 22 6L32 1L30 10Q32 15 27 17Q28 22 22 24Q19 32 7 29Z"/>
+    <path stroke="#823822" stroke-width="3" d="M22 7Q28 7 29 13M15 11Q23 9 26 19M10 15Q18 13 21 25"/>
+    <path stroke="#ffda9d" stroke-width="1.7" d="M20 6Q28 6 30 11M13 10Q23 7 27 17M7 15Q18 10 23 24"/>
+    <path stroke="#ffe2b8" stroke-width="2.3" fill="#412324" d="M4 28C3 14 10 14 16 24Q18 29 4 28Z"/>`,
+  chipped: `
+    <path fill="currentColor" d="M3 21Q1 10 13 7Q15 4 21 5L29 3Q32 5 31 9Q37 19 27 25Q22 30 10 28L12 23Z"/>
+    <path stroke="#893a24" stroke-width="3.2" d="M22 6Q32 8 31 19M15 8Q26 8 27 24M10 10Q19 10 21 27"/>
+    <path fill="#3f2622" stroke="#ffe0ae" stroke-width="2.1" d="M4 22C1 14 7 10 12 14Q21 21 17 27L12 28L13 22L8 24L7 20Z"/>
+    <path stroke="#76301d" stroke-width="1.4" d="M15 16L18 14L16 11L19 8"/>`,
+}
+
+export const shellIcon = (style, scale) =>
+  `<svg viewBox="0 0 36 32" aria-hidden="true" fill="none" stroke-linejoin="round" style="--size:${scale}">${shells[style]}</svg>`

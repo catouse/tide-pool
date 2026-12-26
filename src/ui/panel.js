@@ -2,7 +2,7 @@ import { byId, tideHeight, tideLabel, act, EXCHANGE, STEP, HIGH, LOW, MAX_SHELLS
 import { names } from '../scene/shells.js'
 import { offerings } from '../sim/choice.js'
 import { waterAt } from '../sim/habitat.js'
-import { icon } from './icons.js'
+import { icon, shellIcon } from './icons.js'
 import { Soundscape } from './sound.js'
 
 const button = (id, symbol, label, text = '', style = '') =>
@@ -105,18 +105,11 @@ function markup() {
         ${Object.entries(offerings)
           .map(
             ([style, s]) => `<button data-action="drop-${style}">
-          <svg aria-hidden="true" viewBox="0 0 36 32" style="--size:${s.scale}"><use href="#shell-shape"/></svg>
+          ${shellIcon(style, s.scale)}
           ${names[s.kind]}<small>${shellNotes[style]}</small>
         </button>`,
           )
           .join('')}
-        <svg aria-hidden="true" style="position:absolute;width:0;height:0">
-          <symbol id="shell-shape" viewBox="0 0 36 32">
-            <path d="M3 25C-1 15 5 7 13 6L29 2Q31 3 30 7Q35 9 32 15Q34 21 27 25C21 31 8 32 3 25" fill="currentColor"/>
-            <path d="M22 5Q30 6 32 15M14 6Q25 7 28 25M9 8Q19 11 22 28" fill="none" stroke="#192125" stroke-opacity=".43" stroke-width="3.5"/>
-            <ellipse cx="10" cy="21" rx="6" ry="9" transform="rotate(-32 10 21)" stroke="#f3e4c9" stroke-width="2" fill="#3e3229"/>
-          </symbol>
-        </svg>
       </section>
       <nav id="dock" class="glass" aria-label="观察与互动">
         ${button('home', 'home', '全景（0）', '全景')}
