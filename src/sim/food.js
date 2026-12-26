@@ -44,7 +44,14 @@ export function feed(p, x, z, mode = 'float') {
 export function washFood(p) {
   const random = randomStream(p.seed + p.waves * 2029)
   for (const x of [-2.04, -0.97, -0.05, 1.04]) {
-    feed(p, x + (random() - 0.5) * 0.45, -3.75 + random() * 0.57, 'wash')
+    const dx = (random() - 0.5) * 0.45,
+      z = -3.75 + random() * 0.57
+    // The western cleft sheds a strip into the lee of the rock. It loses
+    // most of its forward momentum and can sink among the polyps.
+    if (x === -2.04 && p.level > 1.15) {
+      const f = feed(p, -3.32 + dx * 0.68, -2.68, 'wash')
+      if (f) f.push = 0.22 + f.push * 0.12
+    } else feed(p, x + dx, z, 'wash')
   }
 }
 

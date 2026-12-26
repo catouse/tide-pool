@@ -133,7 +133,7 @@ export function createAnimals(pool, mat) {
   const slope = new Quaternion(),
     turn = new Quaternion()
   const colonies = [0, 1, 2].map((kind) => new Instances(polyp(kind), mat.anemone, pool.anemones.length))
-  const normals = pool.anemones.map((a) => tiltAt(a.x, a.z, a.r * 0.32))
+  const normals = pool.anemones.map((a) => new Quaternion().setFromUnitVectors(up, normal.copy(a.axis)))
   root.add(fish, scraps, ...colonies)
   function update(p) {
     scraps.count = 0

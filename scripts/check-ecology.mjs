@@ -38,6 +38,19 @@ function check(seed, interact) {
     if (p.crabs.length !== 3 || p.fish.length !== 8 || p.anemones.length !== 12) fail('population')
     if (p.shells.length !== start + received + p.arrivals || p.shells.length > MAX_SHELLS) fail('shell balance')
     if (p.shells.filter((s) => s.washedIn).length !== p.arrivals) fail('lost arrival')
+    const { supplied, lost, crab, fish, anemone } = p.meals
+    let remaining = 0
+    for (const f of p.food) {
+      if (f.bites < 0 || f.bites > 3 || !Number.isInteger(f.bites)) fail('invalid portion', f)
+      if (!f.bites && !f.heldBy) continue
+      position(f)
+      remaining += f.bites
+      if (f.heldBy) {
+        const eater = byId(p, f.heldBy) ?? p.anemones.find((a) => a.id === f.heldBy)
+        if (!f.bites || eater?.meal !== f.id) fail('lost food holder', f)
+      }
+    }
+    if (remaining + lost + crab + fish + anemone !== supplied) fail('food balance')
     for (const a of p.anemones) {
       if (!(a.open >= 0 && a.open <= 1)) fail('anemone response', a)
     }
@@ -90,6 +103,7 @@ function check(seed, interact) {
     arrivals: p.arrivals,
     shells: p.shells.length,
     swaps: p.crabs.map((c) => c.swaps).join('/'),
+    bites: [p.meals.crab, p.meals.fish, p.meals.anemone].join('/'),
     longestStop: longestStop.toFixed(1) + ' s',
   }
 }

@@ -37,7 +37,9 @@ const vertex = /* glsl */ `
     #endif
     #ifdef ANEMONE
       float open = length(instanceMatrix[1].xyz) / length(instanceMatrix[0].xyz);
-      p.xz *= (1. - uv.y * .76 * (1.-open));
+      float curl = smoothstep(.55,1.14,uv.y) * (1.-open);
+      p.xz *= (1. - uv.y * .76 * (1.-open) - .29 * curl * open);
+      p.y += .15 * curl * (1. - smoothstep(.84,1.14,uv.y));
     #endif
     vec3 n = normal;
     C = color;

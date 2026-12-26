@@ -5,6 +5,7 @@ import { offerings, assess, load, unwieldy } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
+import { polyp, pulse } from './anemone.js'
 import { driftFood, dropMeal, feed, feedingReach, gather, washFood, withinReach, wrack } from './food.js'
 
 export const STEP = 1 / 60
@@ -91,10 +92,7 @@ export function createPool(seed = 27) {
     ...wrack(),
     fish: [],
   }
-  pool.anemones = anemones.map(([x, z, r, kind], i) => {
-    const y = surface(x, z)
-    return { id: 'anemone-' + i, x, z, y, r, kind, open: smooth(0.02, 0.19, pool.level - y), retreat: 0 }
-  })
+  pool.anemones = anemones.map((site, i) => polyp(site, i, pool.level))
   for (const [x, z, yaw, size, scale, kind] of walkers) {
     const id = 'crab-' + (pool.crabs.length + 1)
     const shell = addShell(pool, x, z, yaw, scale, kind, id)
@@ -1092,12 +1090,7 @@ export function step(p) {
   p.time = ++p.tick * STEP
   environment(p)
   driftFood(p, STEP)
-  for (const a of p.anemones) {
-    if (p.breaker && currentAt(p, a.x, a.z, drift).crest > 0.7) a.retreat = 0.9
-    a.retreat = Math.max(0, a.retreat - STEP)
-    const extended = a.retreat ? 0 : smooth(0.017, 0.18, p.level - a.y)
-    a.open += (extended - a.open) * (extended > a.open ? 0.013 : 0.117)
-  }
+  for (const a of p.anemones) pulse(p, a, STEP)
   for (const c of p.crabs) updateCrab(p, c)
   looseShells(p)
   // Allow a short swimming distance to reach the gully during a rapid ebb.

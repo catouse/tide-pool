@@ -79,11 +79,54 @@ test('a splash or an offered shell interrupts feeding without losing the unconsu
   }
 })
 
+test('a drifting strip reaches open tentacles, folds into the mouth and is digested before reopening', () => {
+  const p = createPool(27)
+  let a
+  while (!a && p.tick < 3600) {
+    step(p)
+    a = p.anemones.find((o) => o.meal)
+  }
+  assert.ok(a)
+  const f = p.food.find((o) => o.id === a.meal)
+  const gap = () => Math.hypot(f.x - a.x, f.y - a.y, f.z - a.z)
+  const reach = gap(),
+    portions = f.bites
+  assert.ok(a.open > 0.64 && reach < 1.58 * a.r)
+  advanceSteps(p, 68)
+  assert.equal(f.heldBy, a.id)
+  assert.ok(a.open < 0.5 && gap() < reach * 0.6)
+  assert.equal(f.bites, portions)
+  advanceSteps(p, 68)
+  assert.equal(p.meals.anemone, portions)
+  assert.equal(f.bites, 0)
+  assert.equal(a.meal, null)
+  advanceSteps(p, 300)
+  assert.ok(a.open > 0.97)
+  balance(p)
+})
+
+test('a startled anemone drops its catch, and retracted tentacles cannot reach for it', () => {
+  const p = createPool(),
+    a = p.anemones[0]
+  const f = act(p, { type: 'feed', x: a.x, z: a.z })
+  f.y = a.y + a.r * 0.86
+  f.buoyancy = 0
+  step(p)
+  assert.equal(f.heldBy, a.id)
+  act(p, { type: 'splash', x: a.x, z: a.z })
+  advanceSteps(p, 30)
+  assert.equal(f.heldBy, null)
+  assert.equal(a.meal, null)
+  assert.ok(a.open < 0.05)
+  assert.equal(p.meals.anemone, 0)
+  balance(p)
+})
+
 test('a wave delivers drifting kelp through the inlet, with bounded, balanced portions', () => {
   const p = createPool()
   act(p, { type: 'wave' })
   advanceSteps(p, 72)
-  const f = p.food.find((item) => item.bites)
+  const f = p.food.find((item) => item.bites && item.z < -3)
   assert.ok(f && f.z < -2.5)
   const z = f.z
   advanceSteps(p, 30)
