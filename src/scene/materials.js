@@ -6,17 +6,24 @@ import { sites, SPAN } from '../sim/grazing.js'
 export const localWater = /* glsl */ `
   uniform vec4 basins[${basins.length}];
   uniform float retained[${basins.length}];
-  float waterAt(vec2 pos, bool film) {
-    if (water < ${highestLip}) {
+  uniform sampler2D shoreMap;
+  uniform bool hasWash;
+  vec4 shoreAt(vec2 pos) {
+    if (!hasWash) return vec4(0.);
+    return texture2D(shoreMap,.5+pos/vec2(${WIDTH / 5},${HEIGHT / 5}));
+  }
+  float waterAt(vec2 pos, bool film, float rise) {
+    float level = water + .5 * rise;
+    if (level < ${highestLip}) {
       for (int i=0; i<${basins.length};i++) {
         vec2 d = (pos-basins[i].xy) * basins[i].zw;
         float r2 = dot(d,d);
         // Moisture wicks beyond the irregular waterline and fades into sand.
-        if (film && r2<1.6) return mix(max(water,retained[i]),water,smoothstep(.65,1.6,r2));
-        if (r2<1.) return max(water,retained[i]);
+        if (film && r2<1.6) return mix(max(level,retained[i]),level,smoothstep(.65,1.6,r2));
+        if (r2<1.) return max(level,retained[i]);
       }
     }
-    return water;
+    return level;
   }
 `
 
@@ -148,21 +155,26 @@ const sand = /* glsl */ `
     n = normalize(n + vec3(bump.x,.0,-bump.y)*1.65);
     // A receding tide leaves a reflective film below the last wash mark.
     float height = P.y + .095*(field(p*.31)-.5) + .036*(field(p*1.34)-.5);
-    float level = waterAt(p,true);
+    vec4 swash = shoreAt(p);
+    float level = waterAt(p,true,swash.r);
     float filmTop = max(damp,level+.03);
-    float wet = 1. - smoothstep(filmTop-.06,filmTop+.084,height);
+    float recent = smoothstep(.06,.94,swash.g * (.79+.42*field(p*.97)+.29*bump.x));
+    float wet = max(recent,1. - smoothstep(filmTop-.06,filmTop+.084,height));
     float shore = smoothstep(level-.063,level+.052,P.y);
-    float film = wet*shore*(1.-smoothstep(.016,.33,height-level));
+    float film = wet*shore*max(recent,1.-smoothstep(.016,.33,height-level));
     // Narrow streaks of coarser grains on the draining side of the bank.
     float wash = dot(p,vec2(.84,-.54))+.153*field(p*.69);
     float furrows=field(vec2(wash*3.14,p.y*.48));
+    float trickle = smoothstep(.54,.82,.46*furrows+.39*field(p*.82+.13*furrows)+.15*mixin+.2*swash.b);
+    film *= 1. + recent * (.25*trickle-.19);
+    base *= 1. - .12*recent*shore*(1.-trickle);
     base *= 1. + wet*shore*.39*(furrows-.5)*smoothstep(.27,.83,mixin+.15);
     base *= mix(vec3(1.05,1.015,.94),vec3(.72,.73,.72),wet*shore);
     n = normalize(mix(n,vec3(0.,1.,0.),film*.56));
     vec3 light = shade(base * base, n, mix(48.,137.,film), .025 + wet*shore*.09 + .44*film, .48+.52*C.r);
     vec3 reflection = reflect(normalize(P-cameraPosition),n);
-    float sheen = .13 + .21*pow(1.-max(0.,reflection.y),2.);
-    light = mix(light, mix(vec3(.24,.44,.68),vec3(.75,.92,1.),day),
+    float sheen = .13 + .21*pow(1.-max(0.,reflection.y),2.) + recent*(.011+.16*trickle);
+    light = mix(light, mix(vec3(.22,.34,.43),vec3(.75,.92,1.),day),
                 film * sheen * (.47+.53*C.r) * smoothstep(-.2,.6,reflection.y));
     gl_FragColor = vec4(light,1.);
   }

@@ -218,13 +218,14 @@ const ocean = /* glsl */ `
     vec2 uv = coord;
     vec3 rgb;
     float dy = max(.03,-ray.y);
-    float level = waterAt(world.xz,false);
-    float still = smoothstep(.0,.064,level-water);
+    vec4 swash = shoreAt(world.xz);
+    float level = waterAt(world.xz,false,swash.r);
+    float still = smoothstep(.0,.064,level-water-.5*swash.r);
     float toWater = max(0., (from.y - level) / dy);
     vec2 hit = from.xz + ray.xz * toWater;
     float wake, crest;
     vec3 wave = swells(hit,still,wake,crest);
-    float surface = level + wave.z * .051;
+    float surface = level + wave.z * .051*(1.-.78*smoothstep(.01,.24,swash.r));
     float sub = surface - world.y;
     vec3 V = -normalize(ray);
     if (sub > 0.) {
@@ -297,6 +298,8 @@ const ocean = /* glsl */ `
         float fringe = 1.-smoothstep(.001,.026+.061*froth,sub);
         float streak = smoothstep(.53,.75,fleck.a+.27*(lace-.5));
         float bubbles = lip*(.16+.24*foam)+fringe*foam*streak*(.55+.21*abs(flow))*(1.-.93*still);
+        float strand = 1.-smoothstep(.003,.023,abs(sub-.043*froth));
+        bubbles += (fringe+.74*strand) * (swash.a + swash.b*.43)*(.39+foam*.61)*(.44+.56*lace);
         bubbles += still*(1.-smoothstep(.0,.012,abs(sub-.007)))*(.17+.28*lace);
         // Bright foam should not read as a luminous seam inside a shell.
         bubbles *= mix(1.,.21+.79*smoothstep(.04,.34,floorColor.g),closeUp);
@@ -342,9 +345,14 @@ export function createOcean(canvas) {
   const shadowMat = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false })
   const currents = new DataTexture(new Uint8Array(WIDTH * HEIGHT * 4), WIDTH, HEIGHT)
   currents.magFilter = currents.minFilter = LinearFilter
+  const shore = new DataTexture(new Uint8Array(WIDTH * HEIGHT * 4), WIDTH, HEIGHT)
+  shore.magFilter = shore.minFilter = LinearFilter
+  shore.needsUpdate = true
   const shared = {
     screenHeight: { value: 1 },
     currentMap: { value: currents },
+    shoreMap: { value: shore },
+    hasWash: { value: false },
     grain: { value: waves() },
     shadowMapSun: { value: shadow.depthTexture },
     shadowPass: { value: false },
@@ -400,7 +408,12 @@ export function createOcean(canvas) {
     if (still || previous !== p.tick) {
       writeCurrent(p, currents.image.data)
       currents.needsUpdate = true
+      if (p.swash) {
+        shore.image.data = p.swash
+        shore.needsUpdate = true
+      }
     }
+    shared.hasWash.value = !!p.swash
     shared.water.value = p.level
     shared.retained.value.set(p.retained)
     shared.damp.value = p.wet

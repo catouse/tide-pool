@@ -3,6 +3,7 @@ import { basins, bed, clearOfRocks, surface, waterAt } from './habitat.js'
 import { ledges, runoff } from './runoff.js'
 import { offerings, assess, cost, load, unwieldy, weather, advantage, inspection } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
+import { swashAt } from './swash.js'
 import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
 import { polyp, pulse } from './anemone.js'
@@ -51,6 +52,7 @@ function addShell(pool, x, z, yaw, size, kind, owner = null) {
   const shell = {
     id: 'shell-' + (pool.shells.length + pool.departures + 1),
     wear: 0,
+    burial: 0,
     born: pool.time,
     x,
     z,
@@ -182,7 +184,7 @@ function release(p, c) {
   if (shell?.claimed === c.id) {
     shell.claimed = null
     shell.pitch = -0.15
-    if (!shell.owner) shell.y = bed(shell.x, shell.z) + shellLift(shell.size)
+    if (!shell.owner) shell.y = bed(shell.x, shell.z) + shellLift(shell.size) - shell.burial * shell.size
   }
   c.target = null
   c.goal = null
@@ -318,7 +320,7 @@ export function act(p, input) {
   let result = true
   if (input.type === 'splash') disturb(p, input.x, input.z)
   else if (input.type === 'feed') result = feed(p, input.x, input.z, input.sunk ? 'bed' : 'float')
-  else if (input.type === 'wave') result = breakWave(p)
+  else if (input.type === 'wave') result = breakWave(p, true)
   else if (input.type === 'stroke') {
     result = stroke(p, input)
     const last = p.ripples.at(-1)
@@ -367,7 +369,8 @@ function environment(p) {
   let remaining = 0
   for (const mark of p.tracks) {
     const wash = smooth(-0.015, 0.064, waterAt(p, mark.x, mark.z) - mark.y)
-    mark.life -= STEP * (0.072 + wash * (0.53 + Math.min(2, Math.abs(p.surge) * 230)))
+    const foam = p.breaker ? swashAt(p, mark.x, mark.z, 3) : 0
+    mark.life -= STEP * (0.072 + wash * (0.53 + 0.88 * foam + Math.min(2, Math.abs(p.surge) * 230)))
     if (mark.life > 0) p.tracks[remaining++] = mark
   }
   p.tracks.length = remaining
@@ -421,7 +424,8 @@ function roll(p, s, dx, dz) {
   // the obstacle shared by all fish stable well below the contact tolerance.
   s.x = Math.round((s.x + dx) * 1e10) / 1e10
   s.z = Math.round((s.z + dz) * 1e10) / 1e10
-  s.y = bed(s.x, s.z) + shellLift(s.size)
+  s.burial = Math.max(0, s.burial - Math.hypot(dx, dz) * 0.36)
+  s.y = bed(s.x, s.z) + shellLift(s.size) - s.burial * s.size
   scrape(p, s, dx, dz)
   s.yaw += (dx * Math.cos(s.yaw) - dz * Math.sin(s.yaw)) / (0.44 * s.size)
 }
@@ -574,7 +578,15 @@ function looseShells(p) {
       rideCrest(p, s)
       continue
     }
-    const depth = (waterAt(p, s.x, s.z) - s.y) / s.size + 0.32
+    const depth = (waterAt(p, s.x, s.z) - s.y) / s.size + 0.32 - s.burial
+    // The crest scours the lip. Slow backwash lets stirred grains settle
+    // around the lower whorl until a claw or the next wave frees it.
+    if (s.burial || (p.breaker && depth > 0 && depth < 0.95)) {
+      const back = swashAt(p, s.x, s.z, 2)
+      const front = swashAt(p, s.x, s.z, 3)
+      s.burial = clamp(s.burial + STEP * (s.claimed ? -0.32 : 0.31 * back - 0.46 * front), 0, 0.14)
+      s.y = bed(s.x, s.z) + shellLift(s.size) - s.burial * s.size
+    }
     if (depth > 0.01 && depth < 1.8) {
       currentAt(p, s.x, s.z, drift)
       const motion = Math.hypot(drift.x, drift.z)
@@ -582,7 +594,7 @@ function looseShells(p) {
       // on the deep bed only moves under a passing breaker or a hand sweep.
       const wash = smooth(0.085, 0.35, depth) * (1 - smooth(0.39, 0.72, depth))
       const pulse = smooth(0.14, 0.74, motion) * smooth(0.01, 0.26, depth)
-      const drag = (STEP * (wash * 0.19 + pulse * 0.36)) / Math.max(0.5, s.size)
+      const drag = (STEP * (wash * 0.19 + pulse * 0.36) * (1 - 2.7 * s.burial)) / Math.max(0.5, s.size)
       if (drag) roll(p, s, drift.x * drag, drift.z * drag)
     }
     for (const c of p.crabs) {
@@ -1092,9 +1104,10 @@ function updateCrab(p, c) {
         hesitate * 0.14
       // Lever the lip off the sand before turning over the shell.
       const lift = Math.sin(Math.PI * smooth(0.15, 0.94, progress)) * (1 - 0.46 * hesitate)
+      target.burial = Math.max(0, target.burial - STEP * 0.32)
       target.y =
         bed(target.x, target.z) +
-        shellLift(target.size) +
+        shellLift(target.size) - target.burial * target.size +
         (0.067 * c.size * lift) / Math.max(1, load(c, target))
       target.pitch = -0.15 + 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU) + 0.11 * hesitate
       if (progress >= 1) {

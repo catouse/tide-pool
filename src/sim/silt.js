@@ -32,7 +32,9 @@ export function settle(p, dt) {
   if (p.breaker && p.tick % 7 === 0) {
     const x = Math.sin(p.tick * 2.4) * 2.65
     const z = waveFront(p, x)
-    const depth = p.level - bed(x, z)
+    const depth = waterAt(p, x, z) - bed(x, z)
     if (z > -2.8 && z < 2.65 && depth < 1.3) scour(p, x, z, 0.7)
+    const trail = z - 1.72
+    if (trail > -2.8 && trail < 2.65 && bed(x, trail) > p.level) scour(p, x, trail, 0.47)
   }
 }

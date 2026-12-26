@@ -5,6 +5,56 @@ import { currentAt, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
 import { distance } from '../src/sim/math.js'
 import { basins, bed, surface, waterAt } from '../src/sim/habitat.js'
 import { MAX_PLUMES } from '../src/sim/silt.js'
+import { swashAt } from '../src/sim/swash.js'
+
+test('low tide runup crosses the lowest sill, then drains in streaks without lifting the entire tide', () => {
+  const p = advanceSteps(createPool(), 6670)
+  const still = advanceSteps(createPool(), 6670)
+  const b = basins[2]
+  const x = -1.3,
+    z = 0.75
+  assert.ok(waterAt(p, x, z) < bed(x, z))
+  assert.ok(act(p, { type: 'wave' }))
+  advanceSteps(p, 198)
+  assert.ok(waterAt(p, x, z) > bed(x, z) + 0.1)
+  assert.ok(waterAt(p, b.x, b.z) > b.lip)
+  assert.ok(currentAt(p, x, z).z > 0.45)
+  assert.ok(p.silt.some((a) => a.y > p.level))
+  advanceSteps(p, 36)
+  assert.ok(currentAt(p, x, z).z < -0.12)
+  advanceSteps(p, 255)
+  advanceSteps(still, 489)
+  assert.equal(p.level, still.level)
+  assert.equal(waterAt(p, x, z), still.level)
+  assert.ok(swashAt(p, x, z, 1) > 0.66)
+  assert.equal(swashAt(p, 0.9, 1.9, 1), 0)
+  assert.ok(p.retained[2] > still.retained[2] + 0.009 && p.retained[2] <= b.lip)
+  assert.deepEqual(p.retained.slice(0, 2), still.retained.slice(0, 2))
+  advanceSteps(p, 860)
+  assert.equal(p.swash, null)
+})
+
+test('a crest frees a buried lip, redeposits sand and erases only the low half of a trail', () => {
+  const p = advanceSteps(createPool(), 6670)
+  act(p, { type: 'wave' })
+  advanceSteps(p, 144)
+  const shell = p.shells[4]
+  shell.burial = 0.13
+  shell.y -= shell.burial * shell.size
+  const marks = [
+    [-1.3, 0.75],
+    [-0.9, 0.92],
+    [-0.1, 0.2],
+    [0.88, 0.9],
+  ].map(([x, z]) => ({ x, z, y: bed(x, z), size: 1, life: 1, time: p.time }))
+  p.tracks.push(...marks)
+  advanceSteps(p, 48)
+  assert.equal(shell.burial, 0)
+  advanceSteps(p, 60)
+  assert.ok(shell.burial > 0.01 && shell.y > bed(shell.x, shell.z))
+  assert.deepEqual(marks.map((m) => p.tracks.includes(m)), [false, false, true, true])
+  assert.ok(marks[0].life <= 0 && marks[2].life < marks[3].life)
+})
 
 test('a chosen shell drifts until contact, then a directed wash cannot pull it through the claws', () => {
   const p = advanceSteps(createPool(), 130),

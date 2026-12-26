@@ -1,5 +1,6 @@
 import { basins, rocks, rockRadius, surface } from './habitat.js'
 import { smooth } from './math.js'
+import { swashAt } from './swash.js'
 
 // Seepage follows the edge of a rock. The low face of each ledge hangs over
 // the gully, so a bead can detach even when the sand around it is exposed.
@@ -21,9 +22,11 @@ export const ledges = [
 
 export function runoff(p, dt, ripple) {
   for (let i = 0; i < basins.length; i++) {
-    const lip = basins[i].lip
+    const { x, z, d, lip } = basins[i]
+    const inlet = p.breaker ? p.level + swashAt(p, x, z - d * 0.86) : p.level
     // Flood to the spill height, then drain slowly through the sand.
-    p.retained[i] = Math.min(lip, Math.max(p.level, p.retained[i] - dt * (0.00028 + p.day * 0.00047)))
+    const refill = Math.max(0, inlet - lip) * dt * 1.8
+    p.retained[i] = Math.min(lip, Math.max(p.level, p.retained[i] + refill - dt * (0.00028 + p.day * 0.00047)))
   }
   for (let i = 0; i < ledges.length; i++) {
     const a = ledges[i]

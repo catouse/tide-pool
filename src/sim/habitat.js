@@ -1,4 +1,5 @@
 import { mix, noise, randomStream, smooth, TAU } from './math.js'
+import { swashAt } from './swash.js'
 
 // Sand hollows and their lowest lip. Local coordinates also delimit the
 // retained water in the renderer and the pointer hit test.
@@ -12,12 +13,13 @@ const radius2 = (b, x, z) => ((x - b.x) / b.w) ** 2 + ((z - b.z) / b.d) ** 2
 export const highestLip = Math.max(...basins.map((b) => b.lip))
 
 export function waterAt(p, x, z) {
-  if (p.level < highestLip) {
+  const level = p.breaker ? p.level + swashAt(p, x, z) : p.level
+  if (level < highestLip) {
     for (let i = 0; i < basins.length; i++) {
-      if (p.retained[i] > p.level && radius2(basins[i], x, z) < 1) return p.retained[i]
+      if (p.retained[i] > level && radius2(basins[i], x, z) < 1) return p.retained[i]
     }
   }
-  return p.level
+  return level
 }
 
 // One world unit is 10 cm. The gully to the north-west holds water at low tide.

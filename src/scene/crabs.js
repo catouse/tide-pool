@@ -38,7 +38,7 @@ const cuticle = /* glsl */ `
       base *= .76+.28*smoothstep(.025,.12,min(UV.y,1.-UV.y));
       base = mix(base,vec3(.94,.63,.29),smoothstep(1.05,1.46,length(local.xz)));
     #endif
-    float film = 1.-smoothstep(-.01,.31,P.y-max(damp,waterAt(P.xz,true)));
+    float film = 1.-smoothstep(-.01,.31,P.y-max(damp,waterAt(P.xz,true,shoreAt(P.xz).r)));
     float rim = pow(1.-max(0.,dot(n,view)),2.6);
     float spec = (.16+.32*film)*(.77+.43*tiny.g)+.14*rim;
     vec3 lit = shade(base*vec3(1.17,1.04,.93),n,mix(62.,142.,film),spec,1.);

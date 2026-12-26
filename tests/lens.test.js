@@ -145,8 +145,8 @@ test('a trial and a return keep the two shells on opposite sides of the shot', (
 })
 
 test('a distant discovery eases out of a portrait close-up before the crab reaches the shell', () => {
-  // The new inspection times move this discovery to step 26539.
-  const p = advanceSteps(createPool(21), 26530)
+  // Follow the third leg of the relay from the shallows to the old home.
+  const p = advanceSteps(createPool(27), 7110)
   const c = p.crabs[2]
   const lens = new Lens(p, canvas(390, 844), cover)
   lens.select(c.id)
@@ -155,7 +155,7 @@ test('a distant discovery eases out of a portrait close-up before the crab reach
   const close = lens.radius
   let widest = close
   const point = new Vector3()
-  for (let i = 0; i < 720; i++) {
+  for (let i = 0; i < 1200; i++) {
     step(p)
     const radius = lens.radius
     lens.update(STEP)

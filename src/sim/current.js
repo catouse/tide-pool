@@ -1,11 +1,11 @@
 import { bed, surface, waterAt } from './habitat.js'
 import { clamp, smooth } from './math.js'
+import { WIDTH, HEIGHT, swashAt, traceShore, updateSwash } from './swash.js'
 
 // A coarse, fixed map of the channels. Each cell stores the flood direction
 // along the bed slope, local shelter from the rock faces and ground height.
 // Velocity is evaluated at simulation time, independently of rendering.
-export const WIDTH = 56,
-  HEIGHT = 44
+export { WIDTH, HEIGHT }
 const travel = 2.22,
   normalZ = 0.91
 export const WAVE_SPEED = travel / normalZ
@@ -24,14 +24,15 @@ for (let j = 0; j < HEIGHT; j++)
     dz -= nz * k
     cells.push({ x, z, h, dx, dz })
   }
+traceShore(cells, travel, normalZ)
 
 export function makeCurrent(seed) {
-  return { strokes: [], breaker: null, nextBreak: 28 + (seed % 19), waves: 0 }
+  return { strokes: [], breaker: null, swash: null, nextBreak: 28 + (seed % 19), waves: 0 }
 }
 
-export function breakWave(p) {
+export function breakWave(p, strong = false) {
   if (p.breaker) return false
-  p.breaker = { start: p.time }
+  p.breaker = { start: p.time, height: strong ? 0.44 : 0.25 }
   p.waves++
   p.nextBreak = p.time + 56 + ((p.seed * 17 + p.waves * 29) % 42)
   return true
@@ -43,6 +44,7 @@ export function updateCurrent(p) {
   // cross the shelf against a weak ebb. Waiting solely for a rising tide
   // makes every later wave break at the same depth on the next flood.
   if (!p.breaker && p.time >= p.nextBreak && p.level > 0.4 && (p.trend > 0 || p.level > 1.4)) breakWave(p)
+  updateSwash(p, cells)
   while (p.strokes.length && p.time - p.strokes[0].time > 1.65) p.strokes.shift()
 }
 
@@ -66,12 +68,18 @@ function sample(p, cell, x, z, out) {
   // recedes more slowly. Opposing wash is weaker than the leading edge.
   let crest = 0,
     back = 0
-  if (p.breaker && level === p.level) {
+  const shore = level > p.level && p.breaker && p.level + swashAt(p, x, z) >= level
+  const isolated = level > p.level && !shore
+  if (p.breaker && !isolated) {
     const d = (z - waveFront(p, x)) * normalZ
     crest = 1 - smooth(0.03, 1.15, Math.abs(d))
     back = 1 - smooth(0, 2.55, Math.abs(d + 2.38))
+    if (shore) {
+      crest = Math.max(crest, swashAt(p, x, z, 3))
+      back += 1.76 * swashAt(p, x, z, 2)
+    }
   }
-  const running = level > p.level ? 0 : clamp((p.surge || 0) * 60, -0.5, 0.5)
+  const running = isolated ? 0 : clamp((p.surge || 0) * 60, -0.5, 0.5)
   const speed = running * 2.7 + crest * 1.14 - back * 0.31
   let u = cell.dx * speed,
     v = cell.dz * speed
