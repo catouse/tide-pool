@@ -15,7 +15,7 @@ function check(seed, interact) {
   const moved = p.crabs.map((c) => ({ x: c.x, z: c.z, time: 0 }))
   function fail(what, obj) {
     throw new Error(
-      `seed=${seed} step=${p.tick} ${what} ${obj?.id ?? ''} (shells ${p.shells.length}/${start + received})`,
+      `seed=${seed} step=${p.tick} ${what} ${obj?.id ?? ''} (shells ${p.shells.length}/${start + received + p.arrivals})`,
     )
   }
   function position(o) {
@@ -36,7 +36,8 @@ function check(seed, interact) {
     step(p)
     if (!(p.level >= LOW && p.level <= HIGH && p.wet >= p.level)) fail('water level')
     if (p.crabs.length !== 3 || p.fish.length !== 8 || p.anemones.length !== 12) fail('population')
-    if (p.shells.length !== start + received || p.shells.length > MAX_SHELLS) fail('shell balance')
+    if (p.shells.length !== start + received + p.arrivals || p.shells.length > MAX_SHELLS) fail('shell balance')
+    if (p.shells.filter((s) => s.washedIn).length !== p.arrivals) fail('lost arrival')
     for (const a of p.anemones) {
       if (!(a.open >= 0 && a.open <= 1)) fail('anemone response', a)
     }
@@ -86,6 +87,7 @@ function check(seed, interact) {
     mode: interact ? 'interactive' : 'natural',
     ticks,
     received,
+    arrivals: p.arrivals,
     shells: p.shells.length,
     swaps: p.crabs.map((c) => c.swaps).join('/'),
     longestStop: longestStop.toFixed(1) + ' s',

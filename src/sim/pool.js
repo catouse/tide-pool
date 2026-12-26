@@ -75,6 +75,8 @@ export function createPool(seed = 27) {
     trend: 1,
     change: null,
     shells: [],
+    arrivals: 0,
+    nextArrival: PERIOD * 0.8,
     crabs: [],
     ripples: [],
     retained: basins.map((b) => b.lip),
@@ -254,7 +256,7 @@ function offer(p, c, style) {
     return false
   if (p.shells.some((s) => s.falling && s.offeredTo === c.id)) return false
   if (style && !Object.hasOwn(offerings, style)) return false
-  const count = p.shells.length - 6
+  const count = p.shells.length - 6 - p.arrivals
   const type = offerings[style] ?? offerings[['roomy', 'light', 'heavy', 'chipped'][count % 4]]
   const newSize = c.size * type.scale
   for (let i = 0; i < 32; i++) {
@@ -320,6 +322,10 @@ function environment(p) {
   p.surge = p.level - old
   p.trend = Math.sign(p.level - old)
   updateCurrent(p)
+  if (p.breaker && !p.breaker.passed && p.time - p.breaker.start >= 1.1) {
+    p.breaker.passed = true
+    washIn(p)
+  }
   runoff(p, STEP, ripple)
   settle(p, STEP)
   p.wet = Math.max(p.level + 0.04, p.wet - STEP * 0.014)
@@ -399,9 +405,63 @@ function scrape(p, s, dx, dz) {
 const drift = {}
 const mobile = (p, s) => !s.owner && !s.falling && (!s.claimed || byId(p, s.claimed).state === 'approach')
 
+// A small supply of shells outside the inlet. One crest can lift one shell.
+// It must clear the mouth of the channel before it can be inspected.
+const offshore = [
+  { size: 1.01, spread: 0.13, kind: 0, damage: 0.72 },
+  { size: 0.748, spread: 0.09, kind: 4, damage: 0.18 },
+  { size: 0.589, spread: 0.049, kind: 2, damage: 0.08 },
+]
+function washIn(p) {
+  const type = offshore[p.arrivals]
+  if (!type || p.time < p.nextArrival || p.trend < 0 || p.level < 0.35 || p.shells.length >= MAX_SHELLS) return
+  const rng = randomStream(p.seed + (p.arrivals + 1) * 4903)
+  const size = type.size + type.spread * rng()
+  const mouth = [
+    { x: -1.62, z: -4.1 },
+    { x: -0.21, z: -3.72 },
+  ].find(
+    (pt) =>
+      clearOfRocks(pt.x, pt.z, size * 0.44) && p.shells.every((s) => distance(s, pt) > 0.43 * (s.size + size)),
+  )
+  if (!mouth) return
+  const { x, z } = mouth
+  const s = addShell(p, x, z, (p.time * 1.71) % TAU, size, type.kind)
+  s.chipped = rng() < type.damage
+  s.washedIn = p.time
+  s.rolling = true
+  p.nextArrival = p.time + PERIOD * 0.77
+  p.arrivals++
+  log(p, 'wash', null, s)
+}
+
+function rideCrest(p, s) {
+  const age = p.time - s.washedIn
+  const speed = (1 - smooth(0.42, 3.4, age)) * smooth(0.01, 0.16, p.level - bed(s.x, s.z))
+  const v = currentAt(p, s.x, s.z, drift)
+  // The inlet widens towards the pool. As friction slows the rolling
+  // shell, its orientation deflects it from the centre of the wash.
+  const spread = Math.sin(s.washedIn * 2.1 + p.seed) * smooth(0.24, 1.21, age)
+  const dx = STEP * speed * (0.52 + v.x * 0.41 + spread * 0.87)
+  const dz = STEP * speed * (1.54 + v.z * 0.62)
+  const x = s.x,
+    z = s.z
+  roll(p, s, dx, dz)
+  s.pitch = -0.15 + speed * 0.25 * Math.sin(age * 9)
+  if (speed === 0 || (s.x === x && s.z === z)) {
+    s.rolling = false
+    s.pitch = -0.15
+    scour(p, s.x, s.z, 0.64 * s.size)
+  }
+}
+
 function looseShells(p) {
   for (const s of p.shells) {
     if (!mobile(p, s)) continue
+    if (s.rolling) {
+      rideCrest(p, s)
+      continue
+    }
     const depth = (waterAt(p, s.x, s.z) - s.y) / s.size + 0.32
     if (depth > 0.01 && depth < 1.8) {
       currentAt(p, s.x, s.z, drift)
@@ -485,7 +545,7 @@ function findShell(p, c) {
     watch = null
   const oldFit = Math.abs(byId(p, c.shell).size / c.size - 1.07)
   for (const s of p.shells) {
-    if (s.falling || s.rejected?.includes(c.id) || (c.avoid === s.id && p.time < c.retryAt)) continue
+    if (s.falling || s.rolling || s.rejected?.includes(c.id) || (c.avoid === s.id && p.time < c.retryAt)) continue
     const d = distance(s, c),
       offered = s.offeredTo === c.id
     const ratio = s.size / c.size
@@ -508,9 +568,11 @@ function findShell(p, c) {
         watch = s
       continue
     }
-    if (!offered && (ratio < 0.93 || ratio > 1.24 || fit + 0.055 > oldFit || d > 3.6)) continue
+    const novel = s.washedIn && d < 3.4
+    if (!offered && (ratio < 0.93 || ratio > 1.24 || (!novel && fit + 0.055 > oldFit) || d > 3.6)) continue
     if (p.crabs.some((other) => other !== c && distance(s, other) < turnRadius(p, other) + 0.36 * s.size)) continue
-    if (!clearPath(p, c, s, carryDistance(s.size)) || !clearOfRocks(s.x, s.z, 0.49 * s.size)) continue
+    if (!clearPath(p, c, s, novel ? reach(c, s) : carryDistance(s.size)) || !clearOfRocks(s.x, s.z, 0.49 * s.size))
+      continue
     const value = (offered ? 16 : 10) - fit * 8 - d
     if (value > score) {
       best = s
@@ -529,6 +591,20 @@ function findShell(p, c) {
 
 function chooseGoal(p, c) {
   let best = -Infinity
+  // A crab circling a recently uncovered shell may not yet have a clear
+  // approach. Favour an open vantage point, without reserving the shell.
+  const prospect = p.shells.find(
+    (s) =>
+      s.washedIn &&
+      !s.claimed &&
+      !s.owner &&
+      !s.rolling &&
+      !s.rejected?.includes(c.id) &&
+      Math.abs(s.size / c.size - 1.07) < 0.14 &&
+      distance(c, s) < 4.8,
+  )
+  if (prospect) c.detour = true
+  const exposed = c.y > waterAt(p, c.x, c.z) + 0.11
   for (let i = 0; i < 13; i++) {
     const a = c.yaw + (p.random() - 0.5) * TAU,
       d = (0.48 + p.random() * 1.65) * c.size
@@ -536,10 +612,14 @@ function chooseGoal(p, c) {
     if (!freeSpot(p, pos, c, 0.55 * c.size, c.detour)) continue
     const level = waterAt(p, pos.x, pos.z)
     const depth = level - bed(pos.x, pos.z)
-    const exposed = c.y > waterAt(p, c.x, c.z) + 0.11
     const refuge = level > p.level && depth > 0.035 ? 0.44 : 0
+    const explore = prospect ? (distance(c, prospect) - distance(pos, prospect)) * 1.6 : 0
     const score =
-      refuge - Math.abs(depth - 0.24) * (exposed ? 3.8 : 1.2) + p.random() * 0.57 - Math.abs(pos.x) * 0.08
+      explore +
+      refuge -
+      Math.abs(depth - 0.24) * (exposed ? 3.8 : 1.2) +
+      p.random() * 0.57 -
+      Math.abs(pos.x) * 0.08
     if (score > best) {
       c.goal = pos
       best = score

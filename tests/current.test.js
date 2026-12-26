@@ -128,3 +128,36 @@ test('runoff beads detach from wet rock and strike open water once', () => {
   }
   assert.ok(falling && hits >= 2 && hits < 18)
 })
+
+test('later floods roll new shells through the inlet, allowing refusal and a second choice', () => {
+  const p = createPool(27)
+  const original = p.shells.slice()
+  let first, start, settled, declined, switched
+  for (let i = 0; i < 34560; i++) {
+    step(p)
+    if (!first && p.arrivals) {
+      first = p.shells.at(-1)
+      start = { ...first }
+      assert.ok(p.breaker && first.rolling && first.z < -3.5)
+      assert.ok(first.chipped)
+      assert.ok(p.anemones.every((a) => distance(first, a) > a.r + first.size * 0.32))
+    }
+    if (first?.rolling) {
+      assert.equal(first.claimed, null)
+      assert.equal(first.owner, null)
+    } else if (first && !settled) {
+      settled = true
+      assert.ok(distance(first, start) > 1)
+    }
+    const event = p.events.at(-1)
+    if (event?.tick !== p.tick) continue
+    if (event.type === 'decline' && event.shell === first?.id) declined = true
+    if (event.type === 'swap' && byId(p, event.shell).washedIn && byId(p, event.crab).swaps > 1) switched = true
+  }
+  assert.ok(settled && declined && switched)
+  assert.ok(first.rejected?.length)
+  assert.equal(p.arrivals, 3)
+  assert.equal(p.shells.length, original.length + 3)
+  for (const s of original) assert.equal(byId(p, s.id), s)
+  assert.equal(p.inputs.length, 0)
+})

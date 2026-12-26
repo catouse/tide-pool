@@ -156,7 +156,8 @@ function markup() {
 }
 
 function actionText(pool, c) {
-  if (c.owner !== undefined) return names[c.kind] + ' · 空壳'
+  if (c.owner !== undefined)
+    return names[c.kind] + (c.rolling ? ' · 随浪滚入' : c.chipped ? ' · 壳口有缺损' : ' · 空壳')
   if (pool.shells.some((s) => s.offeredTo === c.id && s.falling)) return '等待空壳落底'
   const s = byId(pool, c.target)
   if (c.returning && c.state !== 'exchange') return '新壳太重，回头检查原壳'
