@@ -145,6 +145,10 @@ test('later floods roll new shells through the inlet, allowing refusal and a sec
     if (first?.rolling) {
       assert.equal(first.claimed, null)
       assert.equal(first.owner, null)
+      for (const fish of p.fish) {
+        const clearance = Math.hypot(fish.y - first.y, distance(fish, first))
+        assert.ok(clearance > 0.43 * first.size, 'fish inside the arriving lip at ' + p.tick)
+      }
     } else if (first && !settled) {
       settled = true
       assert.ok(distance(first, start) > 1)
@@ -160,4 +164,17 @@ test('later floods roll new shells through the inlet, allowing refusal and a sec
   assert.equal(p.shells.length, original.length + 3)
   for (const s of original) assert.equal(byId(p, s.id), s)
   assert.equal(p.inputs.length, 0)
+})
+
+test('a fish blocked by the inlet rock escapes along its face before the shelf drains', () => {
+  const p = createPool(1298)
+  const f = p.fish[4]
+  Object.assign(f, { x: 1.79, z: -1.55, y: 0.4, yaw: 3.55 })
+  act(p, { type: 'tide', phase: 0 })
+  for (let n = 0; n < 350; n++) {
+    step(p)
+    assert.ok(f.y + 0.06 * f.size < p.level)
+    assert.ok(f.y > 0.04 * f.size + surface(f.x, f.z))
+  }
+  assert.ok(f.x < 0.9)
 })

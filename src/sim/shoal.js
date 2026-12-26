@@ -1,0 +1,211 @@
+import { angle, distance, smooth } from './math.js'
+import { bed, clearOfRocks } from './habitat.js'
+import { currentAt } from './current.js'
+const drift = {}
+
+// A fast shell can outrun a minnow. Scatter across its path before it
+// arrives. In deep water fish can instead swim above a resting shell.
+function avoid(p, f, shallows) {
+  let nearest,
+    urgency = 0
+  for (const s of p.shells) {
+    const x = f.x - s.x,
+      z = f.z - s.z
+    if (
+      Math.abs(x) > 2 ||
+      Math.abs(z) > 2 ||
+      s.y < f.y - 0.58 * s.size ||
+      (!s.falling && s.y > f.y + 0.5 * s.size)
+    )
+      continue
+    const room = 0.46 * s.size + 0.19 * f.size
+    const d = Math.sqrt(x * x + z * z)
+    const danger = (1 - smooth(room, room + (s.rolling ? 1.35 : 0.56), d)) * (s.rolling ? 1.2 : 1)
+    if (danger <= urgency || (!s.rolling && !s.falling && shallows > s.y + 0.48 * s.size + 0.17 * f.size)) continue
+    urgency = danger
+    nearest = s
+  }
+  if (!nearest) return
+  const x = f.x - nearest.x,
+    z = f.z - nearest.z
+  let heading = Math.atan2(x, z)
+  if (nearest.rolling) {
+    const across = x * nearest.vz - z * nearest.vx
+    if (z * nearest.vz + x * nearest.vx > 0) {
+      heading = Math.atan2(nearest.vx, nearest.vz) + Math.sign(across) * 1.24
+    }
+    f.fear = Math.max(f.fear, Math.min(1, urgency))
+  }
+  f.yaw = angle(f.yaw, heading, urgency * (nearest.rolling ? 0.39 : 0.19))
+}
+
+function clearance(p, f, x, z) {
+  let room = 1
+  for (const s of p.shells) {
+    const dx = x - s.x,
+      dz = z - s.z
+    if (Math.abs(dx) > 1.2 || Math.abs(dz) > 1.2 || s.y > f.y + 0.56 * s.size) continue
+    if (!s.falling && p.level > s.y + 0.45 * s.size + 0.17 * f.size && f.y > s.y + 0.28 * s.size) continue
+    room = Math.min(room, Math.sqrt(dx * dx + dz * dz) - 0.44 * s.size - 0.16 * f.size)
+  }
+  return room
+}
+
+function clearShells(p, f, shallows) {
+  const room = clearance(p, f, f.x, f.z)
+  if (room < 0) {
+    // Search both sides of a tight gap. A push away from one shell can
+    // otherwise wedge a fish against another, especially in a fast ebb.
+    const d = Math.min(0.038, -room + 0.003)
+    const floor = bed(f.x, f.z)
+    const urgent = 1 - smooth(0.24, 0.41, (shallows - floor) / f.size)
+    let best = room,
+      x = f.x,
+      z = f.z
+    for (let i = 0; i < 10; i++) {
+      const a = f.yaw + (i * Math.PI) / 5
+      const nx = f.x + Math.sin(a) * d,
+        nz = f.z + Math.cos(a) * d
+      const h = bed(nx, nz)
+      if ((p.level < h + 0.31 * f.size && h > floor) || !clearOfRocks(nx, nz, 0.295 * f.size)) continue
+      const score = clearance(p, f, nx, nz) + 5 * urgent * (floor - h)
+      if (score > best) {
+        best = score
+        x = nx
+        z = nz
+      }
+    }
+    f.x = x
+    f.z = z
+  }
+  let above = -Infinity
+  for (const s of p.shells) {
+    const top = s.y + 0.45 * s.size + 0.084 * f.size
+    if (
+      s.falling ||
+      (top + 0.086 * f.size >= p.level && f.y < s.y + 0.28 * s.size) ||
+      Math.abs(f.x - s.x) > 1.25 ||
+      Math.abs(f.z - s.z) > 1.25
+    )
+      continue
+    const r = 0.44 * s.size + 0.16 * f.size
+    const lift = top - 1.12 * s.size * smooth(r, r + 0.37, distance(f, s))
+    above = Math.max(above, Math.min(lift, f.y + 0.026))
+  }
+  return above
+}
+
+// Pick a clear side of the returning flow before the shelf is cut off.
+// A minnow can overtake a rolling shell, but cannot wait behind it.
+function exitBearing(p, f, shallows, home) {
+  let best = -Infinity,
+    heading = home
+  for (const side of [0, -0.52, 0.52, -1.04, 1.04, -1.55, 1.55]) {
+    const a = home + side
+    const x = f.x + Math.sin(a) * 0.51,
+      z = f.z + Math.cos(a) * 0.51
+    if (!clearOfRocks(x, z, 0.295 * f.size)) continue
+    const h = bed(x, z)
+    const clear = Math.min(0.11, clearance(p, f, x, z))
+    const score = 0.21 * Math.cos(side) + clear - 1.56 * Math.max(-0.1, h - shallows + 0.24 * f.size)
+    if (score > best) {
+      best = score
+      heading = a
+    }
+  }
+  return heading
+}
+
+export function swim(p, f, i, shallows, dt) {
+  if (p.breaker || p.strokes.length) {
+    const v = currentAt(p, f.x, f.z, drift)
+    f.fear = Math.max(f.fear, 0.68 * smooth(0.37, 1.1, Math.hypot(v.x, v.z)))
+  }
+  const t = p.time * 0.33,
+    a = t + i * 0.36
+  const ebb = 1 - smooth(0.19, 0.75, shallows)
+  const x = -1.1 - 0.25 * ebb + (1.3 - 0.37 * ebb) * Math.sin(t) + 0.49 * Math.cos(a * 2.7)
+  const z = -1.96 - 0.34 * ebb + (0.84 - 0.31 * ebb) * Math.cos(t) + 0.28 * Math.sin(a * 3.76)
+  let dx = x - f.x,
+    dz = z - f.z
+  for (const other of p.fish) {
+    if (other === f) continue
+    const d = distance(f, other)
+    if (d < 0.32) {
+      dx += (f.x - other.x) * (0.32 - d) * 36
+      dz += (f.z - other.z) * (0.32 - d) * 36
+    }
+  }
+  const floorAhead = bed(f.x, f.z)
+  const escape = 1 - smooth(0.27, 0.51, shallows - floorAhead)
+  const retreat = escape * smooth(0.01, 0.28, p.level - shallows) * (1 - smooth(0.14, 0.36, shallows - floorAhead))
+  const speed =
+    (0.36 + 0.19 * p.day + f.fear * 1.1 + escape * 0.55 + 1.43 * retreat) * (0.84 + 0.16 * Math.sin(2.3 * a))
+  f.fear = Math.max(0, f.fear - dt * 0.85)
+  f.beat += dt * speed * 18
+  f.yaw = angle(f.yaw, Math.atan2(dx, dz), dt * 2.8 * (1 - f.fear))
+  if (escape) {
+    const home = Math.atan2(-1.3 - f.x, -2.54 - f.z)
+    const heading = retreat > 0.04 ? exitBearing(p, f, shallows, home) : home
+    f.yaw = angle(f.yaw, heading, dt * (6.4 * escape + 8 * retreat))
+  }
+  if (escape < 0.72 || (p.breaker && p.shells.some((s) => s.rolling))) avoid(p, f, shallows)
+  const nx = f.x + Math.sin(f.yaw) * dt * speed,
+    nz = f.z + Math.cos(f.yaw) * dt * speed
+  const bottom = bed(nx, nz)
+  // During a fast drawdown the destination depth is a forecast. A minnow
+  // already retreating can still cross a low ridge before the water leaves.
+  const room = escape ? p.level : shallows
+  if (clearOfRocks(nx, nz, 0.295 * f.size) && (bottom + 0.285 * f.size < room || bottom < bed(f.x, f.z))) {
+    f.x = nx
+    f.z = nz
+  } else {
+    const home = Math.atan2(-1.3 - f.x, -2.54 - f.z)
+    let heading = home
+    if (escape) {
+      // A straight bearing to the gully can run into a shallow sand ridge.
+      // Steer round it by looking a body length ahead on both flanks.
+      let deepest = Infinity
+      for (const side of [0, -0.66, 0.66, -1.28, 1.28]) {
+        const a = home + side
+        const x = f.x + 0.33 * Math.sin(a),
+          z = f.z + 0.33 * Math.cos(a)
+        const depth = bed(x, z)
+        if (depth < deepest && clearOfRocks(x, z, 0.295 * f.size)) {
+          deepest = depth
+          heading = a
+        }
+      }
+    }
+    // Slide parallel to a blocking rock face. Turning in place can keep
+    // sending the nose into the same convex ledge until it is high and dry.
+    let slid = false
+    for (const side of [0, -0.52, 0.52, -1.05, 1.05, -1.57, 1.57]) {
+      const a = heading + side
+      const x = f.x + Math.sin(a) * dt * speed,
+        z = f.z + Math.cos(a) * dt * speed
+      if (!clearOfRocks(x, z, 0.295 * f.size)) continue
+      const y = bed(x, z)
+      if (y + 0.24 * f.size > p.level && y > bed(f.x, f.z)) continue
+      f.x = x
+      f.z = z
+      f.yaw = angle(f.yaw, a, 0.34)
+      slid = true
+      break
+    }
+    if (!slid) f.yaw = angle(f.yaw, heading, 0.24)
+  }
+  const above = clearShells(p, f, shallows)
+  const floor = bed(f.x, f.z)
+  const sx = Math.sin(f.yaw) * f.size,
+    sz = Math.cos(f.yaw) * f.size
+  // Include the lateral stroke of the tail, as in the shoal vertex shader.
+  const beat = 0.064 * Math.sin(f.beat - 0.22 * 11.8)
+  const tail = bed(f.x - 0.22 * sx + beat * sz, f.z - 0.22 * sz - beat * sx)
+  const head = bed(f.x + 0.16 * sx, f.z + 0.16 * sz)
+  const depth = (p.level - floor) * (0.4 + 0.16 * Math.sin(i + t))
+  f.y = Math.max(
+    Math.min(p.level - 0.068 * f.size, Math.max(floor + depth, above, f.y - 0.029)),
+    Math.max(tail, head, floor) + 0.065 * f.size,
+  )
+}

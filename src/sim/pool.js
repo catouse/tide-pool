@@ -4,6 +4,7 @@ import { ledges, runoff } from './runoff.js'
 import { offerings, assess, load, unwieldy } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { scour, settle } from './silt.js'
+import { swim } from './shoal.js'
 
 export const STEP = 1 / 60
 export const PERIOD = 144
@@ -447,6 +448,8 @@ function rideCrest(p, s) {
   const x = s.x,
     z = s.z
   roll(p, s, dx, dz)
+  s.vx = (s.x - x) / STEP
+  s.vz = (s.z - z) / STEP
   s.pitch = -0.15 + speed * 0.25 * Math.sin(age * 9)
   if (speed === 0 || (s.x === x && s.z === z)) {
     s.rolling = false
@@ -996,67 +999,6 @@ function feet(pool, c, travelled, shell, target) {
   }
 }
 
-function swim(p, f, i, shallows) {
-  if (p.breaker || p.strokes.length) {
-    const v = currentAt(p, f.x, f.z, drift)
-    f.fear = Math.max(f.fear, 0.68 * smooth(0.37, 1.1, Math.hypot(v.x, v.z)))
-  }
-  const t = p.time * 0.33,
-    a = t + i * 0.36
-  const ebb = 1 - smooth(0.19, 0.75, shallows)
-  const x = -1.1 - 0.25 * ebb + (1.3 - 0.37 * ebb) * Math.sin(t) + 0.49 * Math.cos(a * 2.7)
-  const z = -1.96 - 0.34 * ebb + (0.84 - 0.31 * ebb) * Math.cos(t) + 0.28 * Math.sin(a * 3.76)
-  let dx = x - f.x,
-    dz = z - f.z
-  for (const other of p.fish) {
-    if (other === f) continue
-    const d = distance(f, other)
-    if (d < 0.32) {
-      dx += (f.x - other.x) * (0.32 - d) * 36
-      dz += (f.z - other.z) * (0.32 - d) * 36
-    }
-  }
-  const escape = 1 - smooth(0.27, 0.51, shallows - bed(f.x, f.z))
-  const speed = (0.36 + 0.19 * p.day + f.fear * 1.1 + escape * 0.55) * (0.84 + 0.16 * Math.sin(2.3 * a))
-  f.fear = Math.max(0, f.fear - STEP * 0.85)
-  f.beat += STEP * speed * 18
-  f.yaw = angle(f.yaw, Math.atan2(dx, dz), STEP * 2.8 * (1 - f.fear))
-  if (escape) f.yaw = angle(f.yaw, Math.atan2(-1.3 - f.x, -2.54 - f.z), STEP * 6.4 * escape)
-  const nx = f.x + Math.sin(f.yaw) * STEP * speed,
-    nz = f.z + Math.cos(f.yaw) * STEP * speed
-  const bottom = bed(nx, nz)
-  if (clearOfRocks(nx, nz, 0.295 * f.size) && (bottom + 0.285 * f.size < shallows || bottom < bed(f.x, f.z))) {
-    f.x = nx
-    f.z = nz
-  } else {
-    const home = Math.atan2(-1.3 - f.x, -2.54 - f.z)
-    let heading = home
-    if (escape) {
-      // A straight bearing to the gully can run into a shallow sand ridge.
-      // Steer round it by looking a body length ahead on both flanks.
-      let deepest = Infinity
-      for (const side of [0, -0.66, 0.66, -1.28, 1.28]) {
-        const a = home + side
-        const x = f.x + 0.33 * Math.sin(a),
-          z = f.z + 0.33 * Math.cos(a)
-        const depth = bed(x, z)
-        if (depth < deepest && clearOfRocks(x, z, 0.295 * f.size)) {
-          deepest = depth
-          heading = a
-        }
-      }
-    }
-    f.yaw = angle(f.yaw, heading, 0.24)
-  }
-  const floor = bed(f.x, f.z)
-  const sx = Math.sin(f.yaw) * f.size,
-    sz = Math.cos(f.yaw) * f.size
-  const tail = bed(f.x - 0.22 * sx, f.z - 0.22 * sz)
-  const head = bed(f.x + 0.16 * sx, f.z + 0.16 * sz)
-  const depth = (p.level - floor) * (0.4 + 0.16 * Math.sin(i + t))
-  f.y = Math.max(floor + depth, Math.max(tail, head, floor) + 0.077 * f.size)
-}
-
 export function step(p) {
   p.time = ++p.tick * STEP
   environment(p)
@@ -1071,9 +1013,9 @@ export function step(p) {
   // Allow a short swimming distance to reach the gully during a rapid ebb.
   const d = p.change
   const shallows = d
-    ? Math.min(p.level, tideHeight(d.start + d.span * smooth(0, d.duration, d.age + 1.6)))
+    ? Math.min(p.level, tideHeight(d.start + d.span * smooth(0, d.duration, d.age + 2.3)))
     : p.level
-  for (let i = 0; i < p.fish.length; i++) swim(p, p.fish[i], i, shallows)
+  for (let i = 0; i < p.fish.length; i++) swim(p, p.fish[i], i, shallows, STEP)
   return p
 }
 
