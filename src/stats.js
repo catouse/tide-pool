@@ -1,5 +1,5 @@
 // On-demand readout for repeatable checks on the production build.
-export function meter(canvas, pool, renderer) {
+export function meter(canvas, player, renderer) {
   const el = document.createElement('output')
   el.style.cssText =
     'position:fixed;top:88px;left:20px;pointer-events:none;z-index:10;padding:7px 10px;color:white;background:#071d21cc;border-radius:6px;font:12px/1.5 monospace;white-space:pre'
@@ -26,7 +26,7 @@ export function meter(canvas, pool, renderer) {
       innerWidth + '×' + innerHeight + ' → ' + canvas.width + '×' + canvas.height,
       'P95 ' + p95(times) + ' ms  CPU ' + p95(costs) + ' ms  n=' + times.length,
       calls + ' draws  ' + Math.round(triangles / 1000) + 'k triangles',
-      'step ' + pool.tick + ' · ' + state,
+      'step ' + player.pool.tick + ' · ' + state,
     ].join('\n')
   }
 }

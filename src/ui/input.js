@@ -1,8 +1,8 @@
 import { clamp } from '../sim/math.js'
 import { act } from '../sim/pool.js'
 
-export function bindInput(pool, lens, ui, player) {
-  const canvas = lens.canvas,
+export function bindInput(player, ui) {
+  const canvas = player.lens.canvas,
     points = new Map()
   let start, drag, pan, dismissed, picked, last, span
   let hoverAt,
@@ -15,8 +15,8 @@ export function bindInput(pool, lens, ui, player) {
       d = Math.max(1, separation(a, b))
     const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
     if (span) {
-      if (!lens.follow) lens.pan((mid.x - last.x) / innerHeight, (last.y - mid.y) / innerHeight)
-      lens.zoom(clamp(Math.log(span / d), -0.22, 0.22), mid.x, mid.y)
+      if (!player.lens.follow) player.lens.pan((mid.x - last.x) / innerHeight, (last.y - mid.y) / innerHeight)
+      player.lens.zoom(clamp(Math.log(span / d), -0.22, 0.22), mid.x, mid.y)
     }
     span = d
     last = mid
@@ -41,7 +41,7 @@ export function bindInput(pool, lens, ui, player) {
     pan = e.button !== 0 || e.shiftKey
     drag = false
     dismissed = ui.close()
-    picked = lens.pick(start.x, start.y, e.pointerType !== 'mouse')
+    picked = player.lens.pick(start.x, start.y, e.pointerType !== 'mouse')
   })
   canvas.addEventListener('pointermove', (e) => {
     const now = point(e)
@@ -55,8 +55,9 @@ export function bindInput(pool, lens, ui, player) {
     drag = true
     const dx = now.x - last.x,
       dy = now.y - last.y
-    if (pan) lens.pan(dx / innerHeight, -dy / innerHeight)
-    else lens.orbit((dx * 3.42) / Math.min(innerWidth, innerHeight), (dy * 2.53) / innerHeight)
+    if (pan && player.replay) return
+    if (pan) player.lens.pan(dx / innerHeight, -dy / innerHeight)
+    else player.lens.orbit((dx * 3.42) / Math.min(innerWidth, innerHeight), (dy * 2.53) / innerHeight)
     last = now
   })
   function finish(e) {
@@ -67,10 +68,11 @@ export function bindInput(pool, lens, ui, player) {
       return
     }
     if (drag || pan || dismissed || e.type !== 'pointerup' || ui.restore()) return
+    if (player.replay) return
     if (picked) ui.select(picked.id)
     else if (!player.paused) {
-      const hit = lens.point(start.x, start.y)
-      act(pool, { type: 'splash', x: hit.x, z: hit.z })
+      const hit = player.lens.point(start.x, start.y)
+      act(player.pool, { type: 'splash', x: hit.x, z: hit.z })
     }
   }
   for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(event, finish)
@@ -83,7 +85,7 @@ export function bindInput(pool, lens, ui, player) {
       clearHover()
       ui.close()
       const units = e.deltaMode === 0 ? 1 : e.deltaMode === 1 ? 16 : innerHeight
-      lens.zoom(clamp(e.deltaY * units * (e.ctrlKey ? 0.009 : 0.00194), -0.48, 0.48), e.clientX, e.clientY)
+      player.lens.zoom(clamp(e.deltaY * units * (e.ctrlKey ? 0.009 : 0.00194), -0.48, 0.48), e.clientX, e.clientY)
     },
     { passive: false },
   )
@@ -119,15 +121,16 @@ export function bindInput(pool, lens, ui, player) {
       e.preventDefault()
       const x = (e.key === 'ArrowLeft') - (e.key === 'ArrowRight')
       const y = (e.key === 'ArrowUp') - (e.key === 'ArrowDown')
-      if (e.shiftKey) lens.pan(x * 0.064, y * 0.064)
-      else lens.orbit(x * 0.112, y * 0.095)
+      if (e.shiftKey && !player.replay) player.lens.pan(x * 0.064, y * 0.064)
+      else player.lens.orbit(x * 0.112, y * 0.095)
     }
   })
   return (now) => {
+    if (player.replay && hoverAt) clearHover()
     if (!hoverAt || now - lastHover < 85) return
     lastHover = now
     const { x, y } = hoverAt,
-      hit = lens.pick(x, y)
+      hit = player.lens.pick(x, y)
     ui.hover(hit, x, y)
     canvas.style.cursor = hit ? 'pointer' : ''
   }

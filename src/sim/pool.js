@@ -8,6 +8,7 @@ export const LOW = 0.045,
 export const INSPECT = 3.6,
   EXCHANGE = 2.45
 export const MAX_SHELLS = 20
+export const MAX_TRACKS = 48
 export const tideHeight = (phase) => mix(LOW, HIGH, 0.5 - 0.5 * Math.cos(phase * TAU))
 export function tideLabel(p) {
   if (p.level < LOW + 0.023) return '低潮'
@@ -72,6 +73,7 @@ export function createPool(seed = 27) {
     shells: [],
     crabs: [],
     ripples: [],
+    tracks: [],
     events: [],
     inputs: [],
     fish: [],
@@ -105,7 +107,7 @@ export function createPool(seed = 27) {
     }
     pool.crabs.push(c)
     carry(c, shell)
-    feet(c, 0, true)
+    feet(pool, c, 0)
   }
   addShell(pool, 1.24, 0.99, -1.04, 1.105, 1)
   addShell(pool, 1.34, -0.94, 0.31, 0.49, 3)
@@ -243,6 +245,9 @@ function offer(p, c) {
     const s = addShell(p, x, z, yaw + Math.PI - 0.85, newSize, (byId(p, c.shell).kind + 1) % 5)
     s.y = Math.max(s.y, p.level) + 1.3
     s.falling = true
+    s.landingYaw = s.yaw
+    s.yaw -= 0.64
+    s.pitch = 0.23
     s.velocity = 0
     s.offeredTo = c.id
     c.goal = null
@@ -288,6 +293,13 @@ function environment(p) {
   p.hour = (9.4 + (p.time * 12) / PERIOD) % 24
   p.day = smooth(5.2, 8, p.hour) * (1 - smooth(16.9, 19.7, p.hour))
   while (p.ripples.length && p.time - p.ripples[0].time > 2.4) p.ripples.shift()
+  let remaining = 0
+  for (const mark of p.tracks) {
+    const wash = smooth(-0.015, 0.064, p.level - mark.y)
+    mark.life -= STEP * (0.072 + wash * (0.53 + Math.min(2, Math.abs(p.surge) * 230)))
+    if (mark.life > 0) p.tracks[remaining++] = mark
+  }
+  p.tracks.length = remaining
   for (const s of p.shells) {
     if (!s.falling) continue
     const before = s.y - shellLift(s.size)
@@ -295,9 +307,13 @@ function environment(p) {
     if (before < p.level) s.velocity *= 0.937
     s.y -= s.velocity * STEP
     if (before > old && s.y - shellLift(s.size) <= p.level) ripple(p, s.x, s.z, 1.2)
-    if (s.y <= bed(s.x, s.z) + shellLift(s.size)) {
+    const ground = bed(s.x, s.z) + shellLift(s.size)
+    const tilt = smooth(0, 1.29, s.y - ground)
+    s.yaw = s.landingYaw - 0.64 * tilt
+    s.pitch = -0.15 + 0.38 * tilt
+    if (s.y <= ground) {
       s.falling = false
-      s.y = bed(s.x, s.z) + shellLift(s.size)
+      s.y = ground
       const c = byId(p, s.offeredTo)
       if (c.state === 'rest') c.wait = 0
       log(p, 'land', c, s)
@@ -496,6 +512,7 @@ function transfer(p, c, current, next) {
   )
   if (t >= 1) {
     current.owner = null
+    c.previousShell = current.id
     next.owner = c.id
     next.offeredTo = null
     c.shell = next.id
@@ -569,7 +586,7 @@ function updateCrab(p, c) {
   c.y = bed(c.x, c.z)
   const travelled = Math.hypot(c.x - wasX, c.z - wasZ) / c.size + 0.31 * Math.abs(delta(wasYaw, c.yaw))
   c.gait += travelled * 15.4
-  feet(c, travelled, false, shell, target)
+  feet(p, c, travelled, shell, target)
   if (c.state !== 'exchange') carry(c, byId(p, c.shell))
 }
 
@@ -590,7 +607,7 @@ function skirt(f, shell, crab) {
   f.z = shell.z + z * scale
 }
 
-function feet(c, travelled, init = false, shell, target) {
+function feet(pool, c, travelled, shell, target) {
   // Stance is anchored in world space. Only a swinging foot can change its support.
   const sn = Math.sin(c.yaw),
     cs = Math.cos(c.yaw)
@@ -602,7 +619,7 @@ function feet(c, travelled, init = false, shell, target) {
       along = (front ? 0.245 : -0.114) * c.size
     const x = c.x + across * cs + along * sn,
       z = c.z - across * sn + along * cs
-    if (init) {
+    if (!c.feet[i]) {
       c.feet.push({ x, z, y: bed(x, z), phase: 0 })
       continue
     }
@@ -637,7 +654,14 @@ function feet(c, travelled, init = false, shell, target) {
       skirt(f, target, c)
     }
     f.y = surface(f.x, f.z) + Math.sin(f.phase * Math.PI) * 0.07 * c.size
-    if (f.phase === 1) f.phase = 0
+    if (f.phase === 1) {
+      f.phase = 0
+      if (c.tuck || f.y > bed(f.x, f.z) + 0.002) continue
+      const marks = pool.tracks
+      if (marks.length === MAX_TRACKS) marks.shift()
+      const yaw = Math.atan2(f.x - f.x0, f.z - f.z0) + side * 0.54
+      marks.push({ x: f.x, y: f.y, z: f.z, yaw, size: c.size, time: pool.time, life: 1 })
+    }
   }
 }
 

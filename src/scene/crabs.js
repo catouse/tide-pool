@@ -1,9 +1,10 @@
-import { Color, Group, SphereGeometry, Vector3 } from 'three'
+import { Color, Group, Matrix4, SphereGeometry, Vector3 } from 'three'
 import { randomStream, TAU, smooth, mix, clamp } from '../sim/math.js'
 import { bed } from '../sim/habitat.js'
 import { EXCHANGE, INSPECT } from '../sim/pool.js'
 import { Instances, Patch } from './geometry.js'
 import { material } from './materials.js'
+import { shellContact } from './shells.js'
 
 const palette = [
   [0xd2370d, 0xf35216, 0x8a210b, 0xff742d, 0xfad998],
@@ -23,9 +24,15 @@ const cuticle = /* glsl */ `
     float spot = smoothstep(.775,.874,field(p*3.72));
     float spot2 = smoothstep(.725,.86,field(p*1.48));
     n = normalize(n+(tiny.rgb-.5)*.26);
-    vec3 base = mix(C,vec3(1.,.73,.45),spot*.62+.16*spot2);
+    vec3 base = mix(C,vec3(1.,.73,.45),spot*.47+.13*spot2);
     base *= .68+.53*tiny.b+.13*tiny.a;
-    gl_FragColor=vec4(shade(base*vec3(1.35,1.14,.96),n,87.,.216,1.),1.);
+    #ifdef USE_INSTANCING
+      float band = abs(UV.y-.23+.039*(tiny.b-.5));
+      float scale = smoothstep(.52,.91,field(p*1.8));
+      base = mix(base,vec3(.97,.54,.23),(.24+.51*scale)*(1.-smoothstep(.02,.076,band)));
+      base *= .76+.28*smoothstep(.025,.12,min(UV.y,1.-UV.y));
+    #endif
+    gl_FragColor=vec4(shade(base*vec3(1.37,1.09,.91),n,101.,.244,1.),1.);
   }
 `
 
@@ -33,7 +40,7 @@ function carapace(mat, skin, colors, rng) {
   const [red, orange, deep, rust, cream] = colors
   const g = new Group(),
     shell = new Patch(),
-    eyes = new Patch(),
+    stalks = [],
     detail = new Patch()
   shell.oval(0, 0.004, -0.012, 0.164, 0.114, 0.197, red, 28, 16)
   shell.oval(0, 0.028, 0.069, 0.151, 0.099, 0.131, orange, 22, 14)
@@ -46,7 +53,8 @@ function carapace(mat, skin, colors, rng) {
       [0.024 * s, 0.12, 0.18, 0.001, cream],
     ])
     // Ringed, independently supported eyestalks and glossy black corneas.
-    shell.tube(
+    const eyes = new Patch()
+    eyes.tube(
       [
         [0.076 * s, 0.042, 0.145, 0.042, red],
         [0.085 * s, 0.073, 0.16, 0.034, orange],
@@ -58,9 +66,14 @@ function carapace(mat, skin, colors, rng) {
       ],
       14,
     )
-    eyes.oval(0.099 * s, 0.19, 0.217, 0.035, 0.038, 0.033, 0x160d0a, 20, 13)
-    eyes.oval(0.098 * s - 0.01, 0.21, 0.242, 0.009, 0.008, 0.007, 0xffefc9, 10, 6)
+    eyes.oval(0.099 * s, 0.19, 0.217, 0.033, 0.036, 0.032, 0x1e130c, 20, 13)
+    eyes.oval(0.098 * s - 0.01, 0.21, 0.242, 0.007, 0.006, 0.005, 0xffefd3, 10, 6)
     eyes.oval(0.098 * s + 0.012, 0.205, 0.247, 0.0035, 0.0035, 0.003, 0xf8faff, 8, 5)
+    const eye = eyes.mesh(mat.gloss)
+    eye.position.set(0.076 * s, 0.042, 0.145)
+    eye.geometry.translate(-eye.position.x, -eye.position.y, -eye.position.z)
+    stalks.push(eye)
+    g.add(eye)
     for (let i = 0; i < 7; i++) {
       const x = s * (0.013 + i * 0.008)
       detail.tube(
@@ -81,28 +94,34 @@ function carapace(mat, skin, colors, rng) {
       detail.oval(x, 0.007 + 0.115 * Math.sin(b), z - 0.011, w, w * 0.7, w, cream, 5, 3)
     }
   }
-  g.add(shell.mesh(skin), eyes.mesh(mat.gloss), detail.mesh(mat.soft))
-  return g
+  g.add(shell.mesh(skin), detail.mesh(mat.soft))
+  return { face: g, stalks }
 }
 
 function abdomen(mat, colors) {
   const [, orange, , rust, cream] = colors
   const patch = new Patch()
-  for (let i = 0; i < 8; i++) {
-    const a = i * 0.305
-    patch.oval(
-      0.042 - 0.057 * Math.cos(a),
-      0.003 + 0.065 * (1 - Math.cos(a)),
-      -0.075 - 0.27 * Math.sin(a),
-      0.119 - i * 0.007,
-      0.092 - i * 0.004,
-      0.096 - i * 0.004,
-      i === 0 ? orange : i === 1 ? rust : cream,
-      14,
-      10,
-      0,
-      0.45 * a,
-    )
+  // The flexible abdomen tapers into an asymmetric hook inside the whorl.
+  const curve = []
+  for (let i = 0; i <= 36; i++) {
+    const t = i / 36, a = 2.25 * t
+    const ridge = Math.sin(Math.PI * 6 * t) ** 2
+    curve.push([
+      -0.018 + 0.097 * (1 - Math.cos(a)),
+      0.012 + 0.083 * (1 - Math.cos(a)),
+      -0.081 - 0.25 * Math.sin(a),
+      (0.106 - 0.044 * t - 0.035 * t ** 4) * (0.955 + 0.045 * ridge),
+      i < 3 ? orange : i < 7 || i > 33 ? rust : cream,
+      0.66 + 0.29 * ridge,
+    ])
+  }
+  patch.tube(curve, 18)
+  for (const s of [-1, 1]) {
+    patch.tube([
+      [0.133, 0.143, -0.287, 0.023, rust],
+      [0.161 + s * 0.014, 0.149, -0.253, 0.019, orange],
+      [0.165 + s * 0.02, 0.136, -0.222, 0.002, cream],
+    ])
   }
   return patch.mesh(mat.matte)
 }
@@ -205,6 +224,7 @@ function claw(side, skin, colors, rng) {
   const finger = thumb.mesh(skin)
   finger.position.set(-0.045 * side, 0.038, 0.066)
   hand.add(palm.mesh(skin), finger)
+  hand.name = side < 0 ? 'major' : 'minor'
   return { hand, finger }
 }
 
@@ -212,13 +232,13 @@ function limbShape() {
   const seg = new Patch()
   const stations = [
     [-0.07, 0.27, 0x7a422b],
-    [0, 0.81, 0x993e1c],
-    [0.094, 1, 0xfeb978],
-    [0.18, 1.02, 0xfff2c3],
+    [0, 0.74, 0x993e1c],
+    [0.094, 0.94, 0xfeb978],
+    [0.18, 1.06, 0xfff2c3],
     [0.26, 0.98, 0xffedd2],
     [0.36, 0.93, 0xff823a],
-    [0.66, 0.79, 0xffb188],
-    [0.77, 0.75, 0xfff6e4],
+    [0.66, 0.81, 0xffb188],
+    [0.77, 0.71, 0xfff6e4],
     [0.89, 0.8, 0xd2643a],
     [1, 0.61, 0x983d2a],
     [1.05, 0.18, 0x6d301d],
@@ -255,7 +275,7 @@ function makeCrab(c, index, mat, skin, geo) {
     [red, orange, deep, rust, cream] = colors
   const rng = randomStream(1326 + index)
   const root = new Group()
-  const face = carapace(mat, skin, colors, rng)
+  const { face, stalks } = carapace(mat, skin, colors, rng)
   const tail = abdomen(mat, colors)
   const limbs = new Instances(geo, skin, 30)
   const joints = new Instances(new SphereGeometry(1, 10, 6), mat.wet, 42)
@@ -284,11 +304,16 @@ function makeCrab(c, index, mat, skin, geo) {
     foot = new Vector3()
   const pale = new Color(cream).multiplyScalar(1.25)
   const vertex = (v, size, tint) => joints.place(v.x, v.y, v.z, size, size * 0.96, size, 0, tint)
-  function animate(time) {
+  const relative = new Matrix4(),
+    contact = new Vector3(),
+    tip = new Vector3()
+  function animate(c, time, shell) {
     const sn = Math.sin(c.yaw),
       cs = Math.cos(c.yaw)
     const tucked = c.tuck
-    const inspect = c.state === 'inspect' ? Math.sin(Math.PI * clamp(c.elapsed / INSPECT)) ** 0.56 : 0
+    const progress = c.state === 'inspect' ? clamp(c.elapsed / INSPECT) : 0
+    const inspect = Math.sin(Math.PI * progress) ** 0.56
+    const grip = smooth(0, 0.112, progress) * (1 - smooth(0.88, 1, progress))
     const exposed = c.state === 'exchange' ? Math.sin(Math.PI * clamp(c.elapsed / EXCHANGE)) : 0
     const pulse = time * 2.73 + index
     const bob = 0.012 * c.speed * Math.sin(c.gait * 2) + 0.0035 * Math.sin(pulse)
@@ -297,11 +322,27 @@ function makeCrab(c, index, mat, skin, geo) {
     root.position.set(c.x, c.y, c.z)
     root.rotation.y = c.yaw
     root.scale.setScalar(c.size)
+    root.translateX(0.052 * tucked * c.size)
+    if (grip) {
+      root.updateMatrix()
+      shell.updateMatrix()
+      relative.copy(root.matrix).invert().multiply(shell.matrix)
+    }
     face.position.set(0, y, nose)
     face.rotation.set(0.24 * inspect + 0.22 * tucked, 0.058 * Math.sin(pulse), 0.046 * Math.sin(c.gait) * c.speed)
     tail.position.set(0, y, nose)
     tail.scale.z = 0.79 + exposed * 0.32
-    tail.rotation.y = exposed * 0.33
+    tail.rotation.y = exposed * 0.31
+    tail.rotation.x = 0.065 * Math.sin(pulse * 2.12) * exposed
+    for (let i = 0; i < stalks.length; i++) {
+      const side = i ? 1 : -1
+      const scan = Math.sin(pulse * 1.48 + i) * 0.11 + Math.sin(time * 1.73 + i * 3) * 0.12
+      stalks[i].rotation.set(
+        0.13 * inspect + scan * 0.36 - tucked * 0.81,
+        scan,
+        side * (0.16 * inspect - scan * 0.21),
+      )
+    }
     for (let i = 0; i < feelers.length; i++) {
       const s = i < 2 ? -1 : 1
       const scan = Math.sin(time * (i % 2 ? 2.68 : 6.3) + i * 2.6)
@@ -321,19 +362,19 @@ function makeCrab(c, index, mat, skin, geo) {
         dx = (f.x - c.x) / c.size,
         dz = (f.z - c.z) / c.size
       foot.set(dx * cs - dz * sn, (f.y - c.y) / c.size + 0.007, dx * sn + dz * cs)
-      foot.x = mix(foot.x, 0.182 * s, tucked)
-      foot.z = mix(foot.z, nose + 0.04, tucked)
-      foot.y = mix(foot.y, 0.105, tucked)
+      foot.x = mix(foot.x, 0.131 * s, tucked)
+      foot.z = mix(foot.z, 0.016, tucked)
+      foot.y = mix(foot.y, 0.167, tucked)
       const reach = 1 - tucked * 0.58
       p.set(s * 0.104, y - 0.037, (front ? 0.053 : -0.019) + nose)
       q.set(s * 0.258 * reach, y + 0.081 - tucked * 0.034, (front ? 0.145 : 0.052) * reach + nose)
-      const bend = front ? foot.z * .74 : Math.max(.024,foot.z * .58 + .089)
-      r.set(foot.x * 0.75 + reach * 0.034 * s, y + 0.076 + foot.y * 0.48, bend + nose * 0.23)
+      const bend = front ? foot.z * 0.74 : Math.max(0.024, foot.z * 0.58 + 0.089)
+      r.set(foot.x * 0.75 + reach * 0.034 * s, y + 0.076 + foot.y * 0.48 - tucked * 0.09, bend + nose * 0.23)
       limbs.bone(p, q, 0.056, orange, 0.84)
       limbs.bone(q, r, 0.046, orange, 0.87)
-      vertex(q, 0.042, deep)
-      vertex(r, 0.038, red)
-      p.set(mix(r.x, foot.x, 0.78) + s * 0.052, mix(r.y, foot.y, 0.61), mix(r.z, foot.z, 0.72))
+      vertex(q, 0.039, deep)
+      vertex(r, 0.033, deep)
+      p.set(mix(r.x, foot.x, 0.78) + s * 0.052 * reach, mix(r.y, foot.y, 0.61), mix(r.z, foot.z, 0.72))
       limbs.bone(r, p, 0.033, orange, 0.71)
       vertex(p, 0.026, rust)
       q.lerpVectors(p, foot, 0.62)
@@ -346,23 +387,42 @@ function makeCrab(c, index, mat, skin, geo) {
         { hand, finger } = hands[k]
       const pick = 0.5 + 0.5 * Math.sin(5.9 * time + k * 2.63),
         reach = 1 - tucked * 0.57
-      const open = inspect * (0.34 + 0.66 * pick)
-      const z = (k ? 0.295 : 0.312) + inspect * (0.12 + 0.058 * pick) + 0.027 * Math.sin(c.gait + k) * c.speed
-      const across = s * (0.233 + Math.sin(pulse * 0.84 + k) * 0.022 - 0.042 * inspect) * reach
+      const open = grip * (0.13 + 0.74 * pick)
+      const z = (k ? 0.295 : 0.312) + 0.027 * Math.sin(c.gait + k) * c.speed - 0.047 * exposed
+      const across = s * (0.233 + Math.sin(pulse * 0.84 + k) * 0.022 - 0.034 * exposed) * reach
       const base =
         (bed(c.x + (across * cs + z * sn) * c.size, c.z + (z * cs - across * sn) * c.size) - c.y) / c.size
-      const h = Math.max(0.128 + base, y - 0.07 + inspect * (0.075 + 0.075 * pick) + 0.02 * pick)
+      const h = Math.max(0.128 + base, y - 0.07 + 0.02 * pick)
+      hand.position.set(across, h, z * reach + nose)
+      hand.rotation.set(0.19, -s * 0.28, -0.42 * s, 'YXZ')
+      if (tucked) {
+        // Fold the large claw across the opening and stack the smaller
+        // one above it, keeping the elbows behind the lip.
+        hand.position.lerp(contact.set(k ? 0.104 : -0.051, k ? 0.276 : 0.182, 0.009), tucked)
+        hand.rotation.y = -s * (0.28 + 0.6 * tucked)
+        hand.rotation.x = mix(0.19, k ? 0.24 : -0.13, tucked)
+      }
+      if (grip) {
+        shellContact(shell, relative, s, 2 * pick - 1, contact)
+        const yaw = Math.atan2(contact.x - s * 0.22, Math.max(0.18, contact.z - 0.13)) + s * 0.31
+        const pitch = -Math.atan2(contact.y - h, Math.max(0.18, contact.z - 0.1))
+        hand.rotation.y = mix(hand.rotation.y, clamp(yaw, -0.74, 0.74), grip)
+        hand.rotation.x = mix(hand.rotation.x, clamp(pitch, -0.76, 0.3), grip)
+        tip.set(-0.078 * s, -0.005, 0.227).applyQuaternion(hand.quaternion)
+        hand.position.lerp(contact.addScaledVector(tip, -hand.scale.x), grip)
+      }
+      finger.rotation.x = -0.078 - 0.13 * pick - 0.42 * open
+      finger.rotation.y = -0.13 * s * open
       p.set(0.086 * s, y - 0.051, nose + 0.064)
-      q.set(0.286 * s * reach, y - 0.039, nose + 0.123)
-      r.set(across, h, (z - 0.054) * reach + nose)
+      r.set(0, 0, -0.054).applyQuaternion(hand.quaternion).add(hand.position)
+      q.lerpVectors(p, r, 0.48)
+      const bend = Math.sqrt(Math.max(0.002, 0.046 - 0.25 * p.distanceToSquared(r)))
+      q.x += s * bend * (1 - tucked) * 0.76
+      q.y += bend * (grip * 0.39 + 0.05) + 0.05 * tucked
       limbs.bone(p, q, 0.056, deep)
       limbs.bone(q, r, 0.063, red)
       vertex(q, 0.053, red)
       vertex(r, 0.054, rust)
-      hand.position.set(across, h, z * reach + nose)
-      hand.rotation.set(0.19 - 0.27 * open, -s * (0.28 + 0.21 * inspect), -0.42 * s, 'YXZ')
-      finger.rotation.x = -0.09 - 0.17 * pick - 0.48 * open
-      finger.rotation.y = -0.13 * s * open
     }
     limbs.flush()
     joints.flush()
@@ -379,8 +439,8 @@ export function createCrabs(pool, mat, shared) {
   for (const crab of crabs) root.add(crab.root)
   return {
     root,
-    update(p) {
-      for (const crab of crabs) crab.animate(p.time)
+    update(p, shells) {
+      p.crabs.forEach((c, i) => crabs[i].animate(c, p.time, shells.get(c.target)))
     },
   }
 }

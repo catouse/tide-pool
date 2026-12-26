@@ -1,4 +1,4 @@
-import { Group, Vector3 } from 'three'
+import { Color, Group, Vector3 } from 'three'
 import { bed, surface, rocks, rockRadius, rockHeight } from '../sim/habitat.js'
 import { clamp, randomStream, smooth, TAU } from '../sim/math.js'
 import { Patch } from './geometry.js'
@@ -107,11 +107,29 @@ function shellBed(p, random) {
         const dz = surface(px, pz - w * 0.6) - surface(px, pz + w * 0.6)
         up.set(dx, w * 1.2, dz).normalize()
         tangent.set(-up.z, 0, up.x).normalize()
+        if (!tangent.lengthSq()) tangent.set(1, 0, 0)
         across.crossVectors(tangent, up)
         if (hasMussels) {
-          const hue = pick([0x14212d, 0x212133, 0x332a29, 0x262739, 0x24283c], random)
-          const yaw = Math.atan2(up.x, up.z) + random() * 0.93
-          p.oval(px, y + w * 0.44, pz, w * 0.7, w * 0.58, w * 1.75, hue, 9, 6, yaw, -0.19)
+          const hue = new Color(pick([0x14212d, 0x212133, 0x332a29, 0x262739, 0x24283c], random))
+          const yaw = random() * 1.2 - 0.6
+          const axis = across.clone().applyAxisAngle(up, yaw)
+          const side = tangent.clone().applyAxisAngle(up, yaw)
+          // The hinge is narrow and anchored against the stone. Both valves
+          // broaden towards the free end, following the local slope.
+          p.grid(9, 7, (u, v) => {
+            const a = u * TAU
+            const width = w * Math.sin(v * Math.PI) ** 0.55 * (0.38 + 0.64 * v)
+            const along = (v - 0.5) * w * 3.35
+            const span = width * (Math.sin(a) + 0.28 * v)
+            const lift = width * Math.cos(a) * 0.83 + (v - 0.15) * w * 0.57
+            const bands = 0.93 + 0.19 * Math.sin(37 * v + 0.7 * Math.cos(a)) + 0.22 * Math.cos(a)
+            p.add(
+              px + axis.x * along + side.x * span + up.x * lift,
+              y + axis.y * along + side.y * span + up.y * lift,
+              pz + axis.z * along + side.z * span + up.z * lift,
+              v > 0.96 ? 0x685c50 : hue, u, v, bands,
+            )
+          }, true, true)
         } else {
           // Low shells with pale, closed plates instead of deep round openings.
           const layers = [

@@ -9,12 +9,14 @@ export const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 export const bearing = (a, b) => Math.atan2(b.x - a.x, b.z - a.z)
 
 export function randomStream(seed) {
-  return () => {
+  function next() {
     let n = (seed = (seed + 0x6d2b79f5) | 0)
     n = Math.imul(n ^ (n >>> 15), n | 1)
     n ^= n + Math.imul(n ^ (n >>> 7), n | 61)
     return ((n ^ (n >>> 14)) >>> 0) / 4294967296
   }
+  next.copy = () => randomStream(seed)
+  return next
 }
 
 function hash(x, y) {

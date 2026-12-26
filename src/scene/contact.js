@@ -1,14 +1,16 @@
-import { BufferAttribute, BufferGeometry, Mesh, ShaderMaterial } from 'three'
+import { BufferAttribute, BufferGeometry, FrontSide, Mesh, ShaderMaterial, SphereGeometry } from 'three'
+import { Instances } from './geometry.js'
+import { material } from './materials.js'
 import { bed } from '../sim/habitat.js'
-import { MAX_SHELLS } from '../sim/pool.js'
+import { MAX_SHELLS, MAX_TRACKS } from '../sim/pool.js'
 import { clamp } from '../sim/math.js'
 
 // Soft ambient contact under a shell complements its sharper sun shadow.
 // Drape the footprint over the same sloping sand as the walkers.
-export function contacts(pool, camera) {
+export function contacts(pool, shared) {
   const side = 10,
     verts = (side + 1) ** 2
-  const count = MAX_SHELLS + pool.crabs.length * 5
+  const count = MAX_SHELLS + pool.crabs.length * 5 + MAX_TRACKS
   const positions = new BufferAttribute(new Float32Array(count * verts * 3), 3)
   const opacity = new BufferAttribute(new Float32Array(count * verts), 1)
   const indices = [],
@@ -18,7 +20,10 @@ export function contacts(pool, camera) {
     for (let i = 0; i <= side; i++) {
       const x = (i * 2) / side - 1,
         z = (j * 2) / side - 1
-      kernel.push({ x, z, a: Math.max(0, 1 - x * x - z * z) ** 2 })
+      const d = Math.hypot(x * (1 + z * 0.31) - z * z * 0.19, z)
+      const pit = Math.max(0, 1 - 2.1 * d * d)
+      const lip = Math.max(0, 1 - Math.abs(d - 0.71) * 5) * (0.36 - 0.32 * z)
+      kernel.push({ x, z, a: Math.max(0, 1 - x * x - z * z) ** 2, mark: pit - lip })
     }
   }
   for (let n = 0; n < count; n++) {
@@ -44,7 +49,10 @@ export function contacts(pool, camera) {
     `,
       fragmentShader: `
       varying float shade;
-      void main() { gl_FragColor=vec4(.034,.044,.038,shade); }
+      void main() {
+        vec3 color = shade < 0. ? vec3(.97,.88,.7) : vec3(.034,.044,.038);
+        gl_FragColor=vec4(color,abs(shade));
+      }
     `,
       transparent: true,
       depthWrite: false,
@@ -52,7 +60,21 @@ export function contacts(pool, camera) {
   )
   mesh.frustumCulled = false
   mesh.layers.set(1)
-  camera.layers.enable(1)
+  const drop = material(shared, `
+    void main() {
+      vec3 n = normalize(N), v = normalize(cameraPosition - P);
+      float edge = pow(max(0.,1.-dot(n,v)),1.6);
+      float glint = smoothstep(.89,.98,dot(n,normalize(sun+v)));
+      vec3 sky = mix(vec3(.03,.17,.21),vec3(.91,.99,1.),smoothstep(-.2,.6,n.y));
+      gl_FragColor = vec4(mix(sky,vec3(1.),glint)*(.48+.52*day), .19+.66*edge+.74*glint);
+    }
+  `)
+  drop.side = FrontSide
+  drop.transparent = true
+  drop.depthWrite = false
+  const drops = new Instances(new SphereGeometry(1, 9, 6), drop, 6 * 14)
+  drops.layers.set(1)
+  mesh.add(drops)
   let index = 0
   function draw(x, z, r, strength) {
     for (const q of kernel) {
@@ -62,8 +84,42 @@ export function contacts(pool, camera) {
       opacity.setX(index++, q.a * strength)
     }
   }
+  function track(mark, day) {
+    const { x, y, z, size, yaw, life } = mark
+    const sn = Math.sin(yaw), cs = Math.cos(yaw)
+    const dx = (bed(x + 0.03, z) - y) / 0.03, dz = (bed(x, z + 0.03) - y) / 0.03
+    const strength = Math.sqrt(life) * (0.19 + 0.21 * day)
+    for (const q of kernel) {
+      const u = (q.x * cs * 0.038 + q.z * sn * 0.068) * size
+      const v = (q.z * cs * 0.068 - q.x * sn * 0.038) * size
+      positions.setXYZ(index, x + u, y + 0.006 + u * dx + v * dz, z + v)
+      opacity.setX(index++, q.mark * strength)
+    }
+  }
   function update(p) {
+    // Each impact throws a few droplets. Derive their flight from the
+    // simulation clock so they also freeze and reverse when scrubbing.
+    drops.count = 0
+    for (const hit of p.ripples) {
+      const t = p.time - hit.time
+      if (t < 0 || t > 0.48) continue
+      for (let i = 0; i < 14; i++) {
+        const a = i * 2.4 + hit.time
+        const vy = (1.51 + 0.54 * Math.sin(i * 1.7)) * hit.strength
+        const h = t * (vy - 5.6 * t)
+        if (h < 0.005) continue
+        const d = (hit.strength > 1 ? 0.24 : 0.036) + t * (0.81 + 0.52 * Math.cos(i * 2.1))
+        const w = (0.01 + 0.006 * Math.sin(i * 3.6)) * hit.strength
+        drops.place(
+          hit.x + Math.sin(a) * d, p.level + h, hit.z + Math.cos(a) * d,
+          w, w * (1 + 0.41 * Math.abs(vy - 11.2 * t)), w, 0, 0xffffff,
+        )
+      }
+    }
+    drops.visible = drops.count > 0
+    if (drops.visible) drops.flush()
     index = 0
+    for (const mark of p.tracks) track(mark, p.day)
     for (const s of p.shells) {
       const lift = (s.y - bed(s.x, s.z)) / s.size
       draw(s.x, s.z, s.size * 0.56, clamp(0.87 - lift, 0, 0.53))

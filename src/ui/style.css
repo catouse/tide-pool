@@ -348,6 +348,52 @@ header {
 #activity.success em {
   background: var(--mint);
 }
+#activity button {
+  color: var(--mint);
+  margin: -7px -12px -7px 2px;
+  padding: 0 11px;
+  gap: 5px;
+  height: 32px;
+  font-weight: 500;
+  border-radius: 20px;
+  background: #aff9e512;
+}
+#activity button:hover {
+  background: #aff9e52b;
+}
+#activity svg,
+#review svg {
+  width: 16px;
+  height: 16px;
+}
+#review {
+  display: flex;
+  align-items: center;
+  width: min(395px, 100vw - 32px);
+  padding: 6px 6px 6px 18px;
+  gap: 14px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+#review input {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  height: 36px;
+  border-radius: 18px;
+  outline-offset: 0;
+  accent-color: var(--mint);
+  cursor: pointer;
+}
+#review button {
+  padding: 0 13px;
+  height: 40px;
+  gap: 5px;
+  background: #f9f9eb;
+  color: #133a3a;
+  border-radius: 22px;
+}
 .edge {
   right: var(--pad-x);
   gap: 10px;
@@ -424,6 +470,10 @@ dd {
   justify-content: space-between;
   color: #b3cec9;
   font-size: 11px;
+}
+#target {
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
 }
 #hint {
   position: absolute;
@@ -672,5 +722,24 @@ dd {
 @media (max-height: 540px) and (max-width: 500px) {
   #activity {
     bottom: calc(100% + 65px);
+  }
+}
+@media (min-width: 501px) and (max-width: 625px) {
+  #chart {
+    width: 105px;
+  }
+  .measurement svg:first-child {
+    display: none;
+  }
+  #activity {
+    font-size: 12px;
+  }
+}
+@media (max-width: 500px) {
+  #ui:has(#review:not([hidden])) #activity {
+    bottom: calc(100% + 14px);
+  }
+  #ui:has(#review:not([hidden])) .edge {
+    bottom: calc(var(--bottom) + 119px);
   }
 }

@@ -144,3 +144,22 @@ test('underwater taps land on the seabed near the subject, away from the camera'
   act(p, { type: 'splash', x: hit.x, z: hit.z })
   assert.equal(p.crabs[1].state, 'hide')
 })
+
+test('a paused shell drop fits above its recipient, including high water on a narrow display', () => {
+  for (const [width, height] of [[1280, 720], [320, 568], [568, 320]]) {
+    for (const tick of [0, 2287]) {
+      const p = advanceSteps(createPool(), tick)
+      const lens = new Lens(p, canvas(width, height), cover)
+      for (const crab of p.crabs) {
+        const shell = act(p, { type: 'offer', id: crab.id })
+        assert.ok(shell)
+        lens.select(crab.id)
+        lens.update(0, true)
+        const top = new Vector3(shell.x, shell.y + 0.43 * shell.size, shell.z).project(lens.camera)
+        const feet = new Vector3(crab.x, crab.y, crab.z).project(lens.camera)
+        assert.ok(Math.abs(top.x) < 0.86 && (1 - top.y) * height / 2 > 36)
+        assert.ok(Math.abs(feet.x) < 0.86 && (1 + feet.y) * height / 2 > 108)
+      }
+    }
+  }
+})

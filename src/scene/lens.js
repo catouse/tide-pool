@@ -27,6 +27,7 @@ export class Lens {
     this.pool = pool
     this.canvas = canvas
     this.cover = cover
+    this.camera.layers.enable(1)
     this.resize()
     this.home()
     this.update(0, true)
@@ -67,7 +68,7 @@ export class Lens {
   // Check sight lines to both the crab and the shell at its landing point.
   clearAngle(direction, c, shell) {
     const offsets = shell
-      ? [-2.04, -1.45, -2.38, 1.55, 2.04, 1.07]
+      ? [-1.79, -2.12, -1.38, -2.38, 1.55, 2.04, 1.07]
       : c.shell
         ? [-0.72, 0.72, 0, -1.38, 1.38]
         : [-0.41, 0.41, 0]
@@ -100,6 +101,7 @@ export class Lens {
     if (!c) return
     const worn = byId(this.pool, c.shell)
     const target = byId(this.pool, c.target) ?? this.pool.shells.find((s) => s.offeredTo === c.id && s.falling)
+    const lift = target?.falling ? Math.max(0, target.y - bed(target.x, target.z) - 0.32 * target.size) : 0
     if (c.owner) {
       this.select(c.owner)
       return this.compose()
@@ -109,31 +111,35 @@ export class Lens {
       this.target.set(c.x, c.y, c.z)
       span *= 0.84
     } else {
-      this.target.set(c.x, c.y + 0.24 * c.size, c.z)
-      if (target) {
-        const dir = c.startYaw != null && c.state === 'exchange' ? c.startYaw : bearing(c, target)
-        if (target.id !== this.exchange) {
-          this.exchange = target.id
+      // Retain both shells through the instant ownership changes, then
+      // ease back to a single subject as the crab settles in.
+      this.target.set(mix(c.x, worn.x, 0.15), c.y + 0.24 * c.size, mix(c.z, worn.z, 0.15))
+      const old = !target && c.state === 'settle' && c.elapsed < 1.6 ? byId(this.pool, c.previousShell) : null
+      if (target || old) {
+        const left = old ?? worn,
+          right = target ?? worn
+        const hold = old ? 1 - smooth(0.25, 1.6, c.elapsed) : 1
+        const dir = old || c.state === 'exchange' ? c.startYaw : bearing(c, target)
+        if (right.id !== this.exchange) {
+          this.exchange = right.id
           if (!this.manual) {
-            this.heading = this.clearAngle(dir, c, target)
-            this.elevation = 0.71
+            this.heading = this.clearAngle(dir, c, target ?? old)
           }
         }
-        const a = distance(worn, target)
-        span = Math.max(span, a + 0.54 * (worn.size + target.size))
-        this.target.set(
-          (worn.x + target.x) * 0.5,
-          (worn.y + Math.min(target.y, bed(target.x, target.z) + 0.37 * c.size) + c.y + 0.13 * c.size) / 3,
-          (worn.z + target.z) * 0.5,
-        )
+        if (!this.manual) this.elevation = 0.79 + 0.22 * smooth(0, 1, lift)
+        const width = distance(left, right) + 0.54 * (left.size + right.size)
+        span = mix(span, Math.max(span, width), hold)
+        const height = Math.min(right.y, bed(right.x, right.z) + 0.37 * c.size)
+        this.target.x = mix(this.target.x, (left.x + right.x) * 0.5, hold)
+        this.target.y = mix(this.target.y, (left.y + height + c.y + 0.13 * c.size) / 3, hold)
+        this.target.y += 0.42 * lift
+        this.target.z = mix(this.target.z, (left.z + right.z) * 0.5, hold)
       } else {
         this.exchange = null
         if (!this.manual && c.state !== 'settle') {
           const diff = delta(this.heading, c.yaw)
           if (Math.abs(diff) > 1.46) this.heading = c.yaw - Math.sign(diff) * 1.21
         }
-        this.target.x += (worn.x - c.x) * 0.15
-        this.target.z += (worn.z - c.z) * 0.15
       }
     }
     const turn = c.state === 'exchange' ? Math.sin(Math.PI * clamp(c.elapsed / EXCHANGE)) : 0
@@ -144,11 +150,21 @@ export class Lens {
     this.target.z += Math.cos(this.heading) * lead
     this.target.y -= (0.023 + 0.047 * this.compact) * c.size
     const tangent = Math.tan((this.camera.fov * Math.PI) / 360)
-    const height = (3.05 + 0.15 * turn + 0.84 * this.compact) * c.size
-    this.range = Math.min(
-      this.wide * 1.12,
-      this.factor * Math.max(height, span / (1.7 * tangent * this.camera.aspect), span * 0.85),
-    )
+    const height = (2.84 + 0.24 * turn + 1.04 * this.compact) * c.size + lift
+    let framing = Math.max(height, span / (1.7 * tangent * this.camera.aspect) + 0.74 * lift, span * 0.85)
+    if (lift) {
+      // Fit the raised shell against the top of the frustum, including a
+      // margin for the spire. The far bank can force a steeper side view.
+      const along =
+        (target.x - this.target.x) * Math.sin(this.heading) + (target.z - this.target.z) * Math.cos(this.heading)
+      const above = target.y - this.target.y
+      const sn = Math.sin(this.elevation), cs = Math.cos(this.elevation)
+      const depth = above * sn + along * cs
+      const top = above * cs - along * sn + 0.61 * target.size
+      const fit = depth + top / (tangent * 0.78)
+      framing = mix(framing, Math.max(fit, framing), smooth(0, 0.28, lift))
+    }
+    this.range = Math.min(this.wide * 1.12, this.factor * framing)
   }
 
   update(dt, snap = false) {
@@ -180,18 +196,24 @@ export class Lens {
       }
     }
     this.tilt = mix(this.tilt, tilt, damping)
-    const r = this.radius * Math.cos(this.tilt)
-    cam.position.set(c.x + x * r, c.y + this.radius * Math.sin(this.tilt), c.z + z * r)
-    cam.lookAt(c)
-    cam.updateMatrixWorld()
-    this.closeUp = 1 - smooth(3.5, 8.4, this.radius * Math.min(1, this.camera.aspect * 1.42))
-    return (
+    const moving =
       Math.abs(this.radius - this.range) +
         this.center.distanceTo(this.target) +
         Math.abs(delta(this.yaw, this.heading)) +
         Math.abs(this.tilt - tilt) >
       0.0002
-    )
+    if (!moving) {
+      this.center.copy(this.target)
+      this.yaw = this.heading
+      this.radius = this.range
+      this.tilt = tilt
+    }
+    const r = this.radius * Math.cos(this.tilt)
+    cam.position.set(c.x + Math.sin(this.yaw) * r, c.y + this.radius * Math.sin(this.tilt), c.z + Math.cos(this.yaw) * r)
+    cam.lookAt(c)
+    cam.updateMatrixWorld()
+    this.closeUp = 1 - smooth(3.5, 8.4, this.radius * Math.min(1, this.camera.aspect * 1.42))
+    return moving
   }
 
   take() {

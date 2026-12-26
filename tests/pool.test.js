@@ -7,6 +7,7 @@ import {
   createPool,
   HIGH,
   LOW,
+  MAX_TRACKS,
   PERIOD,
   step,
   STEP,
@@ -275,4 +276,23 @@ test('display poses interpolate the short arc, follow stable IDs, and cannot mov
   frames.sample(0.7)
   near(byId(view, s.id).y, s.y)
   assert.equal(view.tick, p.tick)
+})
+
+test('a foot leaves one print on landing, and water washes it out faster than air', () => {
+  const p = createPool()
+  while (!p.tracks.length && p.tick < 200) step(p)
+  const first = p.tracks[0]
+  assert.ok(first)
+  assert.equal(first.time, p.time)
+  const foot = p.crabs.flatMap((c) => c.feet).find((f) => f.x === first.x && f.z === first.z)
+  assert.equal(foot.phase, 0)
+  near(first.y, bed(first.x, first.z))
+  const dry = { ...first, y: HIGH + 0.1 }
+  p.tracks.push(dry)
+  advanceSteps(p, 120)
+  assert.ok(!p.tracks.includes(first))
+  assert.ok(p.tracks.includes(dry) && dry.life > 0.8)
+  advanceSteps(p, 5300)
+  assert.equal(p.tracks.length, MAX_TRACKS)
+  assert.ok(!p.tracks.includes(dry))
 })

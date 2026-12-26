@@ -31,7 +31,7 @@ export class Patch {
     this.uv.push(u, v)
   }
 
-  grid(cols, rows, vertex, wrap = false) {
+  grid(cols, rows, vertex, wrap = false, poles = false) {
     const offset = this.p.length / 3,
       width = wrap ? cols : cols + 1
     for (let j = 0; j <= rows; j++) {
@@ -40,7 +40,9 @@ export class Patch {
         if (j === rows || i === cols) continue
         const a = offset + j * width + i,
           b = a + 1 === offset + (j + 1) * width ? a + 1 - width : a + 1
-        this.index.push(a, a + width, b, b, a + width, b + width)
+        // At a pole, adjacent vertices of the same ring coincide.
+        if (!poles || j > 0) this.index.push(a, a + width, b)
+        if (!poles || j < rows - 1) this.index.push(b, a + width, b + width)
       }
     }
   }
@@ -62,6 +64,7 @@ export class Patch {
           l = b * st + d * ct
         this.add(x + a * c + l * s, y + h, z + l * c - a * s, tint, u, v, 1 - 0.52 * v * v)
       },
+      true,
       true,
     )
   }

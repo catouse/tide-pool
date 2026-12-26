@@ -25,7 +25,9 @@ function sand(mat) {
     const openness = smooth(-0.25, 0.78, shoreDistance(x, z))
     patch.add(x, bed(x, z), z, c.setRGB(0.06 + 0.94 * openness, 1, 1), u, v)
   })
-  return patch.mesh(mat.sand)
+  const ground = patch.mesh(mat.sand)
+  ground.layers.set(1) // Receives shadows, below all casters.
+  return ground
 }
 
 function shoals(mat) {

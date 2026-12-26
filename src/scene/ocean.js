@@ -3,6 +3,7 @@ import {
   DataTexture,
   DepthTexture,
   DoubleSide,
+  LessEqualCompare,
   LinearFilter,
   LinearMipmapLinearFilter,
   Matrix4,
@@ -102,9 +103,9 @@ const focusFragment = /* glsl */ `
 const ocean = /* glsl */ `
   varying vec2 coord;
   varying vec3 ray;
-  uniform vec3 from;
+  uniform vec3 from, sun;
   uniform vec2 clip, pixel, spread;
-  uniform float time, water, day, warmth, focus, closeUp;
+  uniform float time, water, day, warmth, focus, closeUp, flow;
   uniform mat4 eye;
   uniform sampler2D colorMap, depthMap, grain, caustic;
   uniform vec4 rings[6];
@@ -139,23 +140,53 @@ const ocean = /* glsl */ `
     }
     return clamp(1.-s*.084,.52,1.);
   }
-  vec3 swells(vec2 p) {
+  // Trace the first part of a reflected ray against the visible bank.
+  // A miss or the edge of the frame fades back to the sky.
+  vec3 bank(vec3 sky, vec3 R, float z, out float weight) {
+    vec3 dir = R * mat3(eye);
+    vec2 origin = (coord - .5) * z;
+    vec2 slope = dir.xy * .5 / spread;
+    float d = .072;
+    vec2 hit = coord;
+    weight = 0.;
+    for (int i=0; i<4; i++) {
+      float expected = max(.04,z-dir.z*d);
+      vec2 uv = .5 + (origin+slope*d)/expected;
+      float delta = expected - depth(uv);
+      float edge = max(abs(uv.x-.5),abs(uv.y-.5));
+      float w = smoothstep(.003,.04,delta) * (1.-smoothstep(.08+.19*d,.22+.56*d,delta))
+              * (1.-smoothstep(.43,.5,edge));
+      if (w>weight) { weight=w; hit=uv; }
+      d *= 2.47;
+    }
+    return mix(sky,texture2D(colorMap,hit).rgb,weight);
+  }
+  vec3 swells(vec2 p, out float wake) {
     vec3 a = texture2D(grain, p * vec2(.19,.36) + time * vec2(.033,-.064)).rgb - .5;
     vec3 b = texture2D(grain, vec2(p.x*.29+p.y*.13,p.y*.42-p.x*.18) - time * vec2(.051,.073)).rgb - .5;
     vec3 c = texture2D(grain, p *.96 + time * vec2(.041,-.088)).rgb - .5;
     vec3 s = a + .64*b + .26*c;
-    float swell = p.y*4.5 + p.x*1.55 - time*2.1 + a.z*1.85;
-    s.z += .52*sin(swell);
-    s.xy += vec2(.076,.22)*cos(swell);
+    // A longer surge crosses the mouth of the pool. Shorter, oblique waves
+    // ride up the sloping beach and break into the returning wash.
+    float swell = p.y*3.63 + p.x*1.77 - time*1.96 + a.z*1.48;
+    float crossWave = p.y*5.4 - p.x*3.5 - time*2.64 + b.z*1.19;
+    float lift = .63+.17*sin(time*.94-p.x*.73)+.2*abs(flow);
+    s.z = .76*s.z + lift*sin(swell) + .22*sin(crossWave);
+    s.xy -= vec2(.16,.33)*lift*cos(swell)+vec2(-.064,.099)*cos(crossWave);
+    wake = 0.;
     for (int i=0; i<6; i++) {
       if (i>=ringCount) break;
       vec4 hit = rings[i];
       vec2 dir = p - hit.xy;
       float r = max(.0001,length(dir));
-      float x = r - hit.z * 1.36;
-      float f = exp(-x*x*17.) * hit.w * (1.-smoothstep(.02,2.4,hit.z));
-      s.xy += f * cos(x*32.) * dir/r * 2.68;
-      s.z += f*sin(x*32.);
+      float x = r - hit.z * 1.36 + min(hit.z,.5)*(.079*a.z+.045*b.z);
+      float f = exp(-x*x*15.) * hit.w * (1.-smoothstep(.02,2.4,hit.z))/(1.+r*.86);
+      float phase = x*28.-hit.z*4.+x*x*13.;
+      float slope = cos(phase);
+      s.xy -= f * slope * dir/r * 1.62;
+      s.z += f*sin(phase);
+      float facing = dot(dir/r,sun.xz);
+      wake += f * smoothstep(.64,.99,slope) * clamp(.49+.71*facing+b.z*.58,.14,1.);
     }
     return s;
   }
@@ -168,16 +199,18 @@ const ocean = /* glsl */ `
     float dy = max(.03,-ray.y);
     float toWater = max(0., (from.y - water) / dy);
     vec2 hit = from.xz + ray.xz * toWater;
-    vec3 wave = swells(hit);
-    float surface = water + wave.z * .046;
+    float wake;
+    vec3 wave = swells(hit,wake);
+    float surface = water + wave.z * .051;
     float sub = surface - world.y;
     vec3 V = -normalize(ray);
     if (sub > 0.) {
-      vec2 rip = wave.xy * .166;
+      vec2 rip = wave.xy * .179;
       vec3 normal = normalize(vec3(rip.x,1.,rip.y));
       vec2 bend = vec2(dot(eye[0].xz,rip),dot(eye[1].xz,rip));
-      vec2 offset = bend*.29 * min(1.4,sub) / (spread*z) * (1.-.87*closeUp);
-      offset += vec2(.0,.0015) * wave.z;
+      float above = smoothstep(.0,.17,from.y-water);
+      vec2 offset = bend*.244 * min(1.38,sub) / (spread*z) * (1.-.87*closeUp);
+      offset = (offset+vec2(.0,.0011)*wave.z) * above;
       vec2 look = clamp(coord+offset, pixel, 1.-pixel);
       float next = depth(look);
       if(next>toWater && abs(z-next)<.66) {
@@ -189,48 +222,59 @@ const ocean = /* glsl */ `
       vec3 floorColor = seabed(uv,z);
       float path = min(sub / max(.38,V.y), length(world-from));
       float near = smoothstep(.0,.095,sub);
-      vec3 transmit = exp(-path * vec3(1.14,.412,.382) * (1.-.68*closeUp));
-      vec2 causticUV = (world.xz + sub*vec2(-.43,-.31))*.255 + wave.xy*.008;
+      vec3 transmit = exp(-path * vec3(1.08,.322,.312) * (1.-.72*closeUp));
+      vec2 causticUV = (world.xz + sub*sun.xz*.79)*.255 + wave.xy*.006;
+      causticUV += (texture2D(grain,world.xz*.114).rg-.5)*.038;
       float rays = texture2D(caustic,causticUV).r;
-      float causticGain = (rays-.13)*(.64+.26*day)*smoothstep(.015,.34,sub);
+      float causticGain = (rays-.158)*(.55+.63*day)*smoothstep(.015,.34,sub);
       float bright = smoothstep(.13,.67,floorColor.g);
-      floorColor *= 1.+causticGain*(.46+.54*bright);
-      vec3 deep = mix(vec3(.012,.213,.29),vec3(.006,.335,.388),day);
+      floorColor *= 1.+causticGain*(.30+.70*bright);
+      vec3 deep = mix(vec3(.012,.18,.24),vec3(.003,.315,.344),day);
       rgb = floorColor * transmit + deep * (1.-transmit);
-      rgb.g += min(.128,path*.134)*(.52+.48*day)*(1.-.36*closeUp);
-      rgb.b += min(.18,path*.17)*(.57+.43*day)*(1.-.32*closeUp);
+      rgb.g += min(.132,path*.172)*(.36+.64*day)*(1.-.41*closeUp);
+      rgb.b += min(.159,path*.172)*(.53+.47*day)*(1.-.41*closeUp);
       vec3 R = reflect(-V,normal);
-      float skyMap = texture2D(grain,R.xz * 1.12).b;
-      float sky = smoothstep(.12,.73,R.y+.31*skyMap-.12);
-      vec3 reflection = mix(vec3(.045,.119,.108),vec3(.57,.82,.9),sky);
-      reflection *= (.34 + .66 * day) * (.6+.64*skyMap);
-      float fresnel = .037 + .7*pow(1.-max(.0,dot(V,normal)),3.55);
-      float glare = smoothstep(.11,.66,-hit.y*.087+.095*hit.x+.15*wave.z);
-      float lobe = max(.0,dot(R,normalize(vec3(.29,.74,-.52))));
-      float sun = pow(lobe,680.)*.93+pow(lobe,138.)*.12;
-      float glints = smoothstep(.34,.68,abs(wave.y-.42*wave.x)) * (.035 + .72*glare);
-      float visible = near*(1.-.91*closeUp)*smoothstep(.0,.17,from.y-water);
-      rgb = mix(rgb,reflection,(fresnel+.106*glare)*visible);
-      rgb += (glints+sun*glare)*visible*vec3(1.,.98,.86)*(.32+.68*day);
-      float froth = texture2D(grain,hit*1.22 + wave.xy*.037 - time*vec2(.01,.052)).b;
-      float edge = 1.-smoothstep(.0,.032+.079*froth,sub);
-      float foam = edge * (.07 + .52*smoothstep(.41,.83,froth)) + .29*exp(-sub*172.);
-      if(sub<.19) {
-        vec2 p = hit * 21. + wave.xy*.25;
-        vec2 id = floor(p);
-        vec2 seed = texture2D(grain,(mod(id,256.)+.5)/256.).ar;
-        vec2 f = fract(p)-.5+(seed-.5)*.61;
-        float r = length(f);
-        float bubble = 1.-smoothstep(.014,.095,abs(r-.09-.13*seed.x));
-        foam += .53*bubble*smoothstep(.38,.79,froth+.14*seed.x)*(1.-smoothstep(.03,.19,sub));
+      float skyMap = texture2D(grain,R.xz*.82+hit*.037).b;
+      float sky = smoothstep(.21,.74,R.y+.55*(skyMap-.5));
+      vec3 tint = mix(vec3(.48,.8,1.),vec3(1.,.975,.85),day)*mix(vec3(1.),vec3(1.,.69,.38),warmth);
+      vec3 reflection = mix(vec3(.02,.095,.094),vec3(.56,.86,1.),sky);
+      reflection *= (.245 + .755 * day) * (.55+.7*skyMap);
+      float bankHit = 0.;
+      if(above>.1 && sub<1.5) {
+        reflection = bank(reflection,R,max(.03,(from.y-surface)/dy),bankHit);
+        bankHit *= 1.-smoothstep(.75,1.5,sub);
       }
-      rgb = mix(rgb,vec3(.875,.973,.97)*(.44+.56*day),foam*(1.-closeUp*.87));
+      float fresnel = .024 + .84*pow(1.-max(.0,dot(V,normal)),4.);
+      float glare = smoothstep(-.07,.64,-hit.y*.117+.095*hit.x+.14*wave.z);
+      float lobe = max(.0,dot(R,sun));
+      float glitter = (pow(lobe,2430.)*.69+pow(lobe,148.)*.081)*(.4+.6*bright);
+      float glints = smoothstep(.38,.81,abs(wave.y-.52*wave.x)) * (.018+.39*glare);
+      float visible = near*(1.-.94*closeUp)*above;
+      float sheen = (fresnel+.115*glare)*visible + bankHit*above*near*.27*(1.-.61*closeUp);
+      rgb = mix(rgb,reflection,min(.8,sheen));
+      rgb += (glints+glitter)*visible*tint*(.44+.56*day)*(1.-.86*bankHit)*(1.-.65*rgb);
+      rgb += min(1.,wake)*above*near*.18*tint;
+      if(sub<.096 && above>0.) {
+        // A thin meniscus wraps the rocks. Only the advancing wave crests
+        // leave flecks of foam further out on the water.
+        vec2 q = hit*vec2(.72,1.04) + wave.xy*.036 - time*vec2(.009,.024);
+        float froth = texture2D(grain,q).b;
+        vec4 fleck = texture2D(grain,q*.49+wave.xy*.022);
+        float lace = texture2D(grain,q*6.72+wave.xy*.16).b;
+        float foam = smoothstep(.44,.78,.67*froth+.33*lace+.14*wave.z);
+        float lip = 1.-smoothstep(.0005,.005+.008*lace,sub);
+        float fringe = 1.-smoothstep(.001,.026+.061*froth,sub);
+        float streak = smoothstep(.53,.75,fleck.a+.27*(lace-.5));
+        float bubbles = lip*(.16+.24*foam)+fringe*foam*streak*(.55+.21*abs(flow));
+        rgb = mix(rgb,vec3(.893,.989,1.)*(.37+.63*day),
+                  clamp(bubbles,0.,.89)*above*(1.-closeUp*.78));
+      }
     } else {
       rgb = seabed(uv,z);
     }
     rgb *= contact(uv, z);
-    rgb = mix(vec3(dot(rgb,vec3(.214,.701,.085))),rgb,1.105);
-    rgb = (rgb - .5)*1.057+.5;
+    rgb = mix(vec3(dot(rgb,vec3(.214,.701,.085))),rgb,1.123);
+    rgb = (rgb - .5)*1.068+.5;
     rgb *= mix(vec3(1.),vec3(1.055,.948,.92),warmth);
     vec2 edge = (coord-.5)*2.;
     rgb *= 1.-.085*dot(edge,edge);
@@ -257,22 +301,23 @@ export function createOcean(canvas) {
     generateMipmaps: true,
   })
   caustic.texture.wrapS = caustic.texture.wrapT = RepeatWrapping
-  const sun = new Vector3(-0.57, 1, -0.37).normalize()
-  const light = new OrthographicCamera(-8, 8, 8, -8, 0.3, 32)
-  light.position.copy(sun).multiplyScalar(15)
-  light.lookAt(0, 0, 0)
-  light.updateMatrixWorld()
+  shadow.depthTexture.compareFunction = LessEqualCompare
+  shadow.depthTexture.magFilter = shadow.depthTexture.minFilter = LinearFilter
+  const sun = new Vector3()
+  const light = new OrthographicCamera(-7.5, 7.5, 7.5, -7.5, 0.3, 32)
   const shadowMat = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false })
   const shared = {
     grain: { value: waves() },
     shadowMapSun: { value: shadow.depthTexture },
+    shadowPass: { value: false },
     sun: { value: sun },
-    sunPV: { value: new Matrix4().multiplyMatrices(light.projectionMatrix, light.matrixWorldInverse) },
+    sunPV: { value: new Matrix4() },
     water: { value: 0 },
     damp: { value: 0 },
     time: { value: 0 },
     day: { value: 1 },
     warmth: { value: 0 },
+    flow: { value: 0 },
   }
   const uniforms = {
     ...shared,
@@ -308,30 +353,56 @@ export function createOcean(canvas) {
     }),
   )
   quad.frustumCulled = grid.frustumCulled = false
-  let previous = -1
-  function draw(p, camera, focus, closeUp) {
+  let previous = -1,
+    shellCount = 0
+  function draw(p, camera, focus, closeUp, still) {
     renderer.info.reset()
     shared.water.value = p.level
     shared.damp.value = p.wet
     shared.day.value = p.day
     shared.warmth.value = 4 * p.day * (1 - p.day)
     shared.time.value = p.time
+    uniforms.flow.value = clamp((p.surge || 0) * 540, -1, 1)
     uniforms.ringCount.value = p.ripples.length
     p.ripples.forEach((r, i) => uniforms.rings.value[i].set(r.x, r.z, Math.max(0, p.time - r.time), r.strength))
+    for (let i = p.tracks.length - 1; i >= 0 && uniforms.ringCount.value < 6; i--) {
+      const mark = p.tracks[i], age = p.time - mark.time
+      if (age > 0.51) break
+      const depth = (p.level - mark.y) / mark.size
+      if (age < 0 || depth <= 0 || depth > 0.115) continue
+      const strength = 0.138 * mark.size * (1 - age / 0.51) * Math.sin(Math.PI * depth / 0.115)
+      uniforms.rings.value[uniforms.ringCount.value++].set(mark.x, mark.z, age * 0.61, strength)
+    }
     uniforms.from.value.copy(camera.position)
     uniforms.eye.value.copy(camera.matrixWorld)
     uniforms.clip.value.set(camera.near, camera.far)
     uniforms.spread.value.set(1 / camera.projectionMatrix.elements[0], 1 / camera.projectionMatrix.elements[5])
     uniforms.focus.value = focus
     uniforms.closeUp.value = closeUp
-    if (previous !== p.tick) {
+    // During playback several interpolated poses can share one simulation
+    // tick. Resolve the light maps at the exact pose when the camera stops.
+    if (still || previous !== p.tick || shellCount !== p.shells.length) {
+      const arc = ((p.hour - 12) * Math.PI) / 12
+      const height = Math.cos(arc) ** 2
+      sun.set(0.86 * Math.sin(arc), 0.59 + 0.45 * height, -0.38 - 0.1 * height).normalize()
+      light.position.copy(sun).multiplyScalar(15)
+      light.lookAt(0, 0, 0)
+      light.updateMatrixWorld()
+      shared.sunPV.value.multiplyMatrices(light.projectionMatrix, light.matrixWorldInverse)
       renderer.setRenderTarget(caustic)
       renderer.render(grid, light)
       renderer.setRenderTarget(shadow)
       scene.overrideMaterial = shadowMat
+      // The animated meshes cast their actual moving outlines. Unbind the
+      // depth sampler while writing that same texture.
+      shared.shadowMapSun.value = null
+      shared.shadowPass.value = true
       renderer.render(scene, light)
+      shared.shadowPass.value = false
+      shared.shadowMapSun.value = shadow.depthTexture
       scene.overrideMaterial = null
       previous = p.tick
+      shellCount = p.shells.length
     }
     renderer.setRenderTarget(color)
     renderer.render(scene, camera)

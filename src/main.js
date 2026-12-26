@@ -1,7 +1,8 @@
 import { contacts } from './scene/contact.js'
 import { createAnimals } from './scene/animals.js'
 import { createReef } from './scene/reef.js'
-import { advanceSteps, createPool, step, STEP } from './sim/pool.js'
+import { createPool, STEP } from './sim/pool.js'
+import { exchanges } from './sim/replay.js'
 import { createFrame } from './sim/frame.js'
 import { clamp } from './sim/math.js'
 import { createOcean } from './scene/ocean.js'
@@ -19,25 +20,59 @@ async function start() {
   const ocean = createOcean(canvas)
   const mat = await materials(ocean.shared)
   const pool = createPool(Number(params.get('seed') ?? 27) >>> 0)
-  advanceSteps(pool, clamp(Math.floor(Number(params.get('step')) || 0), 0, 86400))
-  const { view, capture, sample } = createFrame(pool)
+  const history = exchanges(pool)
+  const ticks = clamp(Math.floor(Number(params.get('step')) || 0), 0, 86400)
+  for (let i = 0; i < ticks; i++) history.advance()
+  const reef = createReef(mat)
+  function scene(source, follow, paused) {
+    const frame = createFrame(source)
+    const lens = new Lens(frame.view, canvas, reef.cover)
+    lens.select(follow)
+    lens.update(0, true)
+    return { pool: source, frame, lens, paused, debt: 0, rate: 1 }
+  }
+  const live = scene(pool, params.get('follow'), params.has('pause'))
+  const { view } = live.frame
   const shells = createShells(ocean.shared)
   const crabs = createCrabs(view, mat, ocean.shared)
   const animals = createAnimals(view, mat)
-  const reef = createReef(mat)
   ocean.scene.add(animals.root, createShore(mat), reef.root, shells.root, crabs.root)
-  const lens = new Lens(view, canvas, reef.cover)
-  const grounding = contacts(view, lens.camera)
+  const grounding = contacts(view, ocean.shared)
   ocean.scene.add(grounding.mesh)
-  lens.select(params.get('follow'))
-  lens.update(0, true)
-  const player = { paused: params.has('pause'), rate: 1, reset: true }
-  const ui = createPanel(pool, lens, player)
-  const hover = bindInput(pool, lens, ui, player)
-  const measure = params.has('stats') ? (await import('./stats.js')).meter(canvas, pool, ocean.renderer) : null
+
+  const player = {
+    ...live,
+    reset: true,
+    replay: null,
+    hasReplay: history.has,
+    review() {
+      const id = this.lens.follow
+      const replay = history.open(id)
+      if (!replay) return
+      Object.assign(live, { debt: this.debt, rate: this.rate, paused: this.paused })
+      Object.assign(this, scene(replay.pool, id, false), { replay })
+      this.reset = redraw = true
+    },
+    seek(tick) {
+      this.replay.seek(tick)
+      this.frame = createFrame(this.pool)
+      this.lens.pool = this.frame.view
+      this.lens.update(0, true)
+      this.debt = 0
+      this.reset = redraw = true
+    },
+    resume() {
+      Object.assign(this, live)
+      this.replay = null
+      this.lens.resize()
+      this.reset = redraw = true
+    },
+  }
+  const ui = createPanel(player)
+  const hover = bindInput(player, ui)
+  const measure = params.has('stats') ? (await import('./stats.js')).meter(canvas, player, ocean.renderer) : null
 
   let last = 0,
-    debt = 0,
     lastUi = 0,
     redraw = true,
     still = false
@@ -49,31 +84,42 @@ async function start() {
     ocean.resize(Math.round(innerWidth * dpr), Math.round(innerHeight * dpr))
   }
   function draw() {
-    shells.update(view)
-    crabs.update(view)
+    const { lens, frame } = player
+    const { view } = frame
+    shells.update(view, lens.camera)
+    crabs.update(view, shells.models)
     animals.update(view)
     grounding.update(view)
-    ocean.draw(view, lens.camera, lens.radius, lens.closeUp)
+    ocean.draw(view, lens.camera, lens.radius, lens.closeUp, still)
   }
   window.addEventListener('resize', () => {
-    lens.resize()
+    player.lens.resize()
     player.reset = redraw = true
     resize(still ? 4900000 : budget)
   })
   document.addEventListener('visibilitychange', () => {
     player.reset = true
   })
-  function frame(now) {
+  function animate(now) {
+    const { lens, frame, pool, replay } = player
     const started = measure ? performance.now() : 0
     const dt = player.reset ? 0 : clamp((now - last) / 1000, 0, 0.1)
     player.reset = false
     last = now
     if (!player.paused) {
-      debt += dt * player.rate
-      while (debt >= STEP) {
-        if (debt < STEP * 2) capture()
-        step(pool)
-        debt -= STEP
+      player.debt += dt * player.rate
+      while (player.debt >= STEP) {
+        if (player.debt < STEP * 2) frame.capture()
+        if (replay) replay.next()
+        else history.advance()
+        player.debt -= STEP
+        if (replay && pool.tick === replay.end) {
+          frame.sample(1)
+          player.debt = 0
+          redraw = true
+          ui.run('play')
+          break
+        }
       }
       samples++
       gap += dt
@@ -89,8 +135,8 @@ async function start() {
         gap = samples = 0
       }
     }
-    if (!player.paused || view.shells.length !== pool.shells.length) {
-      sample(debt / STEP)
+    if (!player.paused || frame.view.shells.length !== pool.shells.length) {
+      frame.sample(player.debt / STEP)
       redraw = true
     }
     const moving = lens.update(dt)
@@ -110,12 +156,12 @@ async function start() {
       ui.sync()
       lastUi = now
     }
-    requestAnimationFrame(frame)
+    requestAnimationFrame(animate)
   }
   resize(player.paused ? 4900000 : budget)
   draw()
   document.querySelector('#loading').remove()
-  requestAnimationFrame(frame)
+  requestAnimationFrame(animate)
 }
 
 start().catch((error) => {

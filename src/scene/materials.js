@@ -4,7 +4,7 @@ const vertex = /* glsl */ `
   varying vec3 P, N, C;
   varying vec2 UV;
   varying vec3 local;
-  uniform float time, water;
+  uniform float time, water, flow;
 
   #ifdef SHOAL
     uniform float beats[8];
@@ -41,6 +41,7 @@ const vertex = /* glsl */ `
       float immersed = smoothstep(-.19,.18,water - P.y + .27 * UV.y);
       P.x += sway * (.124 * sin(time * 1.46 + P.z * 2.8 + P.x * 1.6) + .032 * sin(time * 3.44 + P.x * 7.)) * immersed;
       P.z += sway * .075 * cos(P.x * 2.86 + time * 1.45) * immersed;
+      P.xz += vec2(.061,.088) * flow * sway * immersed;
       P.y -= sway * (1. - immersed) * .21;
     #endif
     gl_Position = projectionMatrix * viewMatrix * vec4(P,1.);
@@ -51,7 +52,8 @@ const common = /* glsl */ `
   varying vec3 P, N, C, local;
   varying vec2 UV;
   uniform float time, water, damp, day, warmth;
-  uniform sampler2D shadowMapSun, grain;
+  uniform sampler2D grain;
+  uniform highp sampler2DShadow shadowMapSun;
   uniform mat4 sunPV;
   uniform vec3 sun;
 
@@ -63,16 +65,13 @@ const common = /* glsl */ `
   float field(vec2 p) { return texture2D(grain, p).b; }
 
   float castShadow(vec3 normal) {
-    vec3 q = (sunPV * vec4(P + normal * .007, 1.)).xyz * .5 + .5;
+    vec3 q = (sunPV * vec4(P + normal * .006, 1.)).xyz * .5 + .5;
     if (max(abs(q.x-.5),abs(q.y-.5)) >= .498) return 1.;
-    float z = q.z - .00028;
-    vec2 uv = q.xy * 2048. - .5, f = fract(uv);
-    vec2 base = floor(uv) + .5;
-    float a = step(z, texture2D(shadowMapSun, base/2048.).r);
-    float b = step(z, texture2D(shadowMapSun, (base+vec2(1.,0.))/2048.).r);
-    float c = step(z, texture2D(shadowMapSun, (base+vec2(0.,1.))/2048.).r);
-    float d = step(z, texture2D(shadowMapSun, (base+vec2(1.))/2048.).r);
-    return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+    // Four bilinear depth comparisons, rotated to avoid a square penumbra.
+    q.z -= .00025;
+    vec2 r = vec2(.84,.38)/2048.;
+    return .25*(texture(shadowMapSun,q+vec3(r,0.)) + texture(shadowMapSun,q-vec3(r,0.))
+          +texture(shadowMapSun,q+vec3(-r.y,r.x,0.)) + texture(shadowMapSun,q+vec3(r.y,-r.x,0.)));
   }
 
   vec3 shade(vec3 base, vec3 n, float gloss, float spec, float ao) {
@@ -84,9 +83,12 @@ const common = /* glsl */ `
     float up = max(0., n.y * .5 + .5);
     float clear = castShadow(n);
     vec3 sky = mix(vec3(.14,.125,.09),vec3(.376,.514,.612),up);
-    vec3 ambient = mix(vec3(.115,.235,.405)*(.47+.53*up),sky,day);
-    vec3 key = mix(vec3(.32,.61,.97),vec3(1.79,1.57,1.25),day);
-    key *= mix(vec3(1.),vec3(1.33,.74,.45),warmth);
+    vec3 ambient = mix(vec3(.116,.217,.392)*(.5+.5*up),sky,day);
+    // Sand bounce and light transmitted through shallow water onto downward-facing planes.
+    ambient += (1.-up)*mix(vec3(.17,.116,.07),vec3(.06,.18,.16),
+                           smoothstep(-.11,.41,water-P.y))*(.24+.76*day);
+    vec3 key = mix(vec3(.48,.75,1.15),vec3(1.82,1.55,1.19),day);
+    key *= mix(vec3(1.),vec3(1.56,.74,.36),warmth);
     float fresnel = pow(1.-nv,4.);
     float specular = pow(max(0.,dot(n,H)),gloss) * spec;
     vec3 reflected = reflect(-V,n);
@@ -115,10 +117,18 @@ const sand = /* glsl */ `
     vec3 n = normalize(N);
     if(n.y < 0.) n = -n;
     n = normalize(n + vec3(bump.x,.0,-bump.y)*1.65);
-    float wet = 1. - smoothstep(damp-.021,damp+.115,P.y);
-    float shore = smoothstep(water-.045,water+.02,P.y);
-    base *= mix(1.,.74,wet*shore);
-    vec3 light = shade(base * base, n, 64., .025 + wet*.15*shore, .48+.52*C.r);
+    // A receding tide leaves a reflective film below the last wash mark.
+    float height = P.y + .095*(field(p*.31)-.5) + .036*(field(p*1.34)-.5);
+    float wet = 1. - smoothstep(damp-.06,damp+.084,height);
+    float shore = smoothstep(water-.063,water+.052,P.y);
+    float film = wet*shore*(1.-smoothstep(.016,.33,height-water));
+    base *= mix(vec3(1.05,1.015,.94),vec3(.72,.73,.72),wet*shore);
+    n = normalize(mix(n,vec3(0.,1.,0.),film*.56));
+    vec3 light = shade(base * base, n, mix(48.,137.,film), .025 + wet*shore*.09 + .44*film, .48+.52*C.r);
+    vec3 reflection = reflect(normalize(P-cameraPosition),n);
+    float sheen = .13 + .21*pow(1.-max(0.,reflection.y),2.);
+    light = mix(light, mix(vec3(.24,.44,.68),vec3(.75,.92,1.),day),
+                film * sheen * (.47+.53*C.r) * smoothstep(-.2,.6,reflection.y));
     gl_FragColor = vec4(light,1.);
   }
 `
@@ -150,14 +160,16 @@ const basalt = /* glsl */ `
     vec3 green = mix(vec3(.18,.207,.086), vec3(.53,.61,.19), smoothstep(.39,.72,m));
     base = mix(base,green*(.18+albedo*2.67),algae*.93);
     float wet = 1.-smoothstep(damp,damp+.18,P.y + .06 * albedo.g);
-    base *= 1. -.26 * wet;
+    base *= 1. -.215 * wet;
     gl_FragColor=vec4(shade(base*base,n, mix(27.,105.,wet),.106+.46*wet,ao),1.);
   }
 `
 
 const solid = /* glsl */ `
   uniform float gloss, spec;
+  uniform bool shadowPass;
   void main() {
+    if (shadowPass) { gl_FragColor=vec4(0.); return; }
     vec3 n = normalize(N);
     if(dot(n, cameraPosition-P) < 0.) n = -n;
     vec3 base = C;
@@ -176,7 +188,14 @@ const solid = /* glsl */ `
       n = normalize(n + (texture2D(grain,local.xz*1.8).rgb-.5)*.17);
       base *= .80+blotch*.41+.055*threads;
       base *= (.78 + .23*sin(ridge*25.+.8*sin(UV.y*12.)) + vein + .19*UV.y);
-      base += .18*C*max(0.,-dot(sun,n));
+      float scatter = max(0.,-dot(sun,n));
+      base += C*vec3(.63,.78,.26)*scatter*UV.y;
+    #endif
+    #ifdef SHOAL
+      // A silver flank flashes as a turning fish rolls towards the sun.
+      float flank = smoothstep(.0,.012,abs(local.x))*(1.-smoothstep(.031,.047,abs(local.y)));
+      float flash = pow(max(0.,dot(n,normalize(sun+normalize(cameraPosition-P)))),9.);
+      base += vec3(.39,.62,.72)*flank*(.22+1.2*flash);
     #endif
     gl_FragColor = vec4(shade(base,n,gloss,spec,ao),1.);
   }
@@ -184,6 +203,8 @@ const solid = /* glsl */ `
 
 export function material(shared, body, extra = {}, defines = {}) {
   return new ShaderMaterial({
+    // Deforming geometry uses the same vertex program for its silhouette.
+    allowOverride: !(defines.FRONDS || defines.SHOAL || defines.ANEMONE),
     vertexShader: vertex,
     fragmentShader: common + body,
     side: DoubleSide,

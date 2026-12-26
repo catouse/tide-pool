@@ -3,6 +3,7 @@ const shapes = {
   moon: '<path d="M20 15.5A9 9 0 0 1 8.5 4 9 9 0 1 0 20 15.5Z"/><path d="M18 2v6m-3-3h6"/>',
   sound: '<path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
   mute: '<path d="M3 9h4l5-4v14l-5-4H3zM16.5 9.5l5 5m0-5-5 5"/>',
+  replay: '<path d="M3.5 4.5v6h6M3.8 10a8.5 8.5 0 1 1 1.4 7"/>',
   pause: '<path stroke-width="2.65" d="M8.5 5.2v13.6m7-13.6v13.6"/>',
   play: '<path d="M7 4.2 19.4 12 7 19.8Z" fill="currentColor" stroke-width="1.3"/>',
   full: '<path d="M8 3.7H3.7V8m12.3-4.3h4.3V8M3.7 16v4.3H8m8 0h4.3V16"/>',

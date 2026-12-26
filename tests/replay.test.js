@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { act, createPool } from '../src/sim/pool.js'
+import { exchanges } from '../src/sim/replay.js'
+
+const state = ({ inputs, random, ...world }) => world
+
+test('replaying, rewinding and scrubbing reproduce tide, splash and shell inputs without touching the live pool', () => {
+  const p = createPool()
+  const recorder = exchanges(p)
+  const frames = new Map()
+  while (!p.crabs[0].swaps && p.tick < 750) {
+    if (p.tick === 376) {
+      act(p, { type: 'tide', phase: 0.49 })
+      act(p, { type: 'splash', x: -2, z: -2 })
+    }
+    if (p.tick === 496) assert.ok(act(p, { type: 'offer', id: 'crab-3' }))
+    recorder.advance()
+    if ([324, 411, 497, 610, 689].includes(p.tick)) frames.set(p.tick, structuredClone(state(p)))
+  }
+  assert.equal(p.crabs[0].swaps, 1)
+  const clip = recorder.open('crab-1')
+  assert.equal(clip.start, 324)
+  assert.equal(clip.end, 689)
+  const live = JSON.stringify(p)
+  const random = p.random.copy()
+  for (const tick of [411, 497, 689, 324, 610, 411, 689]) {
+    clip.seek(tick - clip.start)
+    assert.deepEqual(state(clip.pool), frames.get(tick))
+  }
+  clip.next()
+  assert.equal(clip.pool.tick, clip.end)
+  assert.equal(JSON.stringify(p), live)
+  assert.equal(p.random(), random())
+})
+
+test('an interrupted inspection produces no clip, and separate crabs keep independent exchanges', () => {
+  const p = createPool()
+  const recorder = exchanges(p)
+  for (let i = 0; i < 340; i++) recorder.advance()
+  const c = p.crabs[0]
+  act(p, { type: 'splash', x: c.x, z: c.z })
+  for (let i = 0; i < 280; i++) recorder.advance()
+  assert.equal(recorder.open(c.id), null)
+  for (let i = 0; i < 3500; i++) recorder.advance()
+  for (const crab of p.crabs.slice(0, 2)) {
+    const clip = recorder.open(crab.id)
+    assert.ok(clip)
+    assert.ok(clip.start > 340)
+    clip.seek(Infinity)
+    const subject = clip.pool.crabs.find((item) => item.id === crab.id)
+    assert.equal(subject.state, 'settle')
+    assert.equal(subject.shell, crab.shell)
+    clip.seek(-1)
+    assert.equal(clip.pool.tick, clip.start)
+    assert.notEqual(recorder.open(crab.id).pool, clip.pool)
+  }
+})

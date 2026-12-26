@@ -1,4 +1,4 @@
-import { byId, tideHeight, tideLabel, act, HIGH, LOW, MAX_SHELLS } from '../sim/pool.js'
+import { byId, tideHeight, tideLabel, act, EXCHANGE, STEP, HIGH, LOW, MAX_SHELLS } from '../sim/pool.js'
 import { names } from '../scene/shells.js'
 import { icon } from './icons.js'
 
@@ -20,6 +20,7 @@ const pad = (n) => String(n).padStart(2, '0')
 const tideNames = ['低潮', '涨潮', '高潮', '退潮']
 const centimeters = (h) => (Math.round(100 * h) / 10).toFixed(1) + ' cm'
 const curveY = (t) => 6 + 23 * (1 - (tideHeight(t) - LOW) / (HIGH - LOW))
+const phaseOf = (percent) => Math.acos(1 - Number(percent) / 50) / (Math.PI * 2)
 const waveD = Array.from(
   { length: 121 },
   (_, i) => (i ? 'L' : 'M') + i * 1.5 + ' ' + curveY(i / 120).toFixed(2),
@@ -55,6 +56,7 @@ function markup() {
           <path d="${waveD}" stroke="#ffffff9c" stroke-width="1.45" fill="none"/>
           <path d="${waveD}" stroke="#a5f6dc" stroke-width="2" fill="none" clip-path="url(#progress)"/>
           <path id="guide" stroke="#fff" stroke-dasharray="2 2" opacity=".88"/>
+          <circle id="goal" r="3.5" fill="#173c40" stroke="#aff9e5" stroke-width="1.5" hidden/>
           <g id="dot"><circle r="6" fill="#b1fff0" opacity=".27"/><circle r="3.6" fill="#effffb"/></g>
         </svg>
       </button>
@@ -62,11 +64,21 @@ function markup() {
         <h2>调节潮位${button('close', 'close', '关闭')}</h2>
         <div class="phases">${tideNames.map((name, i) => button('phase-' + i, null, name, name)).join('')}</div>
         <input id="height" type="range" min="0" max="100" aria-label="潮位">
-        <div class="range-label"><span>${centimeters(LOW)}</span><span>${centimeters(HIGH)}</span></div>
+        <div class="range-label">
+          <span>${centimeters(LOW)}</span><span id="target"></span><span>${centimeters(HIGH)}</span>
+        </div>
       </section>
     </div>
     <div class="center">
-      <div id="activity" class="glass" aria-live="polite" hidden><em></em><span></span></div>
+      <div id="activity" class="glass" hidden>
+        <em></em><span aria-live="polite"></span>
+        ${button('review', 'replay', '回看换壳', '回看换壳')}
+      </div>
+      <nav id="review" class="glass" hidden aria-label="换壳回放">
+        <span>换壳回放</span>
+        <input type="range" min="0" value="0" aria-label="回放进度">
+        ${button('resume', 'close', '返回现场（Esc）', '返回现场')}
+      </nav>
       <nav id="dock" class="glass" aria-label="观察与互动">
         ${button('home', 'home', '全景（0）', '全景')}
         <i></i>
@@ -103,14 +115,21 @@ function markup() {
 
 function actionText(pool, c) {
   if (c.owner !== undefined) return names[c.kind] + ' · 空壳'
+  if (pool.shells.some((s) => s.offeredTo === c.id && s.falling)) return '等待空壳落底'
   const s = byId(pool, c.target)
   switch (c.state) {
-    case 'approach':
+    case 'approach': {
+      const previous = pool.crabs.findIndex((crab) => crab !== c && crab.previousShell === s.id)
+      if (previous >= 0) return '靠近 ' + pad(previous + 1) + ' 号留下的' + names[s.kind]
       return '正向' + names[s.kind] + '靠近'
+    }
     case 'inspect':
+      if (Math.cos(s.yaw - c.yaw) > -0.45) return '把壳口转向自己'
       return '用螯足试探壳口'
     case 'exchange':
-      return '转身，钻入新壳'
+      if (c.elapsed < EXCHANGE * 0.28) return '从旧壳中探出身体'
+      if (c.elapsed < EXCHANGE * 0.68) return '转身，腹部对准壳口'
+      return '倒退钻进' + names[s.kind]
     case 'settle':
       return '换壳成功 · ' + names[byId(pool, c.shell).kind]
     case 'hide':
@@ -122,7 +141,8 @@ function actionText(pool, c) {
   }
 }
 
-export function createPanel(pool, lens, player) {
+export function createPanel(player) {
+  const { pool, lens } = player
   const ui = document.createElement('div')
   ui.id = 'ui'
   ui.innerHTML = markup()
@@ -135,6 +155,7 @@ export function createPanel(pool, lens, player) {
   const level = $('#height'),
     status = $('#activity'),
     hint = $('#hint')
+  const timeline = $('#review input')
   const playback = control('play'),
     clock = $('#clock')
   const audio = new Audio()
@@ -203,6 +224,7 @@ export function createPanel(pool, lens, player) {
     inform(player.paused ? '继续播放后，空壳会落下' : '已投放' + names[s.kind], 1350)
   }
   function togglePlay() {
+    if (player.paused && player.pool.tick === player.replay?.end) player.seek(0)
     player.paused = !player.paused
     player.reset = true
     notice = ''
@@ -233,6 +255,10 @@ export function createPanel(pool, lens, player) {
     }
   }
   function run(cmd) {
+    if (player.replay) {
+      if (cmd === 'home' || cmd === 'title') cmd = 'resume'
+      if (!['play', 'speed', 'audio', 'full', 'plus', 'minus', 'hide', 'resume'].includes(cmd)) return
+    }
     if (cmd === 'tides') show(phases)
     else if (cmd === 'help') show(help)
     else if (cmd === 'close') close()
@@ -260,12 +286,22 @@ export function createPanel(pool, lens, player) {
         case 'offer':
           offer()
           break
+        case 'review':
+        case 'resume':
+          notice = ''
+          hint.hidden = true
+          if (cmd === 'review') player.review()
+          else player.resume()
+          playAudio()
+          break
         case 'play':
           togglePlay()
           break
-        case 'speed':
-          player.rate = { 1: 2, 2: 5, 5: 10, 10: 1 }[player.rate]
+        case 'speed': {
+          const rates = player.replay ? { 1: 0.5, 0.5: 2, 2: 1 } : { 1: 2, 2: 5, 5: 10, 10: 1 }
+          player.rate = rates[player.rate]
           break
+        }
         case 'audio':
           sound = !sound
           playAudio()
@@ -274,10 +310,10 @@ export function createPanel(pool, lens, player) {
           full()
           break
         case 'plus':
-          lens.zoom(-0.24)
+          player.lens.zoom(-0.24)
           break
         case 'minus':
-          lens.zoom(0.24)
+          player.lens.zoom(0.24)
           break
         case 'hide':
           ui.hidden = !ui.hidden
@@ -290,16 +326,39 @@ export function createPanel(pool, lens, player) {
     const item = e.target.closest('[data-action]')
     if (item) run(item.dataset.action)
   })
+  timeline.addEventListener('input', () => {
+    if (!player.paused) togglePlay()
+    player.seek(Number(timeline.value))
+    sync()
+  })
   level.addEventListener('input', () => {
     sliding = true
-    level.setAttribute('aria-valuetext', centimeters(LOW + ((HIGH - LOW) * level.value) / 100))
+    syncTarget(pool)
   })
   level.addEventListener('change', () => {
-    const h = Math.acos(1 - Number(level.value) / 50) / (Math.PI * 2)
-    act(pool, { type: 'tide', phase: h })
+    act(pool, { type: 'tide', phase: phaseOf(level.value) })
     sliding = false
     if (player.paused) inform('继续播放后潮位会变化')
+    sync()
   })
+  function syncTarget(pool) {
+    let phase = pool.change ? pool.change.start + pool.change.span : pool.phase
+    if (sliding) {
+      phase = phaseOf(level.value)
+      if (tideHeight(phase) < pool.level) phase = 1 - phase
+    }
+    const h = tideHeight(phase)
+    const pending = sliding || !!pool.change
+    if (!sliding) level.value = (100 * (h - LOW)) / (HIGH - LOW)
+    level.setAttribute('aria-valuetext', centimeters(h))
+    write($('#target'), pending ? '目标 ' + centimeters(h) : '')
+    const goal = $('#goal')
+    goal.toggleAttribute('hidden', !pending)
+    if (pending) {
+      goal.setAttribute('cx', phase * 180)
+      goal.setAttribute('cy', curveY(phase))
+    }
+  }
   function symbol(item, key, label) {
     if (item.dataset.symbol === key) return
     item.dataset.symbol = key
@@ -311,7 +370,22 @@ export function createPanel(pool, lens, player) {
     if (el.textContent !== text) el.textContent = text
   }
   function sync() {
+    const { pool, lens, replay } = player
     const c = byId(pool, lens.follow)
+    $('#dock').hidden = $('#tides').hidden = control('help').hidden = !!replay
+    $('#review').hidden = !replay
+    control('title').setAttribute('aria-label', replay ? '潮池 · Tide Pool，返回现场' : '潮池 · Tide Pool，回到全景')
+    control('review').hidden = !!replay || !!notice || !c?.shell || !!c.target || !player.hasReplay(c.id)
+    if (replay) {
+      const time = pool.tick - replay.start
+      const length = replay.end - replay.start
+      timeline.max = length
+      timeline.value = time
+      timeline.setAttribute(
+        'aria-valuetext',
+        (time * STEP).toFixed(1) + ' 秒，共 ' + (length * STEP).toFixed(1) + ' 秒',
+      )
+    }
     control('home').classList.toggle('active', !c && !lens.manual)
     control('follow').hidden = !!c?.shell
     $('#select').hidden = !c?.shell
@@ -320,7 +394,8 @@ export function createPanel(pool, lens, player) {
     status.hidden = !text
     if (text) write($('#activity span'), text)
     status.classList.toggle('success', c?.state === 'settle')
-    symbol(playback, player.paused ? 'play' : 'pause', player.paused ? '继续播放（空格）' : '暂停（空格）')
+    if (replay && pool.tick === replay.end) symbol(playback, 'replay', '重新播放（空格）')
+    else symbol(playback, player.paused ? 'play' : 'pause', player.paused ? '继续播放（空格）' : '暂停（空格）')
     write(control('speed').querySelector('span'), player.rate + '×')
     symbol(control('audio'), sound ? 'sound' : 'mute', sound ? '关闭水声' : '开启水声')
     symbol(
@@ -342,11 +417,7 @@ export function createPanel(pool, lens, player) {
     $('#dot').setAttribute('transform', 'translate(' + x + ' ' + y + ')')
     $('#guide').setAttribute('d', 'M' + x + ' ' + y + 'V36')
     $('#progress rect').setAttribute('width', x)
-    if (!sliding) {
-      const h = pool.change ? tideHeight(pool.change.start + pool.change.span) : pool.level
-      level.value = (100 * (h - LOW)) / (HIGH - LOW)
-      level.setAttribute('aria-valuetext', centimeters(h))
-    }
+    syncTarget(pool)
     if (popup === phases) tideNames.forEach((n, i) => control('phase-' + i).classList.toggle('active', n === tide))
     audio.volume = (0.44 + 0.26 * pool.level) * (1 - 0.18 * lens.closeUp)
   }
