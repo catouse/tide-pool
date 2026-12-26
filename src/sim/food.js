@@ -129,17 +129,20 @@ export function driftFood(p, dt) {
     const push = f.push * (1 - smooth(0, 5.7, age))
     const strength = Math.hypot(flow.x, flow.z)
     const mobile = !f.grounded || strength > 0.24
+    let floor
     if (mobile) {
       const x = f.x + (flow.x + push * Math.sin(f.yaw) * 0.13) * dt
       const z = f.z + (flow.z + push) * dt
-      if (surface(x, z) < f.y + 0.02) {
+      const height = surface(x, z)
+      if (height < f.y + 0.02) {
         f.x = x
         f.z = z
+        floor = height
       }
       f.yaw += dt * (0.21 * Math.sin(2.3 * age + f.x) + flow.z * 1.8 - flow.x)
     }
     const level = waterAt(p, f.x, f.z)
-    const ground = surface(f.x, f.z) + 0.013
+    const ground = (floor ?? surface(f.x, f.z)) + 0.013
     const lift = smooth(0.24, 1.08, strength)
     const float = age < f.buoyancy ? 1 : lift
     const vy = -0.215 + float * 0.55 + 0.04 * Math.sin(4 * age)

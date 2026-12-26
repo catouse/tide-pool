@@ -126,9 +126,26 @@ export function rockHeight(r, x, z, radius) {
   )
 }
 
+// The rock outlines never move. For each square keep every rock that
+// could touch it, including the largest walking clearance. The final
+// height and collision tests still use the exact coordinates and radius.
+const reach = 0.8
+const cells = Array.from({ length: 12 * 12 }, (_, i) => {
+  const x = (i % 12) - 5.5,
+    z = Math.floor(i / 12) - 5.5
+  return rocks.filter(
+    (r) => Math.abs(x - r.x) <= 0.5 + 1.15 * r.w + reach && Math.abs(z - r.z) <= 0.5 + 1.15 * r.d + reach,
+  )
+})
+
+function nearby(x, z) {
+  if (x < -6 || x >= 6 || z < -6 || z >= 6) return rocks
+  return cells[6 + Math.floor(x) + 12 * (6 + Math.floor(z))]
+}
+
 export function surface(x, z) {
   let y = bed(x, z)
-  for (const r of rocks) {
+  for (const r of nearby(x, z)) {
     if (Math.abs(x - r.x) > r.w * 1.15 || Math.abs(z - r.z) > r.d * 1.15) continue
     const u = (x - r.x) / r.w,
       v = (z - r.z) / r.d
@@ -139,7 +156,7 @@ export function surface(x, z) {
 }
 
 export function clearOfRocks(x, z, margin) {
-  for (const r of rocks) {
+  for (const r of margin > reach ? rocks : nearby(x, z)) {
     if (Math.abs(x - r.x) > r.w * 1.1 + margin || Math.abs(z - r.z) > r.d * 1.1 + margin) continue
     const dx = (x - r.x) / (r.w * 1.065 + margin),
       dz = (z - r.z) / (r.d * 1.065 + margin)

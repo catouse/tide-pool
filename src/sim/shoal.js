@@ -188,7 +188,7 @@ export function swim(p, f, i, shallows, dt) {
   // During a fast drawdown the destination depth is a forecast. A minnow
   // already retreating can still cross a low ridge before the water leaves.
   const room = escape ? p.level : shallows
-  if (clearOfRocks(nx, nz, 0.295 * f.size) && (bottom + 0.285 * f.size < room || bottom < bed(f.x, f.z))) {
+  if (clearOfRocks(nx, nz, 0.295 * f.size) && (bottom + 0.285 * f.size < room || bottom < floorAhead)) {
     f.x = nx
     f.z = nz
   } else {
@@ -218,7 +218,7 @@ export function swim(p, f, i, shallows, dt) {
         z = f.z + Math.cos(a) * dt * speed
       if (!clearOfRocks(x, z, 0.295 * f.size)) continue
       const y = bed(x, z)
-      if (y + 0.24 * f.size > p.level && y > bed(f.x, f.z)) continue
+      if (y + 0.24 * f.size > p.level && y > floorAhead) continue
       f.x = x
       f.z = z
       f.yaw = angle(f.yaw, a, 0.34)
@@ -228,7 +228,7 @@ export function swim(p, f, i, shallows, dt) {
     if (!slid) f.yaw = angle(f.yaw, heading, 0.24)
   }
   const above = clearShells(p, f, shallows)
-  const floor = bed(f.x, f.z)
+  const floor = f.x === nx && f.z === nz ? bottom : bed(f.x, f.z)
   const sx = Math.sin(f.yaw) * f.size,
     sz = Math.cos(f.yaw) * f.size
   // Include the lateral stroke of the tail, as in the shoal vertex shader.
