@@ -23,6 +23,35 @@ test('a chosen shell drifts until contact, then a directed wash cannot pull it t
   assert.equal(distance(s, held), 0)
 })
 
+test('minor drift error does not feed back into the school through a moving obstacle', () => {
+  function drift(delta) {
+    const pool = advanceSteps(createPool(55), 130)
+    const shell = byId(pool, pool.crabs[0].target)
+    const { x, z } = shell
+    shell.z += delta
+    assert.ok(act(pool, { type: 'stroke', x, z, dx: 0.4, dz: 0.13 }))
+    advanceSteps(pool, 60)
+    assert.ok(distance(shell, { x, z }) > 0.02)
+    return [shell.x, shell.z, pool.fish]
+  }
+  assert.deepEqual(drift(5e-13), drift(-5e-13))
+})
+
+test('a crab pinned at the end of a sidestep rests even a fraction short of the stopping distance', () => {
+  for (const gap of [0, 5e-13, 0.01]) {
+    const pool = createPool(21)
+    const c = pool.crabs[0],
+      worn = byId(pool, c.shell)
+    const obstacle = pool.shells[4]
+    Object.assign(c, { x: 0, z: 0, yaw: 0, check: 1, state: 'walk', goal: { x: 0.03 + gap, z: 0 } })
+    Object.assign(worn, { x: 0, z: -0.363 * worn.size })
+    Object.assign(obstacle, { x: -0.35 * (worn.size + obstacle.size) - 0.003, z: worn.z })
+    step(pool)
+    assert.equal(c.yaw, 0)
+    assert.equal(c.state, gap === 0.01 ? 'walk' : 'rest')
+  }
+})
+
 test('an incoming crest crosses the inlet before the beach, with no tide discontinuity', () => {
   const p = createPool()
   assert.ok(act(p, { type: 'wave' }))

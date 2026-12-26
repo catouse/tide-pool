@@ -401,8 +401,10 @@ function roll(p, s, dx, dz) {
     if (blocks(s.x - c.x + Math.sin(c.yaw) * d, s.z - c.z + Math.cos(c.yaw) * d, 0.35 * (worn.size + s.size)))
       return
   }
-  s.x += dx
-  s.z += dz
+  // A drifting shell integrates thousands of tiny surge differences. Keep
+  // the obstacle shared by all fish stable well below the contact tolerance.
+  s.x = Math.round((s.x + dx) * 1e10) / 1e10
+  s.z = Math.round((s.z + dz) * 1e10) / 1e10
   s.y = bed(s.x, s.z) + shellLift(s.size)
   scrape(p, s, dx, dz)
   s.yaw += (dx * Math.cos(s.yaw) - dz * Math.sin(s.yaw)) / (0.44 * s.size)
@@ -743,7 +745,9 @@ function advance(p, c, to, stop, seeking) {
         (distance(s, back) < 0.341 * (worn.size + s.size) && distance(s, back) < distance(s, worn))
       )
     })
-  if (blocked || (sidestep && !stride) || c.elapsed > 21) {
+  // A final sidestep can end a few ulps short of the goal. Treat that
+  // as stopped even when the shell prevents turning to face the target.
+  if (blocked || (sidestep && stride < 1e-10) || c.elapsed > 21) {
     if (seeking) {
       c.avoid = to.id
       c.retryAt = p.time + 6
