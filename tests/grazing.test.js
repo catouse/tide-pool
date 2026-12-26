@@ -36,6 +36,25 @@ test('two small snails graze damp stone, withdraw from a splash and leave a narr
   assert.ok(p.grazed.every((n) => !n))
 })
 
+test('sunlit wet pores grow over a rasp sooner than shaded or exposed stone', () => {
+  const p = advanceSteps(createPool(27), 2520)
+  function recover(day, wet) {
+    const q = { tick: p.tick, snails: [], grazed: p.grazed.slice(), day, wet }
+    for (let i = 0; i < 120; i++) {
+      q.tick += 30
+      graze(q, 30 * STEP)
+    }
+    return q.grazed
+  }
+  const bright = recover(1, 1.59),
+    dim = recover(0, 1.59),
+    dry = recover(1, 0)
+  const bare = (map) => map.reduce((total, n) => total + n, 0)
+  assert.ok(bare(bright) < bare(dim) && bare(dim) < bare(dry))
+  assert.ok(bright.some((n, i) => n === 0 && dry[i] > 50))
+  assert.ok(bright.some((n) => n > 90))
+})
+
 test('replaying the second exchange restores and regrows its own copy of the algae', () => {
   const p = createPool(),
     clips = exchanges(p)

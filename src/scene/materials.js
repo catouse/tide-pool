@@ -232,9 +232,11 @@ const basalt = /* glsl */ `
       if (dot(uv,uv)<.21) {
         vec2 tile = vec2((uv.x+.5+${i}.0)/${sites.length}.0,uv.y+.5);
         float track = texture2D(grazed,tile).r;
+        float fleck = clamp(.5 + 1.7*vein.x + 1.2*bump.z, 0., 1.);
+        track = mix(track, smoothstep(.04+.34*fleck,.64+.29*fleck,track), .8);
         float crown = 1.-smoothstep(.18,.44,length(uv));
         algae=mix(algae,max(algae,.48+.36*m),crown)*(1.-track);
-        base *= 1.+track*.185;
+        base *= 1.+track*(.39-.16*fleck);
       }
     }`,
       )
