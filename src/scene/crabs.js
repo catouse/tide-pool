@@ -1,0 +1,386 @@
+import { Color, Group, SphereGeometry, Vector3 } from 'three'
+import { randomStream, TAU, smooth, mix, clamp } from '../sim/math.js'
+import { bed } from '../sim/habitat.js'
+import { EXCHANGE, INSPECT } from '../sim/pool.js'
+import { Instances, Patch } from './geometry.js'
+import { material } from './materials.js'
+
+const palette = [
+  [0xd2370d, 0xf35216, 0x8a210b, 0xff742d, 0xfad998],
+  [0xb8502b, 0xe17a3b, 0x742913, 0xf0a153, 0xffe1a3],
+  [0x803121, 0xb63b1d, 0x661808, 0xdc6738, 0xffcf83],
+]
+
+const cuticle = /* glsl */ `
+  void main() {
+    vec3 n = normalize(N);
+    if (dot(n,cameraPosition - P) < 0.) n = -n;
+    vec2 p = local.xz * vec2(3.5,3.2) + local.y * vec2(1.7,-3.45);
+    #ifdef USE_INSTANCING
+      p = (local.xz + local.y*vec2(1.7,-3.45))*.256;
+    #endif
+    vec4 tiny = texture2D(grain,p*2.9);
+    float spot = smoothstep(.775,.874,field(p*3.72));
+    float spot2 = smoothstep(.725,.86,field(p*1.48));
+    n = normalize(n+(tiny.rgb-.5)*.26);
+    vec3 base = mix(C,vec3(1.,.73,.45),spot*.62+.16*spot2);
+    base *= .68+.53*tiny.b+.13*tiny.a;
+    gl_FragColor=vec4(shade(base*vec3(1.35,1.14,.96),n,87.,.216,1.),1.);
+  }
+`
+
+function carapace(mat, skin, colors, rng) {
+  const [red, orange, deep, rust, cream] = colors
+  const g = new Group(),
+    shell = new Patch(),
+    eyes = new Patch(),
+    detail = new Patch()
+  shell.oval(0, 0.004, -0.012, 0.164, 0.114, 0.197, red, 28, 16)
+  shell.oval(0, 0.028, 0.069, 0.151, 0.099, 0.131, orange, 22, 14)
+  shell.oval(0, -0.042, 0.129, 0.073, 0.072, 0.071, deep, 16, 10)
+  for (const s of [-1, 1]) {
+    shell.oval(s * 0.1, 0.02, 0.109, 0.066, 0.06, 0.062, rust, 18, 12)
+    shell.tube([
+      [0.014 * s, 0.094, 0.109, 0.034, red],
+      [0.021 * s, 0.108, 0.136, 0.023, rust],
+      [0.024 * s, 0.12, 0.18, 0.001, cream],
+    ])
+    // Ringed, independently supported eyestalks and glossy black corneas.
+    shell.tube(
+      [
+        [0.076 * s, 0.042, 0.145, 0.042, red],
+        [0.085 * s, 0.073, 0.16, 0.034, orange],
+        [0.091 * s, 0.084, 0.168, 0.033, cream],
+        [0.094 * s, 0.133, 0.189, 0.026, orange],
+        [0.098 * s, 0.156, 0.199, 0.027, rust],
+        [0.099 * s, 0.171, 0.208, 0.032, cream],
+        [0.099 * s, 0.184, 0.212, 0.031, deep],
+      ],
+      14,
+    )
+    eyes.oval(0.099 * s, 0.19, 0.217, 0.035, 0.038, 0.033, 0x160d0a, 20, 13)
+    eyes.oval(0.098 * s - 0.01, 0.21, 0.242, 0.009, 0.008, 0.007, 0xffefc9, 10, 6)
+    eyes.oval(0.098 * s + 0.012, 0.205, 0.247, 0.0035, 0.0035, 0.003, 0xf8faff, 8, 5)
+    for (let i = 0; i < 7; i++) {
+      const x = s * (0.013 + i * 0.008)
+      detail.tube(
+        [
+          [x, -0.036, 0.166, 0.009, rust],
+          [x * 1.37, -0.02, 0.207, 0.007, orange],
+          [x * 1.35, -0.039 + rng() * 0.035, 0.24, 0.001, cream],
+        ],
+        5,
+      )
+    }
+    for (let i = 0; i < 40; i++) {
+      const a = rng() * Math.PI,
+        b = rng() * Math.PI * 0.48,
+        w = 0.0025 + 0.004 * rng()
+      const x = 0.163 * s * Math.cos(b) * Math.sin(a),
+        z = 0.197 * Math.cos(b) * Math.cos(a)
+      detail.oval(x, 0.007 + 0.115 * Math.sin(b), z - 0.011, w, w * 0.7, w, cream, 5, 3)
+    }
+  }
+  g.add(shell.mesh(skin), eyes.mesh(mat.gloss), detail.mesh(mat.soft))
+  return g
+}
+
+function abdomen(mat, colors) {
+  const [, orange, , rust, cream] = colors
+  const patch = new Patch()
+  for (let i = 0; i < 8; i++) {
+    const a = i * 0.305
+    patch.oval(
+      0.042 - 0.057 * Math.cos(a),
+      0.003 + 0.065 * (1 - Math.cos(a)),
+      -0.075 - 0.27 * Math.sin(a),
+      0.119 - i * 0.007,
+      0.092 - i * 0.004,
+      0.096 - i * 0.004,
+      i === 0 ? orange : i === 1 ? rust : cream,
+      14,
+      10,
+      0,
+      0.45 * a,
+    )
+  }
+  return patch.mesh(mat.matte)
+}
+
+function feeler(side, mat, color, small) {
+  const p = new Patch()
+  if (small) {
+    p.tube(
+      [
+        [0, 0, 0, 0.012, color],
+        [0, 0.01, 0.086, 0.009, color],
+        [0.012 * side, 0.038, 0.129, 0.006, 0xf1914b],
+        [0.015 * side, 0.064, 0.195, 0.004, 0xffdc91],
+        [0.012 * side, 0.07, 0.244, 0.0008, 0xffdfae],
+      ],
+      7,
+    )
+    p.tube(
+      [
+        [0.012 * side, 0.038, 0.129, 0.005, 0xe79960],
+        [0.026 * side, 0.017, 0.213, 0.001, 0xf9b456],
+      ],
+      6,
+    )
+  } else {
+    const stations = []
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12
+      stations.push([
+        side * (0.19 * t + 0.082 * Math.sin(t * 2.3)),
+        0.08 * Math.sin(t * 3.2) + 0.038 * t,
+        0.62 * t,
+        (0.008 - 0.0068 * t) * (i < 2 ? 1.38 : 1),
+        i < 2 ? color : i % 3 === 0 ? 0xf9bc75 : 0x984321,
+      ])
+    }
+    p.tube(stations, 6)
+  }
+  const mesh = p.mesh(mat.soft)
+  mesh.position.set(side * (small ? 0.037 : 0.113), small ? 0.046 : 0.024, small ? 0.185 : 0.126)
+  return mesh
+}
+
+function claw(side, skin, colors, rng) {
+  const [red, orange, deep, rust, cream] = colors
+  const hand = new Group(),
+    palm = new Patch(),
+    thumb = new Patch()
+  palm.oval(0, 0, 0.028, 0.094, 0.087, 0.124, orange, 22, 14)
+  palm.oval(0.025 * side, 0.008, 0.056, 0.073, 0.08, 0.1, red, 15, 12)
+  // The curved lower finger is fixed, the upper finger closes against it.
+  palm.tube(
+    [
+      [side * 0.032, -0.012, 0.076, 0.065, orange],
+      [side * 0.027, -0.024, 0.131, 0.053, orange],
+      [side * 0.006, -0.036, 0.179, 0.036, rust],
+      [-side * 0.029, -0.033, 0.211, 0.022, cream],
+      [-side * 0.063, -0.012, 0.225, 0.014, deep],
+      [-side * 0.078, -0.005, 0.227, 0.003, 0x451c12],
+    ],
+    13,
+  )
+  thumb.tube(
+    [
+      [0, 0, 0, 0.043, red],
+      [-side * 0.029, 0.016, 0.053, 0.041, orange],
+      [-side * 0.042, 0.017, 0.094, 0.034, rust],
+      [-side * 0.048, 0.003, 0.13, 0.023, cream],
+      [-side * 0.04, -0.02, 0.152, 0.015, deep],
+      [-side * 0.032, -0.04, 0.164, 0.003, 0x36180d],
+    ],
+    12,
+  )
+  palm.oval(-0.047 * side, 0.035, 0.066, 0.045, 0.054, 0.051, red, 11, 7)
+  for (let i = 0; i < 77; i++) {
+    const a = rng() * TAU,
+      b = rng() * Math.PI * 0.5
+    const x = Math.cos(a) * 0.098 * Math.cos(b),
+      z = 0.028 + Math.sin(a) * 0.132 * Math.cos(b)
+    const y = 0.091 * Math.sin(b),
+      w = 0.0028 + 0.005 * rng()
+    palm.oval(x, y, z, w, w, w, i % 4 === 0 ? rust : cream, 5, 3)
+  }
+  for (let i = 0; i < 42; i++) {
+    const t = rng(),
+      sign = i % 2 ? 1 : -1
+    const x = sign * (0.081 - 0.019 * t),
+      y = -0.015 + rng() * 0.051,
+      z = 0.014 + 0.13 * t
+    const len = 0.024 + rng() * 0.04
+    palm.tube(
+      [
+        [x, y, z, 0.0027, rust],
+        [x + sign * len * 0.4, y + len * 0.32, z + len * 0.3, 0.0019, cream],
+        [x + sign * len * 0.62, y + len * 0.73, z + len, 0.0001, cream],
+      ],
+      4,
+    )
+  }
+  const finger = thumb.mesh(skin)
+  finger.position.set(-0.045 * side, 0.038, 0.066)
+  hand.add(palm.mesh(skin), finger)
+  return { hand, finger }
+}
+
+function limbShape() {
+  const seg = new Patch()
+  const stations = [
+    [-0.07, 0.27, 0x7a422b],
+    [0, 0.81, 0x993e1c],
+    [0.094, 1, 0xfeb978],
+    [0.18, 1.02, 0xfff2c3],
+    [0.26, 0.98, 0xffedd2],
+    [0.36, 0.93, 0xff823a],
+    [0.66, 0.79, 0xffb188],
+    [0.77, 0.75, 0xfff6e4],
+    [0.89, 0.8, 0xd2643a],
+    [1, 0.61, 0x983d2a],
+    [1.05, 0.18, 0x6d301d],
+  ]
+  seg.grid(
+    12,
+    stations.length - 1,
+    (u, v, i, j) => {
+      const [h, w, color] = stations[j]
+      seg.add(w * Math.cos(u * TAU), h - 0.5, w * Math.sin(u * TAU), color, u, v, 1.27)
+    },
+    true,
+  )
+  for (let i = 0; i < 10; i++) {
+    const t = (i + 0.5) / 10,
+      a = i * 2.4,
+      x = Math.cos(a),
+      z = Math.sin(a),
+      r = 0.93 - 0.2 * t
+    seg.tube(
+      [
+        [x * r, t - 0.5, z * r, 0.071, 0xdc7c3a],
+        [x * (r + 0.27), t - 0.474, z * (r + 0.27), 0.039, 0xfed291],
+        [x * (r + 0.42), t - 0.443, z * (r + 0.42), 0.002, 0xffedbf],
+      ],
+      4,
+    )
+  }
+  return seg.geometry()
+}
+
+function makeCrab(c, index, mat, skin, geo) {
+  const colors = palette[index],
+    [red, orange, deep, rust, cream] = colors
+  const rng = randomStream(1326 + index)
+  const root = new Group()
+  const face = carapace(mat, skin, colors, rng)
+  const tail = abdomen(mat, colors)
+  const limbs = new Instances(geo, skin, 30)
+  const joints = new Instances(new SphereGeometry(1, 10, 6), mat.wet, 42)
+  const tips = new Instances(geo, mat.matte, 10)
+  const hands = [],
+    feelers = []
+  for (const s of [-1, 1]) {
+    const group = claw(s, skin, colors, rng)
+    group.hand.scale.setScalar(s < 0 ? 1.14 : 0.83)
+    hands.push(group)
+    root.add(group.hand)
+    for (const small of [true, false]) {
+      const a = feeler(s, mat, orange, small)
+      feelers.push(a)
+      face.add(a)
+    }
+  }
+  root.add(face, tail, limbs, joints, tips)
+  root.scale.setScalar(c.size)
+  root.traverse((o) => {
+    o.userData.id = c.id
+  })
+  const p = new Vector3(),
+    q = new Vector3(),
+    r = new Vector3(),
+    foot = new Vector3()
+  const pale = new Color(cream).multiplyScalar(1.25)
+  const vertex = (v, size, tint) => joints.place(v.x, v.y, v.z, size, size * 0.96, size, 0, tint)
+  function animate(time) {
+    const sn = Math.sin(c.yaw),
+      cs = Math.cos(c.yaw)
+    const tucked = c.tuck
+    const inspect = c.state === 'inspect' ? Math.sin(Math.PI * clamp(c.elapsed / INSPECT)) ** 0.56 : 0
+    const exposed = c.state === 'exchange' ? Math.sin(Math.PI * clamp(c.elapsed / EXCHANGE)) : 0
+    const pulse = time * 2.73 + index
+    const bob = 0.012 * c.speed * Math.sin(c.gait * 2) + 0.0035 * Math.sin(pulse)
+    const y = 0.211 + bob - tucked * 0.026 + exposed * 0.032
+    const nose = -0.015 - 0.148 * tucked + 0.036 * inspect
+    root.position.set(c.x, c.y, c.z)
+    root.rotation.y = c.yaw
+    root.scale.setScalar(c.size)
+    face.position.set(0, y, nose)
+    face.rotation.set(0.24 * inspect + 0.22 * tucked, 0.058 * Math.sin(pulse), 0.046 * Math.sin(c.gait) * c.speed)
+    tail.position.set(0, y, nose)
+    tail.scale.z = 0.79 + exposed * 0.32
+    tail.rotation.y = exposed * 0.33
+    for (let i = 0; i < feelers.length; i++) {
+      const s = i < 2 ? -1 : 1
+      const scan = Math.sin(time * (i % 2 ? 2.68 : 6.3) + i * 2.6)
+      feelers[i].rotation.set(
+        (i % 2 ? 0.13 : -0.16) + 0.12 * scan + 0.24 * inspect,
+        s * (0.115 + 0.2 * scan + 0.095 * Math.sin(time * 3.2 + i) - 0.275 * inspect),
+        -0.16 * s,
+        'YXZ',
+      )
+      feelers[i].scale.z = 1 - 0.78 * tucked
+    }
+    limbs.count = joints.count = tips.count = 0
+    for (let i = 0; i < 4; i++) {
+      const s = i % 2 ? 1 : -1,
+        front = i < 2
+      const f = c.feet[i],
+        dx = (f.x - c.x) / c.size,
+        dz = (f.z - c.z) / c.size
+      foot.set(dx * cs - dz * sn, (f.y - c.y) / c.size + 0.007, dx * sn + dz * cs)
+      foot.x = mix(foot.x, 0.182 * s, tucked)
+      foot.z = mix(foot.z, nose + 0.04, tucked)
+      foot.y = mix(foot.y, 0.105, tucked)
+      const reach = 1 - tucked * 0.58
+      p.set(s * 0.104, y - 0.037, (front ? 0.053 : -0.019) + nose)
+      q.set(s * 0.258 * reach, y + 0.081 - tucked * 0.034, (front ? 0.145 : 0.052) * reach + nose)
+      const bend = front ? foot.z * .74 : Math.max(.024,foot.z * .58 + .089)
+      r.set(foot.x * 0.75 + reach * 0.034 * s, y + 0.076 + foot.y * 0.48, bend + nose * 0.23)
+      limbs.bone(p, q, 0.056, orange, 0.84)
+      limbs.bone(q, r, 0.046, orange, 0.87)
+      vertex(q, 0.042, deep)
+      vertex(r, 0.038, red)
+      p.set(mix(r.x, foot.x, 0.78) + s * 0.052, mix(r.y, foot.y, 0.61), mix(r.z, foot.z, 0.72))
+      limbs.bone(r, p, 0.033, orange, 0.71)
+      vertex(p, 0.026, rust)
+      q.lerpVectors(p, foot, 0.62)
+      q.x += s * 0.012
+      tips.bone(p, q, 0.021, pale)
+      tips.bone(q, foot, 0.015, deep)
+    }
+    for (let k = 0; k < 2; k++) {
+      const s = k === 0 ? -1 : 1,
+        { hand, finger } = hands[k]
+      const pick = 0.5 + 0.5 * Math.sin(5.9 * time + k * 2.63),
+        reach = 1 - tucked * 0.57
+      const open = inspect * (0.34 + 0.66 * pick)
+      const z = (k ? 0.295 : 0.312) + inspect * (0.12 + 0.058 * pick) + 0.027 * Math.sin(c.gait + k) * c.speed
+      const across = s * (0.233 + Math.sin(pulse * 0.84 + k) * 0.022 - 0.042 * inspect) * reach
+      const base =
+        (bed(c.x + (across * cs + z * sn) * c.size, c.z + (z * cs - across * sn) * c.size) - c.y) / c.size
+      const h = Math.max(0.128 + base, y - 0.07 + inspect * (0.075 + 0.075 * pick) + 0.02 * pick)
+      p.set(0.086 * s, y - 0.051, nose + 0.064)
+      q.set(0.286 * s * reach, y - 0.039, nose + 0.123)
+      r.set(across, h, (z - 0.054) * reach + nose)
+      limbs.bone(p, q, 0.056, deep)
+      limbs.bone(q, r, 0.063, red)
+      vertex(q, 0.053, red)
+      vertex(r, 0.054, rust)
+      hand.position.set(across, h, z * reach + nose)
+      hand.rotation.set(0.19 - 0.27 * open, -s * (0.28 + 0.21 * inspect), -0.42 * s, 'YXZ')
+      finger.rotation.x = -0.09 - 0.17 * pick - 0.48 * open
+      finger.rotation.y = -0.13 * s * open
+    }
+    limbs.flush()
+    joints.flush()
+    tips.flush()
+  }
+  return { root, animate }
+}
+
+export function createCrabs(pool, mat, shared) {
+  const root = new Group(),
+    skin = material(shared, cuticle),
+    limb = limbShape()
+  const crabs = pool.crabs.map((c, i) => makeCrab(c, i, mat, skin, limb))
+  for (const crab of crabs) root.add(crab.root)
+  return {
+    root,
+    update(p) {
+      for (const crab of crabs) crab.animate(p.time)
+    },
+  }
+}

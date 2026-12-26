@@ -1,0 +1,704 @@
+import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
+import { bed, clearOfRocks, surface } from './habitat.js'
+
+export const STEP = 1 / 60
+export const PERIOD = 144
+export const LOW = 0.045,
+  HIGH = 1.59
+export const INSPECT = 3.6,
+  EXCHANGE = 2.45
+export const MAX_SHELLS = 20
+export const tideHeight = (phase) => mix(LOW, HIGH, 0.5 - 0.5 * Math.cos(phase * TAU))
+export function tideLabel(p) {
+  if (p.level < LOW + 0.023) return '低潮'
+  if (p.level > HIGH - 0.023) return '高潮'
+  return p.trend < 0 ? '退潮' : '涨潮'
+}
+const shellLift = (size) => 0.32 * size
+const carryDistance = (size) => 0.363 * size
+const reach = (c, s) => 0.36 * s.size + 0.432 * c.size
+const anemones = [
+  [-3.21, -1.87, 0.35, 0],
+  [-3.12, -1.42, 0.205, 1],
+  [-2.9, -2.06, 0.175, 0],
+  [-2.56, 0.49, 0.255, 2],
+  [-2.9, 0.37, 0.18, 2],
+  [1.32, -2.28, 0.33, 1],
+  [1.15, -1.94, 0.2, 0],
+  [2.83, -0.91, 0.23, 1],
+  [3.39, 0.31, 0.29, 2],
+  [-2.47, 2.17, 0.31, 0],
+  [-2.86, 2.29, 0.18, 2],
+  [-0.88, -3.96, 0.24, 0],
+]
+
+const walkers = [
+  [-0.83, 0.41, 1.12, 1.05, 0.88, 0],
+  [-2.26, -1.33, 0.25, 0.76, 0.66, 2],
+  [3.09, 1.57, -1.25, 0.61, 0.55, 3],
+]
+
+function addShell(pool, x, z, yaw, size, kind, owner = null) {
+  const shell = {
+    id: 'shell-' + (pool.shells.length + 1),
+    x,
+    z,
+    yaw,
+    size,
+    kind,
+    y: bed(x, z) + shellLift(size),
+    owner,
+    claimed: null,
+    falling: false,
+    pitch: -0.15,
+  }
+  pool.shells.push(shell)
+  return shell
+}
+
+export function createPool(seed = 27) {
+  const pool = {
+    seed,
+    random: randomStream(seed),
+    tick: 0,
+    time: 0,
+    phase: 0.228,
+    level: tideHeight(0.228),
+    wet: tideHeight(0.228) + 0.04,
+    hour: 9.4,
+    day: 1,
+    trend: 1,
+    change: null,
+    shells: [],
+    crabs: [],
+    ripples: [],
+    events: [],
+    inputs: [],
+    fish: [],
+  }
+  pool.anemones = anemones.map(([x, z, r, kind], i) => {
+    const y = surface(x, z)
+    return { id: 'anemone-' + i, x, z, y, r, kind, open: smooth(0.02, 0.19, pool.level - y), retreat: 0 }
+  })
+  for (const [x, z, yaw, size, scale, kind] of walkers) {
+    const id = 'crab-' + (pool.crabs.length + 1)
+    const shell = addShell(pool, x, z, yaw, scale, kind, id)
+    const c = {
+      id,
+      size,
+      x,
+      z,
+      y: bed(x, z),
+      yaw,
+      shell: shell.id,
+      target: null,
+      goal: null,
+      state: 'rest',
+      elapsed: 0,
+      wait: 1.4 + pool.crabs.length * 5,
+      check: 0,
+      gait: 0,
+      speed: 0,
+      tuck: 0,
+      swaps: 0,
+      feet: [],
+    }
+    pool.crabs.push(c)
+    carry(c, shell)
+    feet(c, 0, true)
+  }
+  addShell(pool, 1.24, 0.99, -1.04, 1.105, 1)
+  addShell(pool, 1.34, -0.94, 0.31, 0.49, 3)
+  addShell(pool, -1.05, 2.19, 1.34, 0.53, 4)
+  for (let i = 0; i < 8; i++) {
+    const x = -1.1 + ((i % 4) - 1.5) * 0.34,
+      z = -2.6 + (Math.floor(i / 4) + pool.random()) * 0.28
+    pool.fish.push({
+      id: 'fish-' + i,
+      x,
+      z,
+      y: bed(x, z) + 0.19,
+      yaw: -0.62,
+      fear: 0,
+      beat: i,
+      size: 0.7 + pool.random() * 0.55,
+    })
+  }
+  return pool
+}
+
+export function byId(pool, id) {
+  return pool.crabs.find((c) => c.id === id) ?? pool.shells.find((s) => s.id === id)
+}
+
+function log(p, type, c, s) {
+  p.events.push({ tick: p.tick, type, crab: c?.id, shell: s?.id })
+  if (p.events.length > 40) p.events.shift()
+}
+
+function setState(c, state, wait = 0) {
+  c.state = state
+  c.elapsed = 0
+  c.wait = wait
+  c.speed = 0
+}
+
+function release(p, c) {
+  const shell = byId(p, c.target)
+  if (shell?.claimed === c.id) {
+    shell.claimed = null
+    shell.pitch = -0.15
+  }
+  c.target = null
+  c.goal = null
+}
+
+function ripple(p, x, z, strength) {
+  if (p.ripples.length === 6) p.ripples.shift()
+  p.ripples.push({ x, z, strength, time: p.time })
+}
+
+// A wave only disturbs animals near the point of impact. The committed turn is brief
+// and cannot be cancelled halfway, when the soft abdomen is already out of the shell.
+function disturb(p, x, z) {
+  const pt = { x, z }
+  if (surface(x, z) < p.level) ripple(p, x, z, 1)
+  for (const c of p.crabs) {
+    if (distance(c, pt) > 1.23 || c.state === 'exchange') continue
+    log(p, 'startle', c, byId(p, c.target))
+    release(p, c)
+    setState(c, 'hide', 3.4)
+  }
+  for (const animal of p.anemones) {
+    if (distance(animal, pt) < 0.93) animal.retreat = 2.2
+  }
+  for (const f of p.fish) {
+    if (distance(f, pt) > 2.3) continue
+    f.fear = 1
+    f.yaw = bearing(pt, f)
+  }
+}
+
+// Test the swept path, allowing neighbours that start close together to separate.
+function clearance(p, a, b) {
+  const shells = byId(p, a.shell).size + byId(p, b.shell).size
+  return Math.max(0.665 * (a.size + b.size), 0.705 * shells)
+}
+
+// The rear of the carried shell sweeps a wider arc when the crab pivots.
+function turnRadius(p, c) {
+  return Math.max(0.51 * c.size, 0.714 * byId(p, c.shell).size)
+}
+
+function clearPath(p, a, b, stop = 0) {
+  const length = Math.max(0, distance(a, b) - stop)
+  const count = Math.ceil(length * 5)
+  const yaw = bearing(a, b)
+  const dx = Math.sin(yaw),
+    dz = Math.cos(yaw)
+  function crosses(obstacle, radius) {
+    const x = obstacle.x - a.x,
+      z = obstacle.z - a.z
+    const d = Math.min(x * dx + z * dz, length)
+    return d > 0 && (x - d * dx) ** 2 + (z - d * dz) ** 2 < radius * radius
+  }
+  for (const c of p.crabs) {
+    if (c !== a && crosses(c, clearance(p, a, c) + 0.015)) return false
+  }
+  const radius = turnRadius(p, a)
+  for (const s of p.shells) {
+    if (!s.owner && s !== b && (s.claimed || b.id || !a.detour) && crosses(s, radius + 0.38 * s.size)) return false
+  }
+  for (let i = 1; i <= count; i++) {
+    const d = (length * i) / count
+    if (!clearOfRocks(a.x + dx * d, a.z + dz * d, 0.61 * a.size)) return false
+  }
+  return true
+}
+
+function freeSpot(p, pos, c, radius, canPush = false) {
+  return (
+    Math.abs(pos.x) < 3.62 &&
+    pos.z > -2.93 &&
+    pos.z < 2.77 &&
+    clearOfRocks(pos.x, pos.z, radius) &&
+    clearPath(p, c, pos) &&
+    p.crabs.every((other) => other === c || distance(other, pos) > radius + turnRadius(p, other)) &&
+    p.shells.every(
+      (s) => s.owner || (canPush && !s.claimed && !s.falling) || distance(s, pos) > radius + 0.35 * s.size,
+    )
+  )
+}
+
+function offer(p, c) {
+  if (!c?.shell || c.target || p.shells.length >= MAX_SHELLS || c.state === 'hide') return false
+  if (p.shells.some((s) => s.falling && s.offeredTo === c.id)) return false
+  const newSize = c.size * 1.07
+  for (let i = 0; i < 32; i++) {
+    const yaw = c.yaw + i * 2.4,
+      radius = (1.56 - 0.4 * (i / 32)) * c.size
+    const x = c.x + radius * Math.sin(yaw),
+      z = c.z + radius * Math.cos(yaw)
+    if (!freeSpot(p, { x, z }, c, newSize * 0.52)) continue
+    const s = addShell(p, x, z, yaw + Math.PI - 0.85, newSize, (byId(p, c.shell).kind + 1) % 5)
+    s.y = Math.max(s.y, p.level) + 1.3
+    s.falling = true
+    s.velocity = 0
+    s.offeredTo = c.id
+    c.goal = null
+    c.detour = false
+    setState(c, 'rest', 1)
+    log(p, 'offer', c, s)
+    return s
+  }
+  return false
+}
+
+// All environmental input goes through the same step-stamped, replayable interface.
+export function act(p, input) {
+  let result = true
+  if (input.type === 'splash') disturb(p, input.x, input.z)
+  else if (input.type === 'offer') result = offer(p, byId(p, input.id))
+  else if (input.type === 'tide') {
+    // Reflect the phase around high tide to reverse the current without
+    // jumping the water line or winding through the opposite extreme.
+    const goingUp = input.direction ? input.direction > 0 : tideHeight(input.phase) > p.level
+    const start = goingUp === p.phase < 0.5 ? p.phase : 1 - p.phase
+    const phase = input.direction ? mix(start, goingUp ? 0.5 : 1, 0.5) : input.phase
+    const end = goingUp === phase < 0.5 ? phase : 1 - phase
+    const span = end - start
+    p.change = { start, span, age: 0, duration: Math.max(1, Math.abs(span) * 13) }
+  } else return false
+  if (result) p.inputs.push({ ...input, tick: p.tick })
+  return result
+}
+
+function environment(p) {
+  const old = p.level
+  if (p.change) {
+    const d = p.change
+    d.age += STEP
+    p.phase = (1 + d.start + d.span * smooth(0, d.duration, d.age)) % 1
+    if (d.age >= d.duration) p.change = null
+  } else p.phase = (p.phase + STEP / PERIOD) % 1
+  p.level = tideHeight(p.phase)
+  p.surge = p.level - old
+  p.trend = Math.sign(p.level - old)
+  p.wet = Math.max(p.level + 0.04, p.wet - STEP * 0.014)
+  p.hour = (9.4 + (p.time * 12) / PERIOD) % 24
+  p.day = smooth(5.2, 8, p.hour) * (1 - smooth(16.9, 19.7, p.hour))
+  while (p.ripples.length && p.time - p.ripples[0].time > 2.4) p.ripples.shift()
+  for (const s of p.shells) {
+    if (!s.falling) continue
+    const before = s.y - shellLift(s.size)
+    s.velocity += (before < p.level ? 4 : 13) * STEP
+    if (before < p.level) s.velocity *= 0.937
+    s.y -= s.velocity * STEP
+    if (before > old && s.y - shellLift(s.size) <= p.level) ripple(p, s.x, s.z, 1.2)
+    if (s.y <= bed(s.x, s.z) + shellLift(s.size)) {
+      s.falling = false
+      s.y = bed(s.x, s.z) + shellLift(s.size)
+      const c = byId(p, s.offeredTo)
+      if (c.state === 'rest') c.wait = 0
+      log(p, 'land', c, s)
+    }
+  }
+}
+
+// Vacant shells roll with the wash at the water line. A claw bracing an aperture
+// takes it out of the current. Keep every shell and its ID when it moves.
+function roll(s, dx, dz) {
+  if (!clearOfRocks(s.x + dx, s.z + dz, 0.4 * s.size)) {
+    // A loose shell can slide along the base of a rock, even if the
+    // perpendicular component of the push would wedge it in the rock.
+    if (clearOfRocks(s.x + dx, s.z, 0.4 * s.size)) dz = 0
+    else if (clearOfRocks(s.x, s.z + dz, 0.4 * s.size)) dx = 0
+    else return
+  }
+  s.x += dx
+  s.z += dz
+  s.y = bed(s.x, s.z) + shellLift(s.size)
+  s.yaw += (dx * Math.cos(s.yaw) - dz * Math.sin(s.yaw)) / (0.44 * s.size)
+}
+
+function looseShells(p) {
+  for (const s of p.shells) {
+    if (s.owner || s.falling) continue
+    if (s.claimed && byId(p, s.claimed).state !== 'approach') continue
+    const depth = (p.level - s.y) / s.size + 0.32
+    if (!s.claimed && depth > 0.01 && depth < 0.67) {
+      const wash = (p.surge * Math.sin((Math.PI * depth) / 0.67) * 0.57) / s.size
+      roll(s, 0.44 * wash, 0.73 * wash)
+    }
+    for (const c of p.crabs) {
+      if (s.claimed || !c.detour || c.state !== 'walk') continue
+      const d = distance(s, c),
+        near = 0.49 * c.size + 0.39 * s.size
+      if (d >= near || d < 0.0001) continue
+      const shift = Math.min(0.012, near - d) / d
+      roll(s, (s.x - c.x) * shift, (s.z - c.z) * shift)
+    }
+    for (const other of p.shells) {
+      if (other === s || other.falling) continue
+      const d = distance(s, other),
+        min = 0.36 * (s.size + other.size)
+      if (d >= min || d < 0.0001) continue
+      const push = (min - d) / d
+      roll(s, (s.x - other.x) * push, (s.z - other.z) * push)
+    }
+  }
+}
+
+function carry(c, s) {
+  const d = carryDistance(s.size) - (0.105 + 0.065 * c.tuck) * c.tuck * c.size
+  s.x = c.x - Math.sin(c.yaw) * d
+  s.z = c.z - Math.cos(c.yaw) * d
+  s.y =
+    Math.max(bed(s.x, s.z) + shellLift(s.size), c.y + shellLift(s.size) + (1 - c.tuck) * 0.046 * c.size) +
+    0.014 * Math.sin(c.gait * 2) * c.speed
+  s.yaw = c.yaw
+  s.pitch = 0.24 * (1 - c.tuck) + 0.034 * c.speed * Math.sin(c.gait)
+}
+
+function findShell(p, c) {
+  let best = null,
+    score = 0
+  const oldFit = Math.abs(byId(p, c.shell).size / c.size - 1.07)
+  for (const s of p.shells) {
+    if (s.owner || s.claimed || s.falling || (c.avoid === s.id && p.time < c.retryAt)) continue
+    const d = distance(s, c),
+      offered = s.offeredTo === c.id
+    const ratio = s.size / c.size
+    const fit = Math.abs(ratio - 1.07)
+    if (!offered && (ratio < 0.93 || ratio > 1.24 || fit + 0.055 > oldFit || d > 3.6)) continue
+    if (p.crabs.some((other) => other !== c && distance(s, other) < turnRadius(p, other) + 0.36 * s.size)) continue
+    if (!clearPath(p, c, s, carryDistance(s.size)) || !clearOfRocks(s.x, s.z, 0.49 * s.size)) continue
+    const value = (offered ? 100 : 10) - fit * 8 - d
+    if (value > score) {
+      best = s
+      score = value
+    }
+  }
+  if (!best) return false
+  c.goal = null
+  c.detour = false
+  best.claimed = c.id
+  c.target = best.id
+  setState(c, 'approach')
+  log(p, 'approach', c, best)
+  return true
+}
+
+function chooseGoal(p, c) {
+  let best = -Infinity
+  for (let i = 0; i < 13; i++) {
+    const a = c.yaw + (p.random() - 0.5) * TAU,
+      d = (0.48 + p.random() * 1.65) * c.size
+    const pos = { x: c.x + Math.sin(a) * d, z: c.z + Math.cos(a) * d }
+    if (!freeSpot(p, pos, c, 0.55 * c.size, c.detour)) continue
+    const depth = p.level - bed(pos.x, pos.z)
+    const exposed = c.y > p.level + 0.11
+    const score = -Math.abs(depth - 0.24) * (exposed ? 3.8 : 1.2) + p.random() * 0.57 - Math.abs(pos.x) * 0.08
+    if (score > best) {
+      c.goal = pos
+      best = score
+    }
+  }
+  if (c.goal) setState(c, 'walk')
+  else {
+    // In a crowded patch the next walk can nudge an unclaimed shell aside.
+    c.detour = true
+    setState(c, 'rest', 1.25)
+  }
+}
+
+function advance(p, c, to, stop, seeking) {
+  const d = distance(c, to)
+  const direction = bearing(c, to)
+  const turn = delta(c.yaw, direction)
+  const yaw = c.yaw + clamp(turn, -STEP * 2.6, STEP * 2.6)
+  // With a shell pinned against a neighbour, sidestep until there is room
+  // to pivot. A clear path for the head alone does not guarantee this.
+  const worn = byId(p, c.shell)
+  const pivot = {
+    x: c.x - Math.sin(yaw) * carryDistance(worn.size),
+    z: c.z - Math.cos(yaw) * carryDistance(worn.size),
+  }
+  const sidestep = p.shells.some(
+    (s) =>
+      s !== worn &&
+      !s.falling &&
+      distance(pivot, s) < 0.35 * (worn.size + s.size) &&
+      distance(pivot, s) < distance(worn, s),
+  )
+  if (!sidestep) c.yaw = yaw
+  if (d < stop + 0.013 && Math.abs(turn) < 0.065) return true
+  const speed = (seeking ? 0.31 : 0.2) * c.size * (0.8 + p.day * 0.2)
+  const stride = Math.min(
+    Math.max(0, d - stop),
+    speed * STEP * (sidestep ? 0.8 : 1 - smooth(0.04, 0.38, Math.abs(turn))),
+  )
+  const heading = sidestep ? direction : c.yaw
+  const next = { x: c.x + Math.sin(heading) * stride, z: c.z + Math.cos(heading) * stride }
+  const back = {
+    x: next.x - Math.sin(c.yaw) * carryDistance(worn.size),
+    z: next.z - Math.cos(c.yaw) * carryDistance(worn.size),
+  }
+  const radius = turnRadius(p, c)
+  const blocked =
+    !clearOfRocks(next.x, next.z, 0.55 * c.size) ||
+    p.crabs.some(
+      (other) =>
+        other !== c &&
+        distance(next, other) < clearance(p, c, other) &&
+        distance(next, other) < distance(c, other),
+    ) ||
+    p.shells.some((s) => {
+      if (s.owner || s === to) return false
+      const push = c.detour && !seeking && !s.claimed && !s.falling
+      const room = push ? 0.37 * c.size + 0.33 * s.size : radius + 0.37 * s.size
+      return (
+        (distance(s, next) < room && distance(s, next) < distance(s, c)) ||
+        (distance(s, back) < 0.341 * (worn.size + s.size) && distance(s, back) < distance(s, worn))
+      )
+    })
+  if (blocked || (sidestep && !stride) || c.elapsed > 21) {
+    if (seeking) {
+      c.avoid = to.id
+      c.retryAt = p.time + 6
+    }
+    release(p, c)
+    setState(c, 'rest', 1.8 + p.random() * 2)
+    return false
+  }
+  Object.assign(c, next)
+  c.speed = stride / (STEP * speed)
+  return false
+}
+
+function transfer(p, c, current, next) {
+  const t = clamp(c.elapsed / EXCHANGE)
+  const turn = smooth(0.14, 0.78, t),
+    back = smooth(0.32, 0.94, t)
+  const d = carryDistance(next.size)
+  const a = c.startYaw
+  const side = c.arc * Math.sin(Math.PI * smooth(0.06, 0.96, t))
+  c.yaw = a - Math.PI * turn
+  c.x = mix(c.startX, next.x - Math.sin(a) * d, back) + Math.cos(a) * side
+  c.z = mix(c.startZ, next.z - Math.cos(a) * d, back) - Math.sin(a) * side
+  current.y = mix(c.oldY, bed(current.x, current.z) + shellLift(current.size), smooth(0, 0.32, t))
+  current.pitch = mix(0.24, -0.15, smooth(0, 0.32, t))
+  next.pitch = mix(-0.15, 0.24, smooth(0.72, 1, t))
+  next.y = mix(
+    c.nextY,
+    Math.max(c.nextY, bed(c.x, c.z) + shellLift(next.size) + 0.046 * c.size),
+    smooth(0.72, 1, t),
+  )
+  if (t >= 1) {
+    current.owner = null
+    next.owner = c.id
+    next.offeredTo = null
+    c.shell = next.id
+    c.swaps++
+    release(p, c)
+    log(p, 'swap', c, next)
+    setState(c, 'settle', 3.3)
+  }
+}
+
+function updateCrab(p, c) {
+  const shell = byId(p, c.shell),
+    target = byId(p, c.target)
+  c.elapsed += STEP
+  c.check -= STEP
+  const wasX = c.x,
+    wasZ = c.z,
+    wasYaw = c.yaw
+  switch (c.state) {
+    case 'hide':
+    case 'settle':
+      if (c.elapsed >= c.wait) setState(c, 'rest', 1.2)
+      break
+    case 'rest':
+      if ((c.elapsed > c.wait || (c.elapsed > 2 && c.y > p.level + 0.21)) && !findShell(p, c)) chooseGoal(p, c)
+      break
+    case 'walk':
+      if (c.check < 0) {
+        c.check = 1.5
+        if (findShell(p, c)) break
+      }
+      if (advance(p, c, c.goal, 0.03, false)) {
+        c.goal = null
+        c.detour = false
+        setState(c, 'rest', 3 + p.random() * 6)
+      }
+      break
+    case 'approach':
+      if (advance(p, c, target, reach(c, target), true)) {
+        setState(c, 'inspect')
+        c.targetYaw = target.yaw
+        log(p, 'contact', c, target)
+      }
+      break
+    case 'inspect': {
+      const progress = c.elapsed / INSPECT
+      target.yaw = angle(c.targetYaw, c.yaw - Math.PI, smooth(0.12, 0.78, progress))
+      target.pitch = -0.15 + 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU)
+      if (progress >= 1) {
+        c.startYaw = c.yaw
+        c.arc = -0.265 * c.size
+        const x = mix(c.x, target.x, 0.25),
+          z = mix(c.z, target.z, 0.25)
+        if (!clearOfRocks(x + Math.cos(c.yaw) * c.arc, z - Math.sin(c.yaw) * c.arc, 0.56 * c.size)) c.arc = 0
+        c.startX = c.x
+        c.startZ = c.z
+        c.oldY = shell.y
+        c.nextY = target.y
+        setState(c, 'exchange')
+        log(p, 'turn', c, target)
+      }
+      break
+    }
+    case 'exchange':
+      transfer(p, c, shell, target)
+      break
+  }
+  const hidden = c.state === 'hide' ? 1 - smooth(2.1, 3.35, c.elapsed) : 0
+  c.tuck += (hidden - c.tuck) * 0.25
+  if (c.tuck < 0.0001) c.tuck = 0
+  c.y = bed(c.x, c.z)
+  const travelled = Math.hypot(c.x - wasX, c.z - wasZ) / c.size + 0.31 * Math.abs(delta(wasYaw, c.yaw))
+  c.gait += travelled * 15.4
+  feet(c, travelled, false, shell, target)
+  if (c.state !== 'exchange') carry(c, byId(p, c.shell))
+}
+
+// Keep a swinging leg on the near side of either lip while the body
+// rotates between the two shells. Planted feet keep their world position.
+function skirt(f, shell, crab) {
+  if (!shell) return
+  const dx = f.x - shell.x,
+    dz = f.z - shell.z
+  const d = Math.hypot(dx, dz),
+    radius = 0.385 * shell.size + 0.041 * crab.size
+  if (d >= radius) return
+  const near = 1 - d / radius
+  const x = dx + (crab.x - shell.x) * near * near
+  const z = dz + (crab.z - shell.z) * near * near
+  const scale = radius / Math.max(0.001, Math.hypot(x, z))
+  f.x = shell.x + x * scale
+  f.z = shell.z + z * scale
+}
+
+function feet(c, travelled, init = false, shell, target) {
+  // Stance is anchored in world space. Only a swinging foot can change its support.
+  const sn = Math.sin(c.yaw),
+    cs = Math.cos(c.yaw)
+  const turning = c.state === 'exchange'
+  for (let i = 0; i < 4; i++) {
+    const side = i % 2 ? 1 : -1,
+      front = i < 2
+    const across = side * (front ? 0.535 : 0.502) * c.size,
+      along = (front ? 0.245 : -0.114) * c.size
+    const x = c.x + across * cs + along * sn,
+      z = c.z - across * sn + along * cs
+    if (init) {
+      c.feet.push({ x, z, y: bed(x, z), phase: 0 })
+      continue
+    }
+    const f = c.feet[i]
+    const lift = Math.sin(c.gait + (i === 0 || i === 3 ? 0 : Math.PI))
+    if (
+      !f.phase &&
+      (Math.hypot(x - f.x, z - f.z) > 0.23 * c.size ||
+        (travelled && lift > 0.1 && Math.hypot(x - f.x, z - f.z) > 0.081 * c.size))
+    ) {
+      const landing = { x: x + sn * 0.084 * c.size, z: z + cs * 0.084 * c.size }
+      if (turning) {
+        skirt(landing, shell, c)
+        skirt(landing, target, c)
+      }
+      const stride = Math.min(1, (0.315 * c.size) / Math.max(0.001, distance(f, landing)))
+      Object.assign(f, {
+        phase: 0.001,
+        x0: f.x,
+        z0: f.z,
+        tx: mix(f.x, landing.x, stride),
+        tz: mix(f.z, landing.z, stride),
+      })
+    }
+    if (!f.phase) continue
+    f.phase = Math.min(1, f.phase + STEP * (turning ? 7.8 : 4.4 + 4 * c.speed))
+    const t = smooth(0, 1, f.phase)
+    f.x = mix(f.x0, f.tx, t)
+    f.z = mix(f.z0, f.tz, t)
+    if (turning) {
+      skirt(f, shell, c)
+      skirt(f, target, c)
+    }
+    f.y = surface(f.x, f.z) + Math.sin(f.phase * Math.PI) * 0.07 * c.size
+    if (f.phase === 1) f.phase = 0
+  }
+}
+
+function swim(p, f, i, shallows) {
+  const t = p.time * 0.33,
+    a = t + i * 0.36
+  const ebb = 1 - smooth(0.19, 0.75, shallows)
+  const x = -1.1 - 0.25 * ebb + (1.3 - 0.37 * ebb) * Math.sin(t) + 0.49 * Math.cos(a * 2.7)
+  const z = -1.96 - 0.34 * ebb + (0.84 - 0.31 * ebb) * Math.cos(t) + 0.28 * Math.sin(a * 3.76)
+  let dx = x - f.x,
+    dz = z - f.z
+  for (const other of p.fish) {
+    if (other === f) continue
+    const d = distance(f, other)
+    if (d < 0.32) {
+      dx += (f.x - other.x) * (0.32 - d) * 36
+      dz += (f.z - other.z) * (0.32 - d) * 36
+    }
+  }
+  const escape = 1 - smooth(0.27, 0.51, shallows - bed(f.x, f.z))
+  const speed = (0.36 + 0.19 * p.day + f.fear * 1.1 + escape * 0.55) * (0.84 + 0.16 * Math.sin(2.3 * a))
+  f.fear = Math.max(0, f.fear - STEP * 0.85)
+  f.beat += STEP * speed * 18
+  f.yaw = angle(f.yaw, Math.atan2(dx, dz), STEP * 2.8 * (1 - f.fear))
+  if (escape) f.yaw = angle(f.yaw, Math.atan2(-1.3 - f.x, -2.54 - f.z), STEP * 6.4 * escape)
+  const nx = f.x + Math.sin(f.yaw) * STEP * speed,
+    nz = f.z + Math.cos(f.yaw) * STEP * speed
+  const bottom = bed(nx, nz)
+  if (clearOfRocks(nx, nz, 0.295 * f.size) && (bottom + 0.285 * f.size < shallows || bottom < bed(f.x, f.z))) {
+    f.x = nx
+    f.z = nz
+  } else f.yaw = angle(f.yaw, Math.atan2(-1.3 - f.x, -2.54 - f.z), 0.24)
+  const floor = bed(f.x, f.z)
+  const sx = Math.sin(f.yaw) * f.size,
+    sz = Math.cos(f.yaw) * f.size
+  const tail = bed(f.x - 0.22 * sx, f.z - 0.22 * sz)
+  const head = bed(f.x + 0.16 * sx, f.z + 0.16 * sz)
+  const depth = (p.level - floor) * (0.4 + 0.16 * Math.sin(i + t))
+  f.y = Math.max(floor + depth, Math.max(tail, head, floor) + 0.077 * f.size)
+}
+
+export function step(p) {
+  p.time = ++p.tick * STEP
+  environment(p)
+  for (const a of p.anemones) {
+    a.retreat = Math.max(0, a.retreat - STEP)
+    const extended = a.retreat ? 0 : smooth(0.017, 0.18, p.level - a.y)
+    a.open += (extended - a.open) * (extended > a.open ? 0.013 : 0.117)
+  }
+  for (const c of p.crabs) updateCrab(p, c)
+  looseShells(p)
+  // Allow a short swimming distance to reach the gully during a rapid ebb.
+  const d = p.change
+  const shallows = d
+    ? Math.min(p.level, tideHeight(d.start + d.span * smooth(0, d.duration, d.age + 1.6)))
+    : p.level
+  for (let i = 0; i < p.fish.length; i++) swim(p, p.fish[i], i, shallows)
+  return p
+}
+
+export function advanceSteps(pool, count) {
+  for (let i = 0; i < count; i++) step(pool)
+  return pool
+}

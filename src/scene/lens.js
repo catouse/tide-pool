@@ -1,0 +1,294 @@
+import { PerspectiveCamera, Vector3 } from 'three'
+import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
+import { byId, EXCHANGE } from '../sim/pool.js'
+import { bed, surface } from '../sim/habitat.js'
+
+const origin = new Vector3(0, 0.34, 0)
+const world = new Vector3()
+const eye = new Vector3()
+const aim = new Vector3()
+const front = new Vector3()
+
+export class Lens {
+  camera = new PerspectiveCamera(43, 1, 0.035, 54)
+  center = origin.clone()
+  target = origin.clone()
+  follow = null
+  yaw = 0
+  tilt = 0.984
+  radius = 10.18
+  heading = 0
+  elevation = 0.984
+  range = 10.18
+  factor = 1
+  manual = false
+
+  constructor(pool, canvas, cover = surface) {
+    this.pool = pool
+    this.canvas = canvas
+    this.cover = cover
+    this.resize()
+    this.home()
+    this.update(0, true)
+  }
+
+  resize() {
+    const { width, height } = this.canvas.getBoundingClientRect()
+    this.camera.aspect = width / height
+    this.camera.updateProjectionMatrix()
+    this.wide = clamp(14.35 / this.camera.aspect, 7.84, 11.52)
+    this.compact = 1 - smooth(305, 635, height)
+    if (!this.manual && !this.follow) this.range = this.wide
+  }
+
+  home() {
+    this.follow = this.exchange = null
+    this.manual = false
+    this.factor = 1
+    this.target.copy(origin)
+    this.heading = 0
+    this.elevation = 0.984
+    this.range = this.wide
+  }
+
+  select(id) {
+    const obj = byId(this.pool, id)
+    if (!obj) return this.home()
+    if (obj.owner) return this.select(obj.owner)
+    this.follow = id
+    this.manual = false
+    this.exchange = null
+    this.factor = 1
+    this.elevation = 0.71
+    this.heading = this.clearAngle(obj.yaw, obj)
+  }
+
+  // Pick a side once, when the subject or the intended shell changes.
+  // Check sight lines to both the crab and the shell at its landing point.
+  clearAngle(direction, c, shell) {
+    const offsets = shell
+      ? [-2.04, -1.45, -2.38, 1.55, 2.04, 1.07]
+      : c.shell
+        ? [-0.72, 0.72, 0, -1.38, 1.38]
+        : [-0.41, 0.41, 0]
+    const points = [{ x: c.x, y: c.y + (c.shell ? 0.22 * c.size : 0), z: c.z }]
+    if (shell) points.push({ x: shell.x, y: bed(shell.x, shell.z) + 0.22 * shell.size, z: shell.z })
+    let best = Infinity,
+      heading = direction
+    for (const offset of offsets) {
+      const yaw = direction + offset
+      const x = Math.sin(yaw),
+        z = Math.cos(yaw)
+      let slope = Math.tan(0.67)
+      for (const p of points) {
+        for (let d = 0.26 * c.size; d < 3.5 * c.size; d += 0.095) {
+          slope = Math.max(slope, (this.cover(p.x + x * d, p.z + z * d) + 0.095 - p.y) / d)
+        }
+      }
+      const score = Math.atan(slope) + 0.052 * Math.abs(delta(offset, offsets[0]))
+      if (score < best) {
+        best = score
+        heading = yaw
+      }
+      if (best < 0.68) break
+    }
+    return heading
+  }
+
+  compose() {
+    const c = byId(this.pool, this.follow)
+    if (!c) return
+    const worn = byId(this.pool, c.shell)
+    const target = byId(this.pool, c.target) ?? this.pool.shells.find((s) => s.offeredTo === c.id && s.falling)
+    if (c.owner) {
+      this.select(c.owner)
+      return this.compose()
+    }
+    let span = 1.77 * c.size
+    if (!worn) {
+      this.target.set(c.x, c.y, c.z)
+      span *= 0.84
+    } else {
+      this.target.set(c.x, c.y + 0.24 * c.size, c.z)
+      if (target) {
+        const dir = c.startYaw != null && c.state === 'exchange' ? c.startYaw : bearing(c, target)
+        if (target.id !== this.exchange) {
+          this.exchange = target.id
+          if (!this.manual) {
+            this.heading = this.clearAngle(dir, c, target)
+            this.elevation = 0.71
+          }
+        }
+        const a = distance(worn, target)
+        span = Math.max(span, a + 0.54 * (worn.size + target.size))
+        this.target.set(
+          (worn.x + target.x) * 0.5,
+          (worn.y + Math.min(target.y, bed(target.x, target.z) + 0.37 * c.size) + c.y + 0.13 * c.size) / 3,
+          (worn.z + target.z) * 0.5,
+        )
+      } else {
+        this.exchange = null
+        if (!this.manual && c.state !== 'settle') {
+          const diff = delta(this.heading, c.yaw)
+          if (Math.abs(diff) > 1.46) this.heading = c.yaw - Math.sign(diff) * 1.21
+        }
+        this.target.x += (worn.x - c.x) * 0.15
+        this.target.z += (worn.z - c.z) * 0.15
+      }
+    }
+    const turn = c.state === 'exchange' ? Math.sin(Math.PI * clamp(c.elapsed / EXCHANGE)) : 0
+    // Leave room below the feet for the observation toolbar. As the
+    // animal comes clear of its shell, its claws reach towards the camera.
+    const lead = (0.077 + 0.154 * turn + 0.076 * this.compact) * c.size
+    this.target.x += Math.sin(this.heading) * lead
+    this.target.z += Math.cos(this.heading) * lead
+    this.target.y -= (0.023 + 0.047 * this.compact) * c.size
+    const tangent = Math.tan((this.camera.fov * Math.PI) / 360)
+    const height = (3.05 + 0.15 * turn + 0.84 * this.compact) * c.size
+    this.range = Math.min(
+      this.wide * 1.12,
+      this.factor * Math.max(height, span / (1.7 * tangent * this.camera.aspect), span * 0.85),
+    )
+  }
+
+  update(dt, snap = false) {
+    if (this.follow) this.compose()
+    const damping = snap ? 1 : 1 - Math.exp(-dt * (this.manual ? 17 : 6.9))
+    this.center.lerp(this.target, damping)
+    const limit = this.manual || snap ? Math.PI : 2.5 * dt
+    this.yaw += clamp(delta(this.yaw, this.heading) * damping, -limit, limit)
+    this.radius = mix(this.radius, this.range, damping)
+    let tilt = clamp(this.elevation, 0.495 + 0.285 * smooth(3.4, 9, this.radius), 1.49)
+    const c = this.center,
+      cam = this.camera
+    const x = Math.sin(this.yaw),
+      z = Math.cos(this.yaw)
+    // Lift over the edge of the pool if the line of sight runs into a rock.
+    if (this.follow || this.manual) {
+      const heightAt = this.manual ? surface : this.cover
+      for (let i = 0; i < 8; i++) {
+        const reach = Math.cos(tilt) * this.radius
+        let blocked = false
+        for (let d = 0.32; d <= reach + 0.06; d += 0.145) {
+          if (heightAt(c.x + x * d, c.z + z * d) > c.y + Math.tan(tilt) * d - 0.11) {
+            blocked = true
+            break
+          }
+        }
+        if (!blocked) break
+        tilt = Math.min(1.52, tilt + 0.13)
+      }
+    }
+    this.tilt = mix(this.tilt, tilt, damping)
+    const r = this.radius * Math.cos(this.tilt)
+    cam.position.set(c.x + x * r, c.y + this.radius * Math.sin(this.tilt), c.z + z * r)
+    cam.lookAt(c)
+    cam.updateMatrixWorld()
+    this.closeUp = 1 - smooth(3.5, 8.4, this.radius * Math.min(1, this.camera.aspect * 1.42))
+    return (
+      Math.abs(this.radius - this.range) +
+        this.center.distanceTo(this.target) +
+        Math.abs(delta(this.yaw, this.heading)) +
+        Math.abs(this.tilt - tilt) >
+      0.0002
+    )
+  }
+
+  take() {
+    if (this.manual) return
+    this.manual = true
+    this.heading = this.yaw
+    this.elevation = this.tilt
+    this.range = this.radius
+    this.target.copy(this.center)
+  }
+
+  orbit(x, y) {
+    this.take()
+    this.heading -= x
+    this.elevation = clamp(this.elevation + y, 0.495, 1.48)
+  }
+
+  pan(x, y) {
+    this.take()
+    this.follow = null
+    const k = this.radius * 0.79,
+      a = this.yaw
+    this.target.x -= (x * Math.cos(a) + (y * Math.sin(a)) / Math.sin(this.tilt)) * k
+    this.target.z += (x * Math.sin(a) - (y * Math.cos(a)) / Math.sin(this.tilt)) * k
+    this.limit()
+  }
+
+  limit() {
+    this.target.x = clamp(this.target.x, -4.84, 4.84)
+    this.target.z = clamp(this.target.z, -3.66, 3.32)
+    this.target.y = Math.min(1.7, surface(this.target.x, this.target.z) + 0.21)
+  }
+
+  zoom(amount, x, y) {
+    this.take()
+    const factor = Math.exp(amount)
+    if (this.follow) {
+      this.factor = clamp(this.factor * factor, 0.49, 2.45)
+    } else {
+      const range = clamp(this.range * factor, 1.14, this.wide * 1.12)
+      if (x != null && factor < 1) {
+        const pt = this.point(x, y, false)
+        this.target.lerp(pt, 1 - range / this.range)
+        this.limit()
+      } else if (factor > 1 && range > this.wide * 0.65) {
+        this.target.lerp(origin, smooth(this.wide * 0.65, this.wide, range))
+      }
+      this.range = range
+    }
+  }
+
+  point(x, y, water = true) {
+    const b = this.canvas.getBoundingClientRect(),
+      cam = this.camera
+    aim
+      .set(((x - b.left) * 2) / b.width - 1, 1 - ((y - b.top) * 2) / b.height, 0.5)
+      .unproject(cam)
+      .sub(cam.position)
+      .normalize()
+    // Once the lens is submerged, project the tap onto the bed. A water
+    // plane behind the camera would otherwise catch every tap at the lens.
+    const level = water && cam.position.y > this.pool.level ? this.pool.level : -Infinity
+    let lo = 0.01,
+      hi = 28
+    for (let i = 0; i < 16; i++) {
+      const d = (lo + hi) / 2
+      world.copy(cam.position).addScaledVector(aim, d)
+      if (world.y < Math.max(level, surface(world.x, world.z))) hi = d
+      else lo = d
+    }
+    return world
+  }
+
+  pick(x, y, touch = false) {
+    const b = this.canvas.getBoundingClientRect(),
+      cam = this.camera
+    let closest = 1.01,
+      chosen = null
+    const check = (id, px, py, pz, size) => {
+      eye.set(px, py, pz)
+      const d = eye.distanceTo(cam.position)
+      const radius = Math.max(touch ? 23 : 13, (size * b.height * cam.projectionMatrix.elements[5]) / (d * 2))
+      front.copy(eye).project(cam)
+      if (front.z < 0 || front.z > 1) return
+      const atX = b.left + (front.x + 1) * b.width * 0.5,
+        atY = b.top + (1 - front.y) * b.height * 0.5
+      const score = Math.hypot(x - atX, y - atY) / radius
+      if (score > closest) return
+      for (let i = 0.1; i < d - 0.1; i += 0.12) {
+        world.lerpVectors(eye, cam.position, i / d)
+        if (surface(world.x, world.z) > world.y + 0.03) return
+      }
+      closest = score
+      chosen = { id, x: atX, y: atY, radius }
+    }
+    for (const c of this.pool.crabs) check(c.id, c.x, c.y + 0.21 * c.size, c.z, 0.57 * c.size)
+    for (const s of this.pool.shells) check(s.owner ?? s.id, s.x, s.y, s.z, 0.48 * s.size)
+    return chosen
+  }
+}

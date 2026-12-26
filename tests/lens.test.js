@@ -1,0 +1,146 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Vector3 } from 'three'
+import { Lens } from '../src/scene/lens.js'
+import { createReef } from '../src/scene/reef.js'
+import { act, advanceSteps, byId, createPool, step, STEP } from '../src/sim/pool.js'
+import { delta } from '../src/sim/math.js'
+
+const canvas = (width, height) => ({ getBoundingClientRect: () => ({ width, height, top: 0, left: 0 }) })
+const { cover } = createReef({})
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+  [320, 568],
+  [844, 390],
+  [653, 344],
+  [800, 780],
+]) {
+  test('automatic follow keeps the eyes, claws and shell lips in view at ' + width + '×' + height, () => {
+    const p = createPool(27)
+    const lens = new Lens(p, canvas(width, height), cover)
+    const c = p.crabs[0]
+    lens.select(c.id)
+    lens.update(0, true)
+    const point = new Vector3()
+    function visible(x, y, z) {
+      point.set(x, y, z).project(lens.camera)
+      const px = (1 + point.x) * width * 0.5,
+        py = (1 - point.y) * height * 0.5
+      const reserved = height <= 540 ? 111 : width <= 500 ? 171 : 136
+      assert.ok(
+        px > 12 && px < width - 12 && py > 47 && py < height - reserved && point.z < 1,
+        'step ' + p.tick + ' projected to ' + px + ', ' + py,
+      )
+      return [px, py]
+    }
+    function part(across, h, along) {
+      const sn = Math.sin(c.yaw),
+        cs = Math.cos(c.yaw)
+      return visible(
+        c.x + c.size * (cs * across + sn * along),
+        c.y + h * c.size,
+        c.z + c.size * (cs * along - sn * across),
+      )
+    }
+    for (let i = 0; i < 850; i++) {
+      step(p)
+      lens.update(STEP)
+      // Allow the camera to finish the initial move into the two-shell shot.
+      if (i < 125) continue
+      const eyes = part(0, 0.4, 0.2)
+      assert.equal(lens.pick(...eyes)?.id, c.id)
+      for (const side of [-1, 1]) part(0.2 * side, 0.16, c.state === 'inspect' ? 0.655 : 0.515)
+      for (const id of [c.shell, c.target]) {
+        if (!id) continue
+        const s = byId(p, id)
+        visible(s.x + 0.28 * Math.sin(s.yaw) * s.size, s.y, s.z + 0.28 * Math.cos(s.yaw) * s.size)
+      }
+    }
+  })
+}
+
+test('the second crab and the new shell stay clear of foreground fronds in portrait mode', () => {
+  const p = advanceSteps(createPool(), 330)
+  const lens = new Lens(p, canvas(390, 844), cover)
+  const c = p.crabs[1]
+  const shell = act(p, { type: 'offer', id: c.id })
+  lens.select(c.id)
+  for (let n = 0; n < 570; n++) {
+    step(p)
+    lens.update(STEP)
+    if (c.state !== 'inspect' && c.state !== 'exchange') continue
+    for (const obj of [c, shell]) {
+      const point = new Vector3(obj.x, obj.y + (obj === c ? 0.24 * c.size : 0), obj.z)
+      const eye = lens.camera.position
+      const direction = eye.clone().sub(point).normalize()
+      for (let d = 0.17; d < point.distanceTo(eye); d += 0.08) {
+        const v = point.clone().addScaledVector(direction, d)
+        assert.ok(cover(v.x, v.z) < v.y, 'blocked ' + obj.id + ' at step ' + p.tick)
+      }
+    }
+  }
+  assert.equal(c.shell, shell.id)
+})
+
+test('switching from a loose shell to its occupant keeps the same subject in view', () => {
+  const p = advanceSteps(createPool(), 640)
+  const lens = new Lens(p, canvas(1024, 768))
+  lens.select('shell-4')
+  lens.update(0, true)
+  assert.equal(lens.follow, 'shell-4')
+  for (let i = 0; i < 124; i++) {
+    step(p)
+    lens.update(STEP)
+  }
+  assert.equal(lens.follow, 'crab-1')
+  assert.equal(byId(p, lens.follow).shell, 'shell-4')
+})
+
+test('manual orbit and zoom while paused do not affect the simulation, and home restores the wide view', () => {
+  const p = advanceSteps(createPool(), 401)
+  const lens = new Lens(p, canvas(1280, 720))
+  const home = lens.camera.position.clone(),
+    initial = JSON.stringify(p)
+  lens.select(p.crabs[0].id)
+  lens.update(0, true)
+  const distance = lens.radius,
+    yaw = lens.yaw
+  lens.orbit(0.47, 0.2)
+  lens.zoom(-0.25)
+  for (let i = 0; i < 60; i++) lens.update(STEP)
+  assert.ok(lens.radius < distance)
+  assert.ok(Math.abs(delta(yaw, lens.yaw) + 0.47) < 1e-5)
+  assert.equal(JSON.stringify(p), initial)
+  lens.home()
+  for (let i = 0; i < 130; i++) lens.update(STEP)
+  assert.equal(lens.follow, null)
+  assert.ok(lens.camera.position.distanceTo(home) < 1e-5)
+  assert.equal(JSON.stringify(p), initial)
+})
+
+test('a tap on nearby water interrupts an approach in the actual wide camera', () => {
+  const p = advanceSteps(createPool(27), 95)
+  const lens = new Lens(p, canvas(1280, 720))
+  const c = p.crabs[0]
+  assert.equal(c.state, 'approach')
+  assert.equal(lens.pick(640, 360), null)
+  const hit = lens.point(640, 360)
+  act(p, { type: 'splash', x: hit.x, z: hit.z })
+  assert.equal(c.state, 'hide')
+  assert.equal(p.shells[3].claimed, null)
+})
+
+test('underwater taps land on the seabed near the subject, away from the camera', () => {
+  const p = advanceSteps(createPool(), 2300)
+  const lens = new Lens(p, canvas(1280, 720), cover)
+  lens.select('crab-2')
+  lens.zoom(-1)
+  lens.update(0, true)
+  assert.ok(lens.camera.position.y < p.level)
+  const hit = lens.point(640, 360)
+  assert.ok(hit.distanceTo(lens.camera.position) > 0.5)
+  act(p, { type: 'splash', x: hit.x, z: hit.z })
+  assert.equal(p.crabs[1].state, 'hide')
+})
