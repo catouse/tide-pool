@@ -1,6 +1,7 @@
-import { angle, distance, smooth } from './math.js'
+import { angle, clamp, distance, smooth } from './math.js'
 import { bed, clearOfRocks } from './habitat.js'
 import { currentAt } from './current.js'
+import { bite } from './food.js'
 const drift = {}
 
 // A fast shell can outrun a minnow. Scatter across its path before it
@@ -67,7 +68,7 @@ function clearShells(p, f, shallows) {
       const nx = f.x + Math.sin(a) * d,
         nz = f.z + Math.cos(a) * d
       const h = bed(nx, nz)
-      if ((p.level < h + 0.31 * f.size && h > floor) || !clearOfRocks(nx, nz, 0.295 * f.size)) continue
+      if ((p.level < h + 0.215 * f.size && h > floor) || !clearOfRocks(nx, nz, 0.295 * f.size)) continue
       const score = clearance(p, f, nx, nz) + 5 * urgent * (floor - h)
       if (score > best) {
         best = score
@@ -116,6 +117,21 @@ function exitBearing(p, f, shallows, home) {
   return heading
 }
 
+function spot(p, f, shallows) {
+  if (f.fear > 0.08 || p.time < f.fedUntil || p.level - shallows > 0.13) return null
+  let food = null,
+    best = 1.74 * f.size
+  for (const m of p.food) {
+    if (!m.bites || m.heldBy || m.grounded || m.y > p.level) continue
+    const d = distance(f, m) + 0.33 * Math.abs(m.y - f.y)
+    if (d >= best || m.y < bed(m.x, m.z) + 0.092 * f.size) continue
+    if (!clearOfRocks((m.x + f.x) / 2, (m.z + f.z) / 2, 0.15 * f.size)) continue
+    best = d
+    food = m
+  }
+  return food
+}
+
 export function swim(p, f, i, shallows, dt) {
   if (p.breaker || p.strokes.length) {
     const v = currentAt(p, f.x, f.z, drift)
@@ -124,29 +140,41 @@ export function swim(p, f, i, shallows, dt) {
   const t = p.time * 0.33,
     a = t + i * 0.36
   const ebb = 1 - smooth(0.19, 0.75, shallows)
-  const x = -1.1 - 0.25 * ebb + (1.3 - 0.37 * ebb) * Math.sin(t) + 0.49 * Math.cos(a * 2.7)
-  const z = -1.96 - 0.34 * ebb + (0.84 - 0.31 * ebb) * Math.cos(t) + 0.28 * Math.sin(a * 3.76)
-  let dx = x - f.x,
-    dz = z - f.z
+  const flood = smooth(0.84, 1.47, shallows)
+  const food = spot(p, f, shallows)
+  f.chasing = food?.id ?? null
+  const x = -1.1 - 0.25 * ebb + (1.3 - 0.37 * ebb) * Math.sin(t) + 0.49 * Math.cos(a * 2.7) + 0.43 * flood
+  const z = -1.96 - 0.34 * ebb + (0.84 - 0.31 * ebb) * Math.cos(t) + 0.28 * Math.sin(a * 3.76) + flood
+  let dx = (food?.x ?? x) - f.x,
+    dz = (food?.z ?? z) - f.z
+  const chase = food ? smooth(0.15, 0.58, Math.hypot(dx, dz)) : 0
   for (const other of p.fish) {
     if (other === f) continue
     const d = distance(f, other)
-    if (d < 0.32) {
-      dx += (f.x - other.x) * (0.32 - d) * 36
-      dz += (f.z - other.z) * (0.32 - d) * 36
+    const room = food ? 0.23 : 0.32
+    if (d < room) {
+      dx += (f.x - other.x) * (room - d) * 36
+      dz += (f.z - other.z) * (room - d) * 36
+    } else if (!food && d < 1.86 && !other.chasing) {
+      // Turn back into the school gradually after scattering. Neighbours
+      // make a stronger reference than the group centre as they come close.
+      const align = 0.028 * (1 - other.fear)
+      dx += (other.x - f.x) * 0.046 + Math.sin(other.yaw) * align
+      dz += (other.z - f.z) * 0.046 + Math.cos(other.yaw) * align
     }
   }
   const floorAhead = bed(f.x, f.z)
   const escape = 1 - smooth(0.27, 0.51, shallows - floorAhead)
   const retreat = escape * smooth(0.01, 0.28, p.level - shallows) * (1 - smooth(0.14, 0.36, shallows - floorAhead))
-  const speed =
-    (0.36 + 0.19 * p.day + f.fear * 1.1 + escape * 0.55 + 1.43 * retreat) * (0.84 + 0.16 * Math.sin(2.3 * a))
+  const cruise = food ? 0.13 + 0.82 * chase : 0.36 + 0.19 * p.day
+  const speed = (cruise + f.fear * 1.1 + escape * 0.55 + 1.43 * retreat) * (0.84 + 0.16 * Math.sin(2.3 * a))
   f.fear = Math.max(0, f.fear - dt * 0.85)
   f.beat += dt * speed * 18
-  f.yaw = angle(f.yaw, Math.atan2(dx, dz), dt * 2.8 * (1 - f.fear))
+  f.yaw = angle(f.yaw, Math.atan2(dx, dz), dt * (food ? 6.2 : 2.8) * (1 - f.fear))
   if (escape) {
     const home = Math.atan2(-1.3 - f.x, -2.54 - f.z)
-    const heading = retreat > 0.04 ? exitBearing(p, f, shallows, home) : home
+    // A crab walking uphill can cut the school off even on a slow ebb.
+    const heading = retreat > 0.04 || escape > 0.2 ? exitBearing(p, f, shallows, home) : home
     f.yaw = angle(f.yaw, heading, dt * (6.4 * escape + 8 * retreat))
   }
   if (escape < 0.72 || (p.breaker && p.shells.some((s) => s.rolling))) avoid(p, f, shallows)
@@ -204,8 +232,18 @@ export function swim(p, f, i, shallows, dt) {
   const tail = bed(f.x - 0.22 * sx + beat * sz, f.z - 0.22 * sz - beat * sx)
   const head = bed(f.x + 0.16 * sx, f.z + 0.16 * sz)
   const depth = (p.level - floor) * (0.4 + 0.16 * Math.sin(i + t))
+  const target = food ? food.y : floor + depth
   f.y = Math.max(
-    Math.min(p.level - 0.068 * f.size, Math.max(floor + depth, above, f.y - 0.029)),
+    Math.min(p.level - 0.068 * f.size, Math.max(above, f.y + clamp(target - f.y, -dt * 0.72, dt * 0.83))),
     Math.max(tail, head, floor) + 0.065 * f.size,
   )
+  if (food) {
+    const gap = Math.hypot(f.x + 0.17 * sx - food.x, f.y - food.y, f.z + 0.17 * sz - food.z)
+    if (gap < 0.064 + 0.017 * food.bites) {
+      bite(p, food, 'fish')
+      f.fedUntil = p.time + 6.4 * f.size
+      f.chasing = null
+      f.beat += 0.65
+    }
+  }
 }
