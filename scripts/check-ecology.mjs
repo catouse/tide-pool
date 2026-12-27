@@ -1,6 +1,6 @@
 // Run the same terrain, collisions and behaviour as the WebGL app, without drawing.
 import { act, byId, createPool, HIGH, LOW, MAX_SHELLS, PERIOD, step, STEP } from '../src/sim/pool.js'
-import { clearOfRocks, surface } from '../src/sim/habitat.js'
+import { basins, clearOfRocks, surface } from '../src/sim/habitat.js'
 import { distance, randomStream } from '../src/sim/math.js'
 
 const days = process.argv.includes('--long') ? 6 : 2
@@ -59,6 +59,11 @@ function check(seed, mode) {
     }
     step(p)
     if (!(p.level >= LOW && p.level <= HIGH && p.wet >= p.level)) fail('water level')
+    for (let i = 0; i < basins.length; i++) {
+      const { lip } = basins[i]
+      if (!(p.retained[i] <= lip && p.retained[i] >= Math.min(lip, p.level))) fail('isolated water level')
+      if (!(p.banks[i] >= p.retained[i] && p.banks[i] <= lip + 0.18)) fail('wet sand')
+    }
     if (p.crabs.length !== 3 || p.fish.length !== 8 || p.anemones.length !== 12 || p.snails.length !== 2)
       fail('population')
     for (const s of p.snails) {

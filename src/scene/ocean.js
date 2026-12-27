@@ -247,7 +247,7 @@ const ocean = /* glsl */ `
     vec3 rgb;
     float dy = max(.03,-ray.y);
     vec4 swash = shoreAt(world.xz);
-    float level = waterAt(world.xz,false,swash.r);
+    float level = tideAt(world.xz,swash.r).x;
     float still = smoothstep(.0,.064,level-water-.5*swash.r);
     float toWater = max(0., (from.y - level) / dy);
     vec2 hit = from.xz + ray.xz * toWater;
@@ -411,6 +411,7 @@ export function createOcean(canvas) {
     water: { value: 0 },
     basins: { value: basins.map((b) => new Vector4(b.x, b.z, 1 / b.w, 1 / b.d)) },
     retained: { value: new Float32Array(basins.length) },
+    banks: { value: new Float32Array(basins.length) },
     damp: { value: 0 },
     time: { value: 0 },
     day: { value: 1 },
@@ -468,6 +469,7 @@ export function createOcean(canvas) {
     shared.hasWash.value = !!p.swash
     shared.water.value = p.level
     shared.retained.value.set(p.retained)
+    shared.banks.value.set(p.banks)
     shared.damp.value = p.wet
     shared.day.value = p.day
     shared.warmth.value = 4 * p.day * (1 - p.day)

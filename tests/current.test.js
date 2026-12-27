@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { createPool, act, advanceSteps, byId, step } from '../src/sim/pool.js'
 import { currentAt, surfaceCurrent, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
 import { distance } from '../src/sim/math.js'
-import { basins, bed, clearOfRocks, surface, waterAt } from '../src/sim/habitat.js'
+import { basins, bed, clearOfRocks, dampRefuge, surface, waterAt } from '../src/sim/habitat.js'
+import { feed } from '../src/sim/food.js'
 import { MAX_PLUMES } from '../src/sim/silt.js'
 import { swashAt } from '../src/sim/swash.js'
 
@@ -29,9 +30,61 @@ test('low tide runup crosses the lowest sill, then drains in streaks without lif
   assert.ok(swashAt(p, x, z, 1) > 0.66)
   assert.equal(swashAt(p, 0.9, 1.9, 1), 0)
   assert.ok(p.retained[2] > still.retained[2] + 0.009 && p.retained[2] <= b.lip)
+  assert.ok(p.banks[2] > still.banks[2])
+  assert.deepEqual(p.banks.slice(0, 2), still.banks.slice(0, 2))
   assert.deepEqual(p.retained.slice(0, 2), still.retained.slice(0, 2))
   advanceSteps(p, 860)
   assert.equal(p.swash, null)
+})
+
+test('sand hollows drain independently and a second flood joins all three back to the sea', () => {
+  const p = advanceSteps(createPool(), 6200)
+  const water = p.retained.slice()
+  const wet = p.banks.slice()
+  advanceSteps(p, 940)
+  const loss = water.map((h, i) => h - p.retained[i])
+  assert.ok(loss[1] > 2 * loss[2] && loss[2] > loss[0])
+  for (const [i, b] of basins.entries()) {
+    assert.ok(wet[i] > p.banks[i] && p.banks[i] > p.retained[i])
+    assert.equal(waterAt(p, b.x, b.z), p.retained[i])
+    assert.ok(dampRefuge(p, b.x, b.z, bed(b.x, b.z)) > 0.78)
+  }
+  advanceSteps(p, 1850)
+  for (const b of basins) {
+    assert.equal(dampRefuge(p, b.x, b.z, bed(b.x, b.z)), 0)
+    assert.equal(waterAt(p, b.x, b.z), p.level)
+  }
+})
+
+test('at the same tide the damp margin wins a close choice of food or shells until the sand dries', () => {
+  const edge = { x: 1.84, z: -0.14 }, near = { x: 0.74, z: 0.9 }
+  const ebb = advanceSteps(createPool(), 6200), flood = advanceSteps(createPool(), 7140)
+  assert.ok(Math.abs(ebb.level - flood.level) < 0.001)
+  assert.ok(bed(edge.x, edge.z) > ebb.retained[1])
+  // Fix the crab and sea level, changing only the history of the bank.
+  function choice(history, food) {
+    const p = createPool(), c = p.crabs[2]
+    p.phase = ebb.phase
+    p.level = ebb.level
+    p.retained = history.retained.slice()
+    p.banks = history.banks.slice()
+    Object.assign(c, { x: 0.74, z: -0.14, y: bed(0.74, -0.14), wait: 0 })
+    p.crabs = [c]
+    p.shells = [byId(p, c.shell)]
+    for (const pt of [near, edge]) {
+      if (food) feed(p, pt.x, pt.z, 'bed')
+      else p.shells.push({
+        ...p.shells[0], id: 'shell-' + (p.shells.length + 3), ...pt, y: bed(pt.x, pt.z) + 0.32 * 0.65,
+        owner: null, kind: 1, size: 0.65, placed: true,
+      })
+    }
+    step(p)
+    return byId(p, food ? c.meal : c.target).x
+  }
+  for (const food of [true, false]) {
+    assert.equal(choice(ebb, food), edge.x)
+    assert.equal(choice(flood, food), near.x)
+  }
 })
 
 test('a crest frees a buried lip, redeposits sand and erases only the low half of a trail', () => {

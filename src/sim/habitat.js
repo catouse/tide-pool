@@ -6,14 +6,29 @@ export const RIPPLE_SPEED = 1.36
 // Sand hollows and their lowest lip. Local coordinates also delimit the
 // retained water in the renderer and the pointer hit test.
 export const basins = [
-  { x: 0.35, z: 2.36, w: 0.93, d: 0.61, lip: 0.59 },
-  { x: 2.39, z: -0.14, w: 0.71, d: 0.48, lip: 0.446 },
-  { x: -1.33, z: 1.58, w: 0.56, d: 0.42, lip: 0.29 },
+  { x: 0.35, z: 2.36, w: 0.93, d: 0.61, lip: 0.59, seep: 0.00028 },
+  { x: 2.39, z: -0.14, w: 0.71, d: 0.48, lip: 0.446, seep: 0.00148 },
+  { x: -1.33, z: 1.58, w: 0.56, d: 0.42, lip: 0.29, seep: 0.00055 },
 ]
 
 const radius2 = (b, x, z) => ((x - b.x) / b.w) ** 2 + ((z - b.z) / b.d) ** 2
 export const hollowAt = (x, z) => basins.find((b) => radius2(b, x, z) < 1)
 export const highestLip = Math.max(...basins.map((b) => b.lip))
+
+// A wet margin offers cover to a forager even after the water itself
+// recedes. Match the feathered edge of the sand shader. Once connected
+// to the sea the patch has no advantage over the surrounding sand.
+export function dampRefuge(p, x, z, height) {
+  if (p.level >= highestLip) return 0
+  for (let i = 0; i < basins.length; i++) {
+    const r2 = radius2(basins[i], x, z)
+    if (r2 >= 1.6) continue
+    const bank = (1 - smooth(0.65, 1.6, r2)) * smooth(0, 0.085, p.retained[i] - p.level)
+    const wet = 1 - smooth(-0.06, 0.084, height - p.banks[i])
+    return bank * wet * (0.57 + 0.43 * smooth(0, 0.076, p.retained[i] - height))
+  }
+  return 0
+}
 
 export function waterAt(p, x, z) {
   const level = p.breaker ? p.level + swashAt(p, x, z) : p.level

@@ -22,11 +22,16 @@ export const ledges = [
 
 export function runoff(p, dt, ripple) {
   for (let i = 0; i < basins.length; i++) {
-    const { x, z, d, lip } = basins[i]
+    const { x, z, d, lip, seep } = basins[i]
     const inlet = p.breaker ? p.level + swashAt(p, x, z - d * 0.86) : p.level
     // Flood to the spill height, then drain slowly through the sand.
     const refill = Math.max(0, inlet - lip) * dt * 1.8
-    p.retained[i] = Math.min(lip, Math.max(p.level, p.retained[i] + refill - dt * (0.00028 + p.day * 0.00047)))
+    const loss = seep + p.day * 0.00047
+    p.retained[i] = Math.min(lip, Math.max(p.level, p.retained[i] + refill - dt * loss))
+    // Water wicks up the bank, then the wet edge retreats faster on
+    // coarse sand. A wave over the sill also rewets the exposed grains.
+    const high = Math.min(lip + 0.18, inlet + 0.04)
+    p.banks[i] = Math.max(high, p.retained[i] + 0.025, p.banks[i] - dt * (loss * 3.2 + 0.0014 * p.day))
   }
   for (let i = 0; i < ledges.length; i++) {
     const a = ledges[i]

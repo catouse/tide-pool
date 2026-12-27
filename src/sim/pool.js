@@ -1,5 +1,5 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
-import { basins, bed, clearOfRocks, surface, waterAt, RIPPLE_SPEED } from './habitat.js'
+import { basins, bed, clearOfRocks, dampRefuge, surface, waterAt, RIPPLE_SPEED } from './habitat.js'
 import { creep, reefSubject, starTracks } from './reef-life.js'
 import { ledges, runoff } from './runoff.js'
 import {
@@ -98,6 +98,7 @@ export function createPool(seed = 27) {
     ripples: [],
     starTracks: starTracks(),
     retained: basins.map((b) => b.lip),
+    banks: basins.map((b) => b.lip + 0.18),
     drips: ledges.map(() => ({ size: 0 })),
     tracks: [],
     silt: [],
@@ -907,7 +908,8 @@ function findShell(p, c, lookOnly = false) {
       continue
     // The impact draws both neighbours, but it cannot change the verdict.
     const splash = s.placed && !s.lastVisit ? 0.88 * (1 - smooth(1, 5, p.time - s.born)) : 0
-    const value = (offered ? 16 : 10) + splash - fit * 8 - d
+    const shelter = offered ? 0 : dampRefuge(p, s.x, s.z, s.y - shellLift(s.size))
+    const value = (offered ? 16 : 10) + splash - fit * 8 - d + 0.46 * shelter
     if (value > score) {
       best = s
       score = value
@@ -1045,7 +1047,8 @@ function findMeal(p, c) {
     const d = distance(f, c)
     const scented = smells(p, c, f)
     if (!f.grounded && !scented) continue
-    const score = scented ? d * 0.62 : d
+    const refuge = f.grounded ? dampRefuge(p, f.x, f.z, f.y) : 0
+    const score = d * (scented ? 0.62 : 1) * (1 - 0.25 * refuge)
     if (d < 0.19 * c.size || score >= near || !clearOfRocks(f.x, f.z, 0.08 * c.size)) continue
     if ((f.grounded && !withinReach(c, f, d)) || !clearPath(p, c, f, feedingReach(c))) continue
     best = f

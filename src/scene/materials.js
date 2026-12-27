@@ -9,24 +9,27 @@ const valveSlots = Math.ceil(mussels.length / 4)
 export const localWater = /* glsl */ `
   uniform vec4 basins[${basins.length}];
   uniform float retained[${basins.length}];
+  uniform float banks[${basins.length}];
   uniform sampler2D shoreMap;
   uniform bool hasWash;
   vec4 shoreAt(vec2 pos) {
     if (!hasWash) return vec4(0.);
     return texture2D(shoreMap,.5+pos/vec2(${WIDTH / 5},${HEIGHT / 5}));
   }
-  float waterAt(vec2 pos, bool film, float rise) {
+  vec3 tideAt(vec2 pos, float rise) {
     float level = water + .5 * rise;
     if (level < ${highestLip}) {
       for (int i=0; i<${basins.length};i++) {
         vec2 d = (pos-basins[i].xy) * basins[i].zw;
         float r2 = dot(d,d);
         // Moisture wicks beyond the irregular waterline and fades into sand.
-        if (film && r2<1.6) return mix(max(level,retained[i]),level,smoothstep(.65,1.6,r2));
-        if (r2<1.) return max(level,retained[i]);
+        if (r2<1.6) {
+          float bank = (1.-smoothstep(.65,1.6,r2))*smoothstep(0.,.085,retained[i]-level);
+          return vec3(r2<1. ? max(level,retained[i]) : level, banks[i], bank);
+        }
       }
     }
-    return level;
+    return vec3(level,0.,0.);
   }
 `
 
@@ -297,12 +300,16 @@ const sand = /* glsl */ `
     // A receding tide leaves a reflective film below the last wash mark.
     float height = P.y + .095*(field(p*.31)-.5) + .036*(field(p*1.34)-.5);
     vec4 swash = shoreAt(p);
-    float level = waterAt(p,true,swash.r);
-    float filmTop = max(damp,level+.03);
+    vec3 tide = tideAt(p,swash.r);
+    float level = tide.x;
+    float filmTop = mix(max(damp,level+.03),tide.y,tide.z);
     float recent = smoothstep(.06,.94,swash.g * (.79+.42*field(p*.97)+.29*bump.x));
     float wet = max(recent,1. - smoothstep(filmTop-.06,filmTop+.084,height));
     float shore = smoothstep(level-.063,level+.052,P.y);
     float film = wet*shore*max(recent,1.-smoothstep(.016,.33,height-level));
+    float margin = tide.z * shore * (1.-smoothstep(.016,.11,abs(height-tide.y)));
+    base *= 1. - margin * wet * (.16+.13*bump.x);
+    film *= 1. + .28 * margin;
     // Narrow streaks of coarser grains on the draining side of the bank.
     float wash = dot(p,vec2(.84,-.54))+.153*field(p*.69);
     float furrows=field(vec2(wash*3.14,p.y*.48));
