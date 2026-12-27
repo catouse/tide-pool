@@ -809,7 +809,12 @@ function looseShells(p) {
       const pulse = smooth(0.14, 0.74, motion) * smooth(0.01, 0.26, depth)
       const drag = (STEP * (wash * 0.19 + pulse * 0.36) * (1 - 2.7 * s.burial)) / Math.max(0.5, s.size)
       if (drag) roll(p, s, drift.x * drag, drift.z * drag)
-      rockShell(s, drift, depth, Math.hypot(s.x - x, s.z - z))
+      const travel = Math.hypot(s.x - x, s.z - z)
+      rockShell(s, drift, depth, travel)
+      // Keep the first vacancy actually carried by this crest. A shell
+      // wedged against a rock may pitch just as far without going anywhere.
+      if (p.breaker && !p.breaker.carried && !s.claimed && drift.crest > 0.32 &&
+        travel > 0.1 * STEP * s.size && s.rock?.run > 0.05) p.breaker.carried = s.id
     } else if (s.rock) rockShell(s, null, depth, 0)
     for (const c of p.crabs) {
       if (s.claimed || !c.detour || c.state !== 'walk') continue

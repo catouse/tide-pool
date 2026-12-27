@@ -450,10 +450,16 @@ header {
 }
 #marks i {
   position: absolute;
+  transform: translateX(-50%);
   background: #fbe7ae;
   border-radius: 2px;
   width: 2px;
   height: 4px;
+}
+#marks .here {
+  width: 5px;
+  height: 5px;
+  background: var(--mint);
 }
 #review input {
   width: 100%;
@@ -463,6 +469,7 @@ header {
   border-radius: 18px;
   outline-offset: 0;
   accent-color: var(--mint);
+  touch-action: none;
   cursor: pointer;
 }
 #review button {

@@ -5,6 +5,7 @@ import { waterAt } from '../sim/habitat.js'
 import { aperture, disturbance, spineResponse } from '../sim/reef-life.js'
 import { icon, shellIcon } from './icons.js'
 import { Soundscape } from './sound.js'
+import { continuation, snapToMark } from './moments.js'
 
 const button = (id, symbol, label, text = '', style = '') =>
   '<button type="button" data-action="' +
@@ -100,6 +101,7 @@ function markup() {
     <div class="center">
       <div id="activity" class="glass" hidden>
         <em></em><span aria-live="polite"></span>
+        ${button('trace', null, '跟随碎藻', '跟随碎藻')}
         ${button('review', 'replay', '回看换壳', '回看换壳')}
         ${button('incident', null, '回看受惊', '回看受惊')}
         ${button('relay', null, '接力回看', '接力回看')}
@@ -357,7 +359,8 @@ export function createPanel(player) {
   const timeline = $('#review input')
   const compare = control('compare')
   const marks = $('#marks')
-  let marked
+  const trace = control('trace')
+  let marked, suggested, scrub
   const playback = control('play'),
     clock = $('#clock')
   const audio = new Soundscape(import.meta.env.BASE_URL + 'shore.mp3')
@@ -553,6 +556,13 @@ export function createPanel(player) {
   }
   function run(cmd) {
     if (cmd === 'compare' || player.comparison) return
+    if (cmd === 'trace') {
+      const next = suggestion()
+      if (!next || next.id !== suggested?.id) return sync()
+      if (!next.review) return select(next.id)
+      reviewId = next.id
+      cmd = 'review'
+    }
     if (cmd === 'copy' || cmd === 'share') return copyMoment()
     if (player.replay) {
       if (cmd === 'home' || cmd === 'title') cmd = 'resume'
@@ -729,7 +739,25 @@ export function createPanel(player) {
     player.seek(Number(timeline.value))
     sync()
   })
+  timeline.addEventListener('pointerdown', (e) => {
+    scrub = e.pointerType !== 'mouse' || window.innerWidth <= 620 ? player.replay : null
+  })
+  function releaseScrub() {
+    const replay = scrub
+    scrub = null
+    if (!replay || replay !== player.replay) return
+    const at = Number(timeline.value)
+    const tick = snapToMark(replay, at, marks.clientWidth)
+    if (tick === at) return
+    if (!player.paused) togglePlay()
+    player.seek(tick)
+    sync()
+  }
+  timeline.addEventListener('change', releaseScrub)
+  timeline.addEventListener('pointerup', releaseScrub)
+  timeline.addEventListener('pointercancel', () => { scrub = null })
   timeline.addEventListener('keydown', (e) => {
+    scrub = null
     const up = e.key === 'ArrowUp'
     if (!up && e.key !== 'ArrowDown') return
     e.preventDefault()
@@ -807,6 +835,11 @@ export function createPanel(player) {
   function write(el, text) {
     if (el.textContent !== text) el.textContent = text
   }
+  function suggestion() {
+    if (player.replay || player.observer.enabled || popup || notice || feeding || placing ||
+      lens.lastBite || lens.flight || (!lens.follow && lens.manual)) return
+    return continuation(pool, byId(pool, lens.follow), player.history, player.rate)
+  }
   function sync() {
     if (player.comparison) {
       const { pool, lens } = player.comparison
@@ -820,6 +853,13 @@ export function createPanel(player) {
     lens = player.lens
     const c = byId(pool, lens.follow)
     $('#dock').hidden = $('#tides').hidden = control('help').hidden = !!replay
+    suggested = suggestion()
+    trace.hidden = !suggested
+    if (suggested && trace.title !== suggested.label) {
+      trace.title = suggested.label
+      trace.setAttribute('aria-label', suggested.label)
+      write(trace.querySelector('span'), suggested.label)
+    }
     $('#review').hidden = !replay
     control('original').hidden = !retrying || !!replay
     compare.hidden = !retrying || !!replay
@@ -899,10 +939,12 @@ export function createPanel(player) {
           if (event.tick < replay.start || event.tick > replay.end) continue
           const tick = document.createElement('i')
           tick.style.left = (100 * (event.tick - replay.start) / length) + '%'
+          tick.dataset.tick = event.tick
           marks.append(tick)
         }
       }
       const nearby = marked.findLast((event) => event.tick <= pool.tick && pool.tick - event.tick <= 8)
+      for (const mark of marks.children) mark.classList.toggle('here', Number(mark.dataset.tick) === nearby?.tick)
       const label = nearby ? ' · ' + events[nearby.type] : ''
       write($('#elapsed'), (time * STEP).toFixed(1) + ' 秒' + label)
       timeline.setAttribute(
@@ -932,10 +974,10 @@ export function createPanel(player) {
         c.species === 'fish' ? '小鱼' : c.species === 'shrimp' ? '小虾' : '海葵')
     const activity = eater ? eater + '吃掉了最后一口藻片' : c ? subject + actionText(pool, c) : ''
     const aim = placing && '点水面或沙地放下' + names[offerings[placing.style].kind]
-    const text = notice || aim || (feeding ? instruction : activity)
+    const text = notice || aim || (feeding ? instruction : activity || suggested?.text)
     status.hidden = !text || popup === tray
     if (text) write($('#activity span'), text)
-    status.classList.toggle('success', c?.state === 'settle')
+    status.classList.toggle('success', c?.state === 'settle' || !!suggested?.review)
     if (replay && pool.tick === replay.end) symbol(playback, 'replay', '重新播放（空格）')
     else symbol(playback, player.paused ? 'play' : 'pause', player.paused ? '继续播放（空格）' : '暂停（空格）')
     const speed = control('speed')

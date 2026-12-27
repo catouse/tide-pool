@@ -2,7 +2,64 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 } from 'three'
 import { bindInput } from '../src/ui/input.js'
-import { createPool } from '../src/sim/pool.js'
+import { act, advanceSteps, byId, createPool } from '../src/sim/pool.js'
+import { bite, feed, peck } from '../src/sim/food.js'
+import { exchanges } from '../src/sim/replay.js'
+import { continuation, snapToMark } from '../src/ui/moments.js'
+
+test('the activity strip follows only the torn tip from the selected blade or fish', () => {
+  const p = createPool(), history = exchanges(p)
+  const blade = feed(p, -0.6, -0.3)
+  const [fish, other] = p.fish
+  fish.yaw = blade.yaw + Math.PI / 2
+  Object.assign(other, { x: blade.x, y: blade.y, z: blade.z, chasing: blade.id })
+  peck(p, blade, fish)
+  const tip = byId(p, blade.fragment)
+  for (const focus of [undefined, blade, fish]) assert.equal(continuation(p, focus, history, 1).id, tip.id)
+  for (const focus of [tip, other, p.crabs[0]]) assert.equal(continuation(p, focus, history, 1), undefined)
+  tip.heldBy = p.crabs[0].id
+  assert.equal(continuation(p, fish, history, 1), undefined)
+  bite(p, tip, 'crab', tip.heldBy)
+  assert.equal(feed(p, -0.6, -0.3), tip)
+  assert.equal(continuation(p, blade, history, 1), undefined)
+})
+
+test('a wave offers a rolling vacancy only until it is claimed or the water recedes', () => {
+  const p = createPool(), history = exchanges(p)
+  p.phase = 0.002
+  act(p, { type: 'wave' })
+  advanceSteps(p, 100)
+  assert.equal(continuation(p, null, history, 1), undefined)
+  advanceSteps(p, 115)
+  const trace = continuation(p, null, history, 1)
+  assert.equal(trace.label, '跟随空壳')
+  const s = byId(p, trace.id)
+  assert.ok(s.rock.run > 0.05 && !s.owner)
+  s.claimed = 'crab-1'
+  assert.equal(continuation(p, null, history, 1), undefined)
+  s.claimed = null
+  advanceSteps(p, 250)
+  assert.equal(continuation(p, null, history, 1), undefined)
+})
+
+test('a recent swap leads straight to its recording from the panorama and expires', () => {
+  const p = createPool(), history = exchanges(p)
+  while (p.tick < 700) history.advance()
+  const lead = continuation(p, null, history, 1)
+  assert.ok(lead.review && lead.text.includes('01 号'))
+  assert.equal(history.open(lead.id).subject, 'crab-1')
+  assert.equal(continuation(p, p.crabs[1], history, 1), undefined)
+  while (p.tick < 1000) history.advance()
+  assert.equal(continuation(p, null, history, 1), undefined)
+})
+
+test('a compact timeline snaps to the closest real marker without swallowing the ends or distant ticks', () => {
+  const replay = { start: 130, end: 900, marks: [129, 137, 431, 450, 870, 901].map((tick) => ({ tick })) }
+  for (const [at, expected] of [[0, 0], [5, 7], [309, 301], [313, 320], [348, 348], [762, 762], [770, 770]])
+    assert.equal(snapToMark(replay, at, 203), expected)
+  assert.equal(snapToMark(replay, 309, 800), 309)
+  assert.equal(snapToMark(replay, 309, 0), 309)
+})
 
 test('holding the water shows a reversible dimple and records only a real sweep', (t) => {
   const events = {}

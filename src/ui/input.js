@@ -43,7 +43,7 @@ export function bindInput(player, ui) {
     const age = now - heldAt - 285
     if (!force && age < 0) return false
     const hit = player.lens.point(start.x, start.y)
-    if (surface(hit.x, hit.z) >= waterAt(player.pool, hit.x, hit.z)) return false
+    if (surface(hit.x, hit.z, player.pool) >= waterAt(player.pool, hit.x, hit.z)) return false
     // Seen obliquely, the surface above a sinking blade can be a long
     // way from the screen hit. Start the sweep in the blade's column.
     const strip = picked?.id.startsWith('kelp-') && byId(player.pool, picked.id)
@@ -142,7 +142,7 @@ export function bindInput(player, ui) {
       act(player.pool, { type: 'splash', x: hit.x, z: hit.z })
       if (player.paused) {
         player.invalidate()
-        const wet = surface(hit.x, hit.z) < waterAt(player.pool, hit.x, hit.z)
+        const wet = surface(hit.x, hit.z, player.pool) < waterAt(player.pool, hit.x, hit.z)
         ui.inform((wet ? '已点水' : '轻敲了沙地') + '，继续播放看反应')
       }
     }
