@@ -494,7 +494,22 @@ header {
 #shells h2 {
   margin: 0 10px 9px;
 }
+#shells [data-action='aim'] {
+  width: auto;
+  padding-inline: 10px;
+  border-radius: 16px;
+  margin-left: auto;
+  margin-right: 8px;
+  font-size: 13px;
+  color: var(--mint);
+}
+#shells [data-action='aim'][aria-pressed='true'] {
+  background: #a6f3d9;
+  color: #123b35;
+}
 #shells > button {
+  touch-action: none;
+  cursor: grab;
   height: 46px;
   width: 100%;
   justify-content: flex-start;
@@ -617,6 +632,37 @@ dd {
 #target {
   color: var(--mint);
   font-variant-numeric: tabular-nums;
+}
+#landing {
+  position: absolute;
+  left: -24px;
+  top: -24px;
+  width: 48px;
+  height: 48px;
+  border: 1.5px dashed #ccfff0;
+  border-radius: 50%;
+  background: #09262477;
+  box-shadow: 0 1px 5px #06191770;
+  display: grid;
+  place-items: center;
+  color: #ffe4bd;
+  pointer-events: none;
+}
+#landing svg {
+  width: 29px;
+  transform: scale(var(--size));
+}
+#landing.blocked {
+  border: 2px solid #ffbc9d;
+}
+#landing.blocked::after {
+  content: '';
+  width: 100%;
+  height: 2px;
+  background: #ffbc9d;
+  box-shadow: 0 1px 2px #051414a6;
+  position: absolute;
+  transform: rotate(-45deg);
 }
 #hint {
   position: absolute;

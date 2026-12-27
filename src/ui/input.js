@@ -26,12 +26,13 @@ export function bindInput(player, ui) {
   function clearHover() {
     hoverAt = null
     ui.hover(null)
+    if (ui.placing) ui.preview(null)
     canvas.style.cursor = ''
   }
   // A held finger can rest on the water without sending a splash or an
   // input to the replay. Only displacement applies momentum to the pool.
   function ready(now, force = false) {
-    if (points.size !== 1 || drag || pan || dismissed || !onWater || ui.feeding || player.paused || player.replay)
+    if (points.size !== 1 || drag || pan || dismissed || !onWater || ui.feeding || ui.placing || player.paused || player.replay)
       return false
     const age = now - heldAt - 285
     if (!force && age < 0) return false
@@ -122,7 +123,8 @@ export function bindInput(player, ui) {
     }
     if (held || drag || pan || dismissed || e.type !== 'pointerup' || ui.restore()) return
     if (player.replay) return
-    if (ui.feeding) ui.feedAt(start)
+    if (ui.placing) ui.placeAt(start)
+    else if (ui.feeding) ui.feedAt(start)
     else if (picked) ui.select(picked.id)
     else if (!player.paused) {
       const hit = player.lens.point(start.x, start.y)
@@ -175,7 +177,7 @@ export function bindInput(player, ui) {
     }[e.key.toLowerCase()]
     if (e.key === 'Escape') {
       if (ui.close() || ui.restore()) return
-      cmd = ui.feeding ? 'feed' : player.observer.enabled ? 'observe' : 'home'
+      cmd = ui.placing ? 'cancel-drop' : ui.feeding ? 'feed' : player.observer.enabled ? 'observe' : 'home'
     }
     if (cmd) {
       e.preventDefault()
@@ -194,6 +196,7 @@ export function bindInput(player, ui) {
     if ((player.replay || ui.feeding) && hoverAt) clearHover()
     if (!hoverAt || now - lastHover < 85) return
     lastHover = now
+    if (ui.placing) return ui.preview(hoverAt)
     const { x, y } = hoverAt,
       hit = player.lens.pick(x, y)
     ui.hover(hit, x, y)

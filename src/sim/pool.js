@@ -331,24 +331,60 @@ function offer(p, c, style) {
     const x = c.x + radius * Math.sin(yaw),
       z = c.z + radius * Math.cos(yaw)
     if (!freeSpot(p, { x, z }, c, newSize * 0.52)) continue
-    const s = addShell(p, x, z, yaw + Math.PI - 0.85, newSize, type.kind)
-    if (p.shells.length === MAX_SHELLS) p.nextEbb ??= p.time + PERIOD
-    s.chipped = !!type.chipped
-    s.y = Math.max(s.y, waterAt(p, x, z)) + 1.3
-    s.falling = true
-    s.landingYaw = s.yaw
-    s.yaw -= 0.64
-    s.pitch = 0.23
-    s.velocity = 0
-    s.offeredTo = c.id
+    const s = dropShell(p, type, x, z, yaw, newSize, c)
     if (c.meal) dropMeal(p, c)
     c.goal = null
     c.detour = false
     setState(c, 'rest', 1)
-    log(p, 'offer', c, s)
     return s
   }
   return false
+}
+
+function dropShell(p, type, x, z, yaw, size, c) {
+  const s = addShell(p, x, z, yaw + Math.PI - 0.85, size, type.kind)
+  if (p.shells.length === MAX_SHELLS) p.nextEbb ??= p.time + PERIOD
+  s.chipped = !!type.chipped
+  s.y = Math.max(s.y, waterAt(p, x, z)) + 1.3
+  s.falling = true
+  s.landingYaw = s.yaw
+  s.yaw -= 0.64
+  s.pitch = 0.23
+  s.velocity = 0
+  if (c) s.offeredTo = c.id
+  else s.placed = true
+  log(p, 'offer', c, s)
+  return s
+}
+
+// Use one footprint for the preview, splash and underwater drift.
+// A neutral vacancy need not be reachable by any particular crab.
+function openBed(p, x, z, size, except) {
+  if (!(Math.abs(x) < 3.72 && z > -3.21 && z < 2.88) || !clearOfRocks(x, z, 0.44 * size)) return false
+  const site = { x, z }
+  return (
+    p.shells.every((s) => s === except || distance(s, site) > 0.405 * (size + s.size)) &&
+    p.crabs.every((c) => distance(c, site) > 0.39 * size + 0.55 * c.size) &&
+    p.anemones.every((a) => distance(a, site) > 0.39 * size + a.r)
+  )
+}
+
+export function dropSize(p, { x, z, style, id }) {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
+  if (p.shells.length >= MAX_SHELLS || !Object.hasOwn(offerings, style)) return 0
+  const c = id && p.crabs.find((crab) => crab.id === id)
+  if (id && !c) return 0
+  const type = offerings[style]
+  const size = c ? c.size * type.scale : type.size
+  return openBed(p, x, z, size) ? size : 0
+}
+
+function place(p, input) {
+  const size = dropSize(p, input)
+  if (!size) return false
+  const { x, z, style } = input
+  const yaw = Math.atan2(x, z) + 0.37 * p.shells.length
+  return dropShell(p, offerings[style], x, z, yaw, size)
 }
 
 // All environmental input goes through the same step-stamped, replayable interface.
@@ -365,6 +401,7 @@ export function act(p, input) {
       scour(p, input.x, input.z, 0.73)
     }
   } else if (input.type === 'offer') result = offer(p, byId(p, input.id), input.style)
+  else if (input.type === 'place') result = place(p, input)
   else if (input.type === 'tide') {
     // Reflect the phase around high tide to reverse the current without
     // jumping the water line or winding through the opposite extreme.
@@ -421,6 +458,16 @@ function environment(p) {
       s.splashed = true
       ripple(p, s.x, s.z, 1.2, 'shell')
     }
+    if (s.placed && s.splashed) {
+      const flow = currentAt(p, s.x, s.z, drift)
+      const drag = STEP * 0.76 * smooth(0, 0.24, level - before) / Math.max(0.64, s.size)
+      const x = s.x + flow.x * drag, z = s.z + flow.z * drag
+      if (drag && openBed(p, x, z, s.size, s)) {
+        s.x = x
+        s.z = z
+        s.landingYaw += (flow.x - flow.z) * drag
+      }
+    }
     const ground = bed(s.x, s.z) + shellLift(s.size)
     const tilt = smooth(0, 1.29, s.y - ground)
     s.yaw = s.landingYaw - 0.64 * tilt
@@ -430,7 +477,14 @@ function environment(p) {
       s.y = ground
       scour(p, s.x, s.z, s.size)
       const c = byId(p, s.offeredTo)
-      if (c.state === 'rest') c.wait = 0
+      if (c?.state === 'rest') c.wait = 0
+      if (s.placed) {
+        for (const nearby of p.crabs) {
+          if (distance(nearby, s) > 3.4) continue
+          if (nearby.state === 'rest') nearby.wait = Math.min(nearby.wait, nearby.elapsed + 0.72)
+          if (nearby.state === 'walk') nearby.check = Math.min(nearby.check, 0.46)
+        }
+      }
       log(p, 'land', c, s)
     }
   }
@@ -775,7 +829,7 @@ function findShell(p, c, lookOnly = false) {
         watch = s
       continue
     }
-    const novel = (s.washedIn || moved || better) && d < 3.4
+    const novel = (s.washedIn || (s.placed && !s.lastVisit) || moved || better) && d < 3.4
     // Up close, an unfamiliar flared lip invites a probe even if the
     // cavity inside turns out to be too small for this crab.
     const probe = novel && !s.lastVisit && d < 1.55 * c.size && ratio >= 0.76
@@ -788,7 +842,9 @@ function findShell(p, c, lookOnly = false) {
       !clearOfRocks(s.x, s.z, 0.49 * s.size)
     )
       continue
-    const value = (offered ? 16 : 10) - fit * 8 - d
+    // The impact draws both neighbours, but it cannot change the verdict.
+    const splash = s.placed && !s.lastVisit ? 0.88 * (1 - smooth(1, 5, p.time - s.born)) : 0
+    const value = (offered ? 16 : 10) + splash - fit * 8 - d
     if (value > score) {
       best = s
       score = value
@@ -797,6 +853,7 @@ function findShell(p, c, lookOnly = false) {
   if (lookOnly) return best?.id ?? watch?.id
   if (!best) {
     if (!watch) return false
+    if (watch.placed && watch.claimed) return joinApproach(p, c, watch, watch.claimed)
     c.watching = watch.id
     setState(c, 'watch', 7.2)
     return true
@@ -832,14 +889,18 @@ function spotRival(p, c, worn) {
     if (!trail && !attractive && !(worn.wear > 0.42 && d < 2.55)) continue
     if (!trial && !trail && !s.washedIn && !s.offeredTo && !s.placed && worn.wear < 0.35) continue
     if (!clearPath(p, c, s, 1.55 * c.size)) continue
-    c.goal = null
-    c.detour = false
-    c.rival = other.id
-    c.watching = s.id
-    c.watchAfter = p.time + 14
-    setState(c, 'watch', 6.3 + 2.6 * clamp(d - 1))
-    return true
+    return joinApproach(p, c, s, other.id)
   }
+}
+
+function joinApproach(p, c, s, rival) {
+  c.goal = null
+  c.detour = false
+  c.rival = rival
+  c.watching = s.id
+  c.watchAfter = p.time + 14
+  setState(c, 'watch', 6.3 + 2.6 * clamp(distance(c, s) - 1))
+  return true
 }
 
 function waitForShell(p, c, s) {

@@ -3,10 +3,10 @@ import { clamp, smooth } from './math.js'
 // Size is relative to the recipient. Once in the pool each shell keeps its
 // physical dimensions, even if another crab eventually picks it up.
 export const offerings = {
-  light: { kind: 4, scale: 0.98 },
-  roomy: { kind: 1, scale: 1.09 },
-  heavy: { kind: 3, scale: 1.16 },
-  chipped: { kind: 0, scale: 1.05, chipped: true },
+  light: { kind: 4, scale: 0.98, size: 0.72 },
+  roomy: { kind: 1, scale: 1.09, size: 0.92 },
+  heavy: { kind: 3, scale: 1.16, size: 1.13 },
+  chipped: { kind: 0, scale: 1.05, size: 0.82, chipped: true },
 }
 
 const balance = [

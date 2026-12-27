@@ -78,4 +78,19 @@ test('holding the water shows a reversible dimple and records only a real sweep'
   draw(2600)
   assert.ok(!player.press)
   assert.equal(player.pool.inputs.length, 1)
+
+  let aim = null
+  ui.placing = true
+  ui.preview = () => {}
+  ui.placeAt = (at) => { aim = at }
+  fire('pointerdown', 2700, 22)
+  draw(3200)
+  assert.ok(!player.press)
+  fire('pointercancel', 3210, 22)
+  assert.equal(aim, null)
+  player.paused = true
+  fire('pointerdown', 3300, 25)
+  fire('pointerup', 3350, 25)
+  assert.deepEqual(aim, { x: 25, y: 0 })
+  assert.equal(player.pool.inputs.length, 1)
 })

@@ -5,6 +5,7 @@ import {
   advanceSteps,
   byId,
   createPool,
+  dropSize,
   HIGH,
   LOW,
   MAX_TRACKS,
@@ -351,4 +352,62 @@ test('crabs emerge at different rates and water cannot carry a ripple across exp
   act(low, { type: 'splash', x: dry.x + 0.77, z: dry.z })
   advanceSteps(low, 50)
   assert.equal(dry.vigilance, 0)
+})
+
+test('the placement footprint rejects rock, occupied sand and bad coordinates without recording an input', () => {
+  const p = createPool()
+  const c = p.crabs[0]
+  const drop = { type: 'place', style: 'light', x: 0, z: -1.2 }
+  for (const change of [
+    { x: c.x, z: c.z }, { x: -2.94, z: 1.17 }, { x: 1.24, z: 0.99 },
+    { x: NaN }, { z: Infinity }, { style: 'missing' }, { id: 'shell-1' },
+  ]) {
+    const input = { ...drop, ...change }
+    assert.equal(dropSize(p, input), 0)
+    assert.equal(act(p, input), false)
+  }
+  assert.equal(p.inputs.length, 0)
+  const size = dropSize(p, drop)
+  const s = act(p, drop)
+  assert.ok(size && s.falling && !s.owner && !s.offeredTo)
+  assert.equal(s.size, size)
+  assert.equal(dropSize(p, drop), 0)
+  assert.equal(act(p, drop), false)
+  assert.equal(p.inputs.length, 1)
+  const second = act(p, { ...drop, x: -1.41, id: c.id })
+  assert.ok(second.size > s.size && !second.offeredTo)
+  assert.equal(c.wait, 1.4)
+})
+
+test('a sinking free shell drifts with a hand sweep, including during deterministic playback', () => {
+  const p = createPool()
+  const input = { type: 'place', x: 0, z: -1.6, style: 'roomy' }
+  const s = act(p, input)
+  advanceSteps(p, 11)
+  act(p, { type: 'stroke', x: 0, z: -1.6, dx: 0.48, dz: 0 })
+  while (s.falling && p.tick < 100) step(p)
+  assert.ok(s.splashed && !s.falling && s.x > 0.13)
+  const replay = createPool()
+  while (replay.tick < p.tick) {
+    for (const event of p.inputs) if (event.tick === replay.tick) act(replay, event)
+    step(replay)
+  }
+  assert.deepEqual(byId(replay, s.id), s)
+  assert.deepEqual(replay.events, p.events)
+})
+
+test('moving the drop across the gap changes who reaches it first without assigning an owner', () => {
+  for (const [x, z, expected] of [[-1.46, -0.72, ['crab-2']], [-1.1, -0.76, ['crab-1', 'crab-2']]]) {
+    const p = createPool()
+    const s = act(p, { type: 'place', x, z, style: 'roomy' })
+    advanceSteps(p, 100)
+    assert.equal(s.owner, null)
+    assert.equal(s.claimed, 'crab-1')
+    assert.equal(p.crabs[1].watching, s.id)
+    advanceSteps(p, 922)
+    const touches = p.events.filter((e) => e.type === 'contact' && e.shell === s.id)
+    assert.deepEqual(touches.map((e) => e.crab), expected)
+    assert.equal(s.owner, 'crab-2')
+    assert.equal(s.claimed, null)
+  }
 })
