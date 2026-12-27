@@ -80,6 +80,7 @@ export class Lens {
     if (!obj) return this.home()
     if (obj.owner) return this.select(obj.owner)
     this.follow = id
+    this.probe = obj.probe?.id
     this.manual = false
     this.exchange = null
     this.factor = 1
@@ -134,6 +135,10 @@ export class Lens {
           ? [-1.09, 1.09, -0.52, 0.52, 0]
           : [-0.41, 0.41, 0]
     const points = [{ x: c.x, y: c.y + (c.shell ? 0.22 * c.size : 0), z: c.z }]
+    if (c.species === 'star' && c.probe) {
+      offsets.push(-0.93, 0.93, -1.6, 1.6, -2.2, 2.2)
+      points.push({ x: c.probe.x, y: c.probe.y + c.probe.w, z: c.probe.z })
+    }
     if (c.species === 'mussel' || c.species === 'urchin') {
       offsets.reverse()
       offsets.push(-0.96, 0.96, -1.4, 1.4)
@@ -254,7 +259,13 @@ export class Lens {
     if (!worn) {
       const raised = c.species === 'snail' || c.species === 'anemone' || c.species === 'urchin'
       this.target.set(c.x, c.y + (raised ? 0.238 * c.size : c.w ? 0.64 * c.w : 0), c.z)
-      if (c.species === 'star' && c.probe) this.target.lerp(c.probe, 0.18 * c.reach)
+      if (c.species === 'star' && c.probe) {
+        if (!this.manual && c.probe.id !== this.probe) {
+          this.probe = c.probe.id
+          this.heading = this.clearAngle(c.yaw, c)
+        }
+        this.target.lerp(c.probe, 0.18 * c.reach)
+      }
       if (this.scenic && c.species === 'snail') {
         // The camera rests on a patch of reef. Let the snail wander within
         // it and leave the neighbouring ledge and its drips in the shot.
@@ -722,7 +733,7 @@ export class Lens {
       if (f.bites) check(f.id, f.x, f.y, f.z, 0.068 + 0.028 * f.bites)
     }
     for (const site of stars) {
-      const s = starPose(site, this.pool.time)
+      const s = starPose(site, this.pool)
       check(s.id, s.x, s.y, s.z, s.r, false, s)
     }
     for (const c of crowns) check(c.id, c.x, c.y + c.r * 0.24, c.z, c.r)

@@ -62,6 +62,62 @@ test('a wavefront closes the near valves before the far ones, then the ebb keeps
   assert.equal(aperture(p, m), 0)
 })
 
+test('an early closure deflects a searching sea star, and exposed tube feet stay planted', () => {
+  const a = advanceSteps(createPool(27), 1640), b = advanceSteps(createPool(27), 1640)
+  const before = byId(b, 'star-0'), m = before.probe
+  assert.ok(before.reach > 0.8 && before.reach < 1)
+  act(b, { type: 'splash', x: m.x, z: m.z })
+  advanceSteps(b, 60)
+  assert.ok(byId(b, 'star-0').withdrawing)
+  assert.equal(aperture(b, m), 0)
+  advanceSteps(b, 360)
+  advanceSteps(a, 420)
+  const held = byId(a, 'star-0'), turned = byId(b, 'star-0')
+  assert.equal(held.reach, 1)
+  assert.equal(aperture(a, m), 0)
+  assert.ok(!turned.probe && aperture(b, m) > 0.6)
+  assert.ok(Math.hypot(held.x - turned.x, held.z - turned.z) > 0.009)
+  advanceSteps(b, 3500)
+  const dry = byId(b, 'star-0')
+  assert.ok(b.level < dry.y)
+  advanceSteps(b, 720)
+  const still = byId(b, 'star-0')
+  assert.ok(Math.hypot(dry.x - still.x, dry.z - still.z) < 1e-8)
+})
+
+test('different rays reach the closed shell surface in clear view from both screen shapes', () => {
+  const { reef, leaves, gaps } = site(), p = createPool()
+  const points = reef.root.children[0].geometry.attributes.position
+  const stride = points.count / stars.length
+  const tip = new Vector3(), target = new Vector3()
+  const visited = new Set(), arms = new Set()
+  for (const [tick, id] of [[2010, 0], [15072, 3], [20440, 0]]) {
+    advanceSteps(p, tick - p.tick)
+    const s = byId(p, 'star-' + id), m = s.probe
+    assert.equal(s.reach, 1)
+    reef.update(p)
+    visited.add(m.id)
+    if (!id) arms.add(s.arm)
+    assert.equal(gaps[m.index], 0)
+    tip.fromBufferAttribute(points, id * stride + 13 * 110 + s.arm * 22)
+    assert.ok(Math.hypot(tip.x - m.x, tip.z - m.z) < 0.001)
+    const down = new Raycaster(tip, new Vector3(0, -1, 0))
+    assert.ok(reef.pick(down.ray, m) < 0.013)
+    for (const [width, height] of [[1280, 720], [390, 844]]) {
+      const lens = new Lens(p, { getBoundingClientRect: () => ({ width, height, left: 0, top: 0 }) }, reef.cover)
+      lens.select(s.id)
+      lens.update(0, true)
+      const line = target.copy(tip).sub(lens.camera.position)
+      const view = new Raycaster(lens.camera.position, line.clone().normalize(), 0, line.length())
+      assert.equal(view.intersectObject(leaves).length, 0)
+      target.copy(tip).project(lens.camera)
+      assert.ok(Math.max(Math.abs(target.x), Math.abs(target.y)) < 0.87)
+    }
+  }
+  assert.equal(visited.size, 3)
+  assert.equal(arms.size, 2)
+})
+
 test('spines sense a moving shell in daylight and a local disturbance even at night', () => {
   const p = createPool(), c = crowns[3]
   const sun = { x: 0, y: 1, z: 0 }

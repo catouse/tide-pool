@@ -192,7 +192,8 @@ export class Observer {
           const until = groomingStart(c) - c.elapsed
           return c.id !== this.last && Number.isFinite(until) && until > 2.6 * rate && c.tuck < 0.05
         })
-        const star = starPose(stars[0], p.time)
+        const probing = p.starTracks.findIndex((t) => t.hold > 0 && !t.withdrawing)
+        const star = starPose(stars[Math.max(0, probing)], p)
         const skimming = mussels.find((m) =>
           Math.abs(m.x) < 3.9 && Math.abs(m.z) < 3.8 && m.w > 0.075 &&
           Math.abs(m.y + m.w * 1.25 - p.level) < 0.085)
@@ -206,8 +207,8 @@ export class Observer {
           crowns.find((c) => Math.abs(c.x) > 2 && c.y > 0 && p.level > c.y + c.r),
         ].filter((o) => o && o.id !== this.last)
         if (snail && snail.id !== this.last && p.trend < 0 && p.level < 0.75) choice = snail
-        else if (star.reach > 0.82 && star.id !== this.last && p.level > star.probe.y) choice = star
         else if (resting) choice = resting
+        else if (star.reach > 0.82 && star.id !== this.last && p.level > star.probe.y) choice = star
         else if (stills.length) choice = stills[this.quiet++ % stills.length]
       }
     }

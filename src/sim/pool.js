@@ -1,6 +1,6 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
 import { basins, bed, clearOfRocks, surface, waterAt, RIPPLE_SPEED } from './habitat.js'
-import { reefSubject } from './reef-life.js'
+import { creep, reefSubject, starTracks } from './reef-life.js'
 import { ledges, runoff } from './runoff.js'
 import {
   offerings, assess, cost, load, leverage, unwieldy, weather, advantage, inspection,
@@ -92,6 +92,7 @@ export function createPool(seed = 27) {
     nextArrival: PERIOD * 0.8,
     crabs: [],
     ripples: [],
+    starTracks: starTracks(),
     retained: basins.map((b) => b.lip),
     drips: ledges.map(() => ({ size: 0 })),
     tracks: [],
@@ -176,7 +177,7 @@ export function byId(pool, id) {
   if (id.startsWith('fish-')) return pool.fish.find((f) => f.id === id)
   if (id.startsWith('snail-')) return pool.snails.find((s) => s.id === id)
   if (id.startsWith('anemone-')) return pool.anemones.find((s) => s.id === id)
-  return pool.crabs.find((c) => c.id === id) ?? pool.shells.find((s) => s.id === id) ?? reefSubject(id, pool.time)
+  return pool.crabs.find((c) => c.id === id) ?? pool.shells.find((s) => s.id === id) ?? reefSubject(id, pool)
 }
 
 function log(p, type, c, s) {
@@ -1697,6 +1698,7 @@ function feet(pool, c, travelled, shell, target) {
 export function step(p) {
   p.time = ++p.tick * STEP
   environment(p)
+  creep(p, STEP)
   driftFood(p, STEP)
   graze(p, STEP)
   for (const a of p.anemones) pulse(p, a, STEP)

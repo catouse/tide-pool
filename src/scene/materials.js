@@ -2,7 +2,7 @@ import { DoubleSide, RepeatWrapping, ShaderMaterial, TextureLoader } from 'three
 import { WIDTH, HEIGHT } from '../sim/current.js'
 import { basins, highestLip } from '../sim/habitat.js'
 import { sites, SPAN } from '../sim/grazing.js'
-import { mussels, urchins } from '../sim/reef-life.js'
+import { mussels, stars, urchins } from '../sim/reef-life.js'
 
 const valveSlots = Math.ceil(mussels.length / 4)
 
@@ -50,6 +50,7 @@ const vertex = /* glsl */ `
   #endif
   #ifdef STAR
     attribute vec4 gait;
+    uniform vec3 contacts[${stars.length}];
   #endif
   #ifdef MUSSEL
     attribute vec4 valve;
@@ -76,8 +77,11 @@ const vertex = /* glsl */ `
       float rise = smoothstep(-.1,.97,sin(wave));
       float stepUp = smoothstep(.01,.93,sin(2.*wave));
       float lift = mix(.073*rise*gait.y,.061*stepUp,gait.w);
-      p.y += gait.z * wet * lift;
-      p.xz += vec2(cos(gait.x),sin(gait.x)) * gait.z * wet * gait.w * .045 * stepUp * cos(2.*wave);
+      // The integer part indexes the animal, the fraction is its radius.
+      vec3 grip = contacts[int(gait.z)];
+      float stride = fract(gait.z) * wet * (1.-grip.z*(1.-smoothstep(.04,.19,distance(p.xz,grip.xy))));
+      p.y += stride * lift;
+      p.xz += vec2(cos(gait.x),sin(gait.x)) * stride * gait.w * .045 * stepUp * cos(2.*wave);
     #endif
     #ifdef SHOAL
       float beat = beats[gl_InstanceID], bank = banks[gl_InstanceID];
@@ -541,7 +545,9 @@ export async function materials(shared) {
     }, { SHOAL: 1 }),
     anemone: material(shared, solid, { gloss: 63, spec: 0.29 }, { ANEMONE: 1 }),
     spines: material(shared, solid, { gloss: 30, spec: 0.08, crowns: urchins.flat() }, { SPINES: 1 }),
-    star: material(shared, solid, { gloss: 63, spec: 0.19 }, { STAR: 1, MOTTLE: 1 }),
+    star: material(shared, solid, {
+      gloss: 63, spec: 0.19, contacts: new Float32Array(3 * stars.length),
+    }, { STAR: 1, MOTTLE: 1 }),
     mussel: material(shared, solid, { gloss: 96, spec: 0.39, gaps: new Float32Array(valveSlots * 4) }, { MUSSEL: 1 }),
     soft: material(shared, solid, { gloss: 30, spec: 0.08 }),
   }

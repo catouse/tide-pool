@@ -1,5 +1,5 @@
 import { bed, surface, rocks, rockRadius, waterAt, RIPPLE_SPEED } from './habitat.js'
-import { distance, mix, randomStream, smooth, TAU } from './math.js'
+import { clamp, distance, mix, randomStream, smooth, TAU } from './math.js'
 import { sites } from './grazing.js'
 
 const pick = (values, random) => values[Math.floor(random() * values.length)]
@@ -77,29 +77,104 @@ export const stars = [
   size: 1.53 * r, yaw: Math.atan2(-x, -z),
 }))
 
-// The western star can reach the edge of the bed on its existing route.
-// Use the closest real valve, so the arm and the closing shell agree.
-const west = stars[0]
-const stop = { x: west.x + west.dx, z: west.z + west.dz }
-const edge = mussels.reduce((a, b) => distance(a, stop) < distance(b, stop) ? a : b)
+// Only valves on the same shelf can be reached. Store indices, not a
+// second copy of the surveyed mussel bed in every rewind checkpoint.
+const beds = stars.map((s) => mussels.filter((m) =>
+  distance(s, m) < Math.hypot(s.dx, s.dz) + 1.19 * s.r &&
+  Math.abs(surface(s.x, s.z) - m.y) < 0.63 * s.r)
+  .sort((a, b) => distance(s, a) - distance(s, b)))
+const nearby = new Map()
+for (const s of stars) for (const m of beds[s.index]) {
+  // Measure from the middle of the patrol. Keep one arm for the entire
+  // reach even if the body turns through the bisector between two rays.
+  const a = Math.atan2(m.z - s.z - 0.5 * s.dz, m.x - s.x - 0.5 * s.dx)
+  const arm = (5 + Math.round((a - s.rotation - 0.115) * 5 / TAU)) % 5
+  nearby.set(m, { site: s, arm })
+}
+export const feedingSites = [...nearby.keys()]
 
-export function starPose(s, time) {
-  const phase = (Math.PI * time) / s.duration
+export function starTracks() {
+  return stars.map((s) => ({
+    offset: 0, dx: 0, dz: 0, speed: 1, vx: 0, vz: 0, target: beds[s.index][0]?.index, extension: 1,
+    hold: 0, withdrawing: false, last: null, avoidUntil: 0,
+  }))
+}
+
+export function starPose(s, p) {
+  const track = p.starTracks?.[s.index]
+  const phase = (Math.PI * (p.time + (track?.offset ?? 0))) / s.duration
   const travel = (1 - Math.cos(phase)) * 0.5
   const side = 0.22 * Math.sin(phase)
-  const x = s.x + s.dx * travel - s.dz * side
-  const z = s.z + s.dz * travel + s.dx * side
-  const reach = s === west ? 1 - smooth(0.87 * s.r, 1.05 * s.r, Math.hypot(x - edge.x, z - edge.z)) : 0
+  const x = s.x + s.dx * travel - s.dz * side + (track?.dx ?? 0)
+  const z = s.z + s.dz * travel + s.dx * side + (track?.dz ?? 0)
+  const m = mussels[track?.target]
+  const gap = m ? Math.hypot(x - m.x, z - m.z) / s.r : 0
+  const reach = m ? track.extension * smooth(0.62, 0.74, gap) * (1 - smooth(1.05, 1.095, gap)) : 0
   return {
     ...s, x, z, y: surface(x, z) + 0.18 * s.r,
-    phase, travel, reach, probe: reach ? edge : null,
+    phase, travel, reach, probe: reach ? m : null, arm: nearby.get(m)?.arm, withdrawing: track?.withdrawing,
+  }
+}
+
+// Water sets the pace along a bounded strip of reef. An open valve pulls
+// the animal off that route. If the lips shut early, or the arm meets
+// sustained resistance, the feet turn towards another part of the bed.
+export function creep(p, dt) {
+  for (const site of stars) {
+    const t = p.starTracks[site.index]
+    t.offset += dt * (t.speed - 1)
+    t.dx += dt * t.vx
+    t.dz += dt * t.vz
+    if (t.target != null) t.extension = clamp(t.extension + (t.withdrawing ? -dt / 4.6 : dt / 8))
+    if (p.tick % 12) continue
+    const s = starPose(site, p)
+    const wet = smooth(-0.08, 0.1, waterAt(p, s.x, s.z) - s.y)
+    t.speed = wet * (1 - 0.94 * smooth(0.87, 1, s.reach)) * 3.55
+    if (!beds[site.index].length) continue
+    let m = mussels[t.target]
+    if (m) {
+      const resistance = openWater(p, m) < 0.32
+      if (s.reach === 1 && !t.withdrawing) t.hold += 12 * dt
+      if (!t.withdrawing && (resistance || !wet || t.hold >= 9 + m.w * 140)) {
+        if (s.reach > 0.12) {
+          t.last = t.target
+          t.avoidUntil = p.time + (t.hold ? 116 : 48)
+        }
+        t.withdrawing = true
+      }
+      if (t.withdrawing && !s.reach) {
+        t.target = m = undefined
+        t.hold = t.extension = 0
+        t.withdrawing = false
+      }
+    }
+    if (wet && (!m || (!s.reach && !t.withdrawing && t.extension === 1))) {
+      let best = m ? Math.abs(0.91 - distance(s, m) / s.r) - 0.18 * openWater(p, m) - 0.068 : Infinity
+      for (const valve of beds[site.index]) {
+        if (valve.index === t.last && p.time < t.avoidUntil) continue
+        const gap = distance(s, valve) / s.r
+        if (gap > 1.24 || gap < 0.67 || Math.abs(valve.y - s.y) > s.r * 0.49) continue
+        const open = openWater(p, valve)
+        const cost = Math.abs(0.91 - gap) - 0.18 * open
+        if (open < 0.46 || cost >= best) continue
+        best = cost
+        m = valve
+      }
+      if (m && m.index !== t.target) {
+        t.target = m.index
+        t.extension = 0
+      }
+    }
+    const pull = m && !t.withdrawing
+    t.vx = ((pull ? 0.17 * (m.x - s.x) : 0) - t.dx) * wet * 0.016
+    t.vz = ((pull ? 0.17 * (m.z - s.z) : 0) - t.dz) * wet * 0.016
   }
 }
 
 const residents = new Map([...mussels, ...stars, ...crowns].map((s) => [s.id, s]))
-export function reefSubject(id, time) {
+export function reefSubject(id, p) {
   const s = residents.get(id)
-  return s?.species === 'star' ? starPose(s, time) : s
+  return s?.species === 'star' ? starPose(s, p) : s
 }
 
 // Derive the response from the same advancing ring as the crab's alarm.
@@ -120,13 +195,20 @@ export function disturbance(p, animal) {
 
 // No per-tick list of animals to copy into every replay. Apertures depend
 // only on the local water, the incoming disturbance and the approaching ray.
-export function aperture(p, m, star) {
+function openWater(p, m) {
   const submerged = waterAt(p, m.x, m.z) - m.y - m.w * 0.64
   if (submerged <= 0) return 0
   const pulse = 0.86 + 0.14 * Math.sin(p.time * (0.67 + 0.013 * (m.index % 17)) + m.index * 1.73)
   const startle = p.ripples.length ? Math.min(1, disturbance(p, m) * 1.65) : 0
-  const grip = m === edge ? smooth(0.83, 1, (star ?? starPose(west, p.time)).reach) : 0
-  return smooth(0, 0.13, submerged) * pulse * (1 - startle) * (1 - grip)
+  return smooth(0, 0.13, submerged) * pulse * (1 - startle)
+}
+
+export function aperture(p, m, poses) {
+  const open = openWater(p, m)
+  const site = nearby.get(m)?.site
+  if (!open || !site) return open
+  const star = poses?.[site.index] ?? starPose(site, p)
+  return star.probe === m ? open * (1 - smooth(0.86, 1, star.reach)) : open
 }
 
 // A low grazing angle at first light lets the actual ridge cast a long

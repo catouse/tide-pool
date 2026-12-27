@@ -169,7 +169,7 @@ function markup() {
 function actionText(pool, c) {
   if (c.species === 'star') {
     if (c.reach > 0.97) return '海星的腕尖贴上了贻贝'
-    if (c.reach > 0.2) return Math.sin(c.phase) > 0 ? '海星正向贻贝伸出腕足' : '海星缓缓离开贻贝'
+    if (c.reach > 0.1) return c.withdrawing ? '贻贝合拢，海星收回腕足' : '海星正向贻贝伸出腕足'
     return waterAt(pool, c.x, c.z) < c.y ? '海星紧贴露出的岩面' : '海星用管足沿岩面爬行'
   }
   if (c.species === 'urchin') {

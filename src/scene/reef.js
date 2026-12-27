@@ -1,8 +1,8 @@
-import { BufferAttribute, BufferGeometry, Float32BufferAttribute, Group, Vector3 } from 'three'
+import { BufferAttribute, BufferGeometry, Float32BufferAttribute, Group, Ray, Vector3 } from 'three'
 import { surface } from '../sim/habitat.js'
 import { clamp, mix, randomStream, smooth, TAU } from '../sim/math.js'
 import { Patch } from './geometry.js'
-import { aperture, barnacles, crowns, mussels, spineResponse, starPose, stars, urchins } from '../sim/reef-life.js'
+import { aperture, barnacles, crowns, feedingSites, mussels, spineResponse, starPose, stars, urchins } from '../sim/reef-life.js'
 
 export { urchins }
 
@@ -31,7 +31,7 @@ function seaStar(p, site, palette, random, gait) {
   const footholdAt = foothold(x, z)
   const base = footholdAt(x, z)
   const anchors = []
-  let leading
+  const tips = []
   const lobes = Array.from({ length: 5 }, () => [0.87 + random() * 0.19, random() * 0.4 - 0.2])
   function at(u, v, foot = false) {
     const phase = u * 5, k = Math.round(phase), t = phase - k
@@ -43,8 +43,8 @@ function seaStar(p, site, palette, random, gait) {
       * (1 - 0.61 * smooth(0.96, 1, v))
     const px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d
     const ground = clamp(footholdAt(px, pz), base - d * 0.57, base + d * 0.97)
-    const probe = (1 - smooth(0.015, 0.41, Math.abs(phase - 2))) * v ** 2
-    anchors.push({ start: p.p.length, px, pz, ground, a, d, flex: v * v, probe, foot })
+    const probe = (1 - smooth(0.015, 0.41, Math.abs(t))) * v ** 2
+    anchors.push({ start: p.p.length, px, pz, ground, a, d, flex: v * v, arm: (k + 5) % 5, probe, foot })
     return [px, ground + size * height, pz]
   }
   p.grid(
@@ -52,7 +52,7 @@ function seaStar(p, site, palette, random, gait) {
     rings,
     (u, v) => {
       const [px, py, pz] = at(u, v)
-      if (v === 1 && u === 2 / 5) leading = anchors.at(-1)
+      if (v === 1 && Number.isInteger(u * 5)) tips[u * 5] = anchors.at(-1)
       p.add(px, py, pz, v > 0.86 ? rust : orange, u, v, 0.65 + 0.43 * random())
     },
     true,
@@ -90,29 +90,30 @@ function seaStar(p, site, palette, random, gait) {
   }
   const end = p.p.length
   for (let i = 0; i < anchors.length; i++) {
-    const { start, a, flex, foot, probe } = anchors[i]
+    const { start, a, flex, foot } = anchors[i]
     const stop = anchors[i + 1]?.start ?? end
     for (let j = start / 3; j < stop / 3; j++)
-      gait.push(a, flex, size * (site === stars[0] ? 1 - 0.94 * probe : 1), foot ? p.uv[2 * j + 1] : 0)
+      gait.push(a, flex, site.index + size, foot ? p.uv[2 * j + 1] : 0)
   }
   // Bend each ray against the relief, carrying the attached feet and
   // plates with it. Only the leading ray turns to investigate a mussel.
-  return (time, rest, out) => {
-    const { x: cx, z: cz, phase, travel, probe, reach } = starPose(site, time)
+  return ({ x: cx, z: cz, phase, travel, probe, reach, arm }, rest, out, lip) => {
     const h = footholdAt(cx, cz)
     const twist = (a, flex) => travel * (0.23 + 0.16 * flex * Math.sin(3 * phase + 2 * a))
-    const direction = leading.a + twist(leading.a, 1)
+    const leading = tips[arm]
+    const direction = probe ? leading.a + twist(leading.a, 1) : 0
     const dx = probe ? probe.x - cx - leading.d * Math.cos(direction) : 0
     const dz = probe ? probe.z - cz - leading.d * Math.sin(direction) : 0
     for (let i = 0; i < anchors.length; i++) {
-      const { start, px, pz, ground, a, d, flex, probe: weight } = anchors[i]
+      const { start, px, pz, ground, a, d, flex } = anchors[i]
+      const weight = anchors[i].arm === arm ? anchors[i].probe : 0
       const bend = twist(a, flex)
       const qx = cx + d * Math.cos(a + bend) + dx * weight * reach
       const qz = cz + d * Math.sin(a + bend) + dz * weight * reach
       let level = clamp(footholdAt(qx, qz), h - d * 0.57, h + d * 0.97)
       if (probe && weight > 0) {
         const gap = Math.hypot(qx - probe.x, qz - probe.z)
-        level += 0.56 * probe.w * (1 - smooth(0, 1.65 * probe.w, gap))
+        level = mix(level, lip - 0.014 * size, reach * (1 - smooth(0, 1.65 * probe.w, gap)))
       }
       const stop = anchors[i + 1]?.start ?? end
       for (let j = start; j < stop; j += 3) {
@@ -238,6 +239,10 @@ function shellBed(mat) {
 // crown. The edges can still brush the moving spines as the tide turns.
 const stations = [0.12, 0.32, 0.51, 0.72, 0.9, 1]
 function grazed(x, y, z) {
+  // Leave a gap above the valves visited by a star's sweeping arm.
+  for (const m of feedingSites) {
+    if (y > m.y && y < m.y + 0.58 && (x - m.x) ** 2 + (z - m.z) ** 2 < (0.18 + m.w) ** 2) return true
+  }
   for (const c of crowns) {
     const dy = (y - c.y) / c.r
     if (dy < -0.25 || dy > 2.92) continue
@@ -414,22 +419,54 @@ export function createReef(mat) {
   root.add(rays, bed.barnacles, urchinBed, weeds, bed.valves)
   const points = rays.geometry.attributes.position
   const rest = points.array.slice()
-  let last = 0
+  let last = 0, paths
+  const poses = []
+  const contacts = mat.star?.uniforms?.contacts?.value
+  const heights = new Map()
+  const down = new Ray(new Vector3(), new Vector3(0, -1, 0))
+  // A tilted mussel can be nearly twice as tall as the next one. Sample
+  // the actual closed valve once when a tube foot first reaches for it.
+  function lip(m) {
+    if (!m) return 0
+    if (!heights.has(m)) {
+      down.origin.set(m.x, m.y + 1, m.z)
+      const d = pick(down, m, true)
+      heights.set(m, Number.isFinite(d) ? down.origin.y - d : m.y + m.w)
+    }
+    return heights.get(m)
+  }
   function update(p) {
+    // A half-second is enough for the slow crawl. Update a reaching
+    // arm at the display cadence without re-uploading the other stars.
+    const time = Math.floor(p.time * 2)
+    const all = last !== time || paths !== p.starTracks
+    last = time
+    paths = p.starTracks
+    const normal = rays.geometry.attributes.normal
+    let changed = false
+    for (const site of stars) {
+      const i = site.index, before = poses[i]
+      if (!all && !before?.reach && paths?.[i].target == null) continue
+      const pose = starPose(site, p)
+      if (!all && before?.probe === pose.probe && Math.abs(before.reach - pose.reach) < 0.001) continue
+      poses[i] = pose
+      if (contacts) {
+        contacts[3 * i] = pose.probe?.x ?? 0
+        contacts[3 * i + 1] = pose.probe?.z ?? 0
+        contacts[3 * i + 2] = pose.reach
+      }
+      creep[i](pose, rest, points.array, lip(pose.probe))
+      discs[i].computeVertexNormals()
+      const start = i * skin.stride * 3
+      points.addUpdateRange(start, skin.stride * 3)
+      normal.addUpdateRange(start, sectors * (rings + 1) * 3)
+      changed = true
+    }
+    if (changed) points.needsUpdate = normal.needsUpdate = true
     if (mat.mussel) {
       const gaps = mat.mussel.uniforms.gaps.value
-      const west = starPose(stars[0], p.time)
-      for (const m of mussels) gaps[m.index] = aperture(p, m, west)
+      for (const m of mussels) gaps[m.index] = aperture(p, m, poses)
     }
-    // A half-second of travel is under a tenth of a millimetre.
-    const time = Math.floor(p.time * 2) / 2
-    if (time === last) return
-    last = time
-    for (const move of creep) move(time, rest, points.array)
-    points.needsUpdate = true
-    // Feet and plates translate as rigid pieces. Only the disc bends.
-    for (const disc of discs) disc.computeVertexNormals()
-    rays.geometry.attributes.normal.needsUpdate = true
   }
 
   // A small height map of the actual fronds avoids raycasting the entire
@@ -466,11 +503,11 @@ export function createReef(mat) {
   })
   const vertex = new Vector3()
   const a = new Vector3(), b = new Vector3(), c = new Vector3(), point = new Vector3()
-  function pick(ray, subject) {
+  function pick(ray, subject, closed = false) {
     const isStar = subject.species === 'star'
     const { position, stride, indices } = isStar ? skin : shell
     const offset = subject.index * stride
-    const gap = !isStar && mat.mussel?.uniforms.gaps.value[subject.index]
+    const gap = !isStar && !closed && mat.mussel?.uniforms.gaps.value[subject.index]
     function at(target, i) {
       target.fromBufferAttribute(position, offset + i)
       if (gap) target.addScaledVector(vertex.fromBufferAttribute(bed.valves.geometry.attributes.valve, offset + i), gap)
