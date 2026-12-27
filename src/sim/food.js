@@ -21,6 +21,8 @@ export function wrack() {
   return {
     food: Array.from({ length: MAX_FLAKES }, () => ({ id: null, x: 0, y: 0, z: 0, yaw: 0, bites: 0 })),
     finished: [],
+    washPortions: 0,
+    handPortions: 0,
     meals: { supplied: 0, crab: 0, fish: 0, anemone: 0, shrimp: 0, lost: 0 },
   }
 }
@@ -30,13 +32,18 @@ export function wrack() {
 export function feed(p, x, z, mode = 'float', release) {
   const incoming = mode === 'wash'
   if (!Number.isFinite(x + z) || Math.abs(x) > 4.9 || z < -4.3 || z > 3.65) return false
-  const f = p.food.find((item) => !item.bites)
-  if (!f) return false
   const y = surface(x, z)
   const water = waterAt(p, x, z)
   if (incoming && y > water - 0.11) return false
-  const random = randomStream(p.seed + 173 * p.meals.supplied)
+  // The sea draws its own strips, even if a full pool cannot admit one.
+  // Rejected handouts never advance the player's sequence. IDs remain
+  // unique across both sources and count only food that actually enters.
+  const random = randomStream(p.seed + 173 * (incoming ? p.washPortions : p.handPortions))
   const bites = incoming && random() < 0.4 ? 2 : 3
+  if (incoming) p.washPortions += bites
+  const f = p.food.find((item) => !item.bites)
+  if (!f) return false
+  if (!incoming) p.handPortions += bites
   p.meals.supplied += bites
   Object.assign(f, {
     id: 'kelp-' + p.meals.supplied,

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { act, advanceSteps, createPool, step, STEP } from '../src/sim/pool.js'
-import { bite, driftFood, MAX_FLAKES, peck } from '../src/sim/food.js'
+import { bite, driftFood, MAX_FLAKES, peck, washFood } from '../src/sim/food.js'
 import { createFrame } from '../src/sim/frame.js'
 import { surface } from '../src/sim/habitat.js'
 import { exchanges } from '../src/sim/replay.js'
@@ -179,6 +179,23 @@ test('a crowded peck with no free slot keeps both remaining portions on the same
   assert.equal(f.bites, 2)
   assert.equal(f.fragment, null)
   balance(p)
+})
+
+test('a dry, uneaten handout cannot redraw the food delivered by the next tide', () => {
+  const natural = createPool(), branch = createPool()
+  const hand = { type: 'feed', x: 4.2, z: 0.2 }
+  const dropped = act(branch, hand)
+  assert.ok(dropped.grounded)
+  branch.time = natural.time = 75
+  driftFood(branch, STEP)
+  assert.equal(branch.meals.lost, 3)
+  const arrivals = (p) => p.food.filter((f) => f.bites).map(({ id, ...rest }) => rest)
+  for (const p of [natural, branch]) washFood(p)
+  assert.ok(arrivals(natural).length)
+  assert.deepEqual(arrivals(branch), arrivals(natural))
+  const quiet = createPool()
+  assert.equal(act(natural, hand).yaw, act(quiet, hand).yaw)
+  for (const p of [natural, branch, quiet]) balance(p)
 })
 
 test('a wave delivers drifting kelp through the inlet, with bounded, balanced portions', () => {
