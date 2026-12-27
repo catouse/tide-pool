@@ -23,6 +23,29 @@ test('a crab turns clear of a vacancy wedged at the foot of the west ledge', () 
   assert.ok(Math.hypot(start.x - c.x, start.z - c.z) > 0.8)
 })
 
+test('a crab wedged between two shells steps clear before pivoting', () => {
+  // Seed 4562, fourth day under repeated changes of tide and shell offerings.
+  const p = createPool(4562), c = p.crabs[1], worn = byId(p, c.shell)
+  const [left, right] = p.shells.slice(3, 5)
+  Object.assign(c, { x: -2.69157, z: -0.52785, yaw: 1.44151, detour: true, wait: 0 })
+  Object.assign(worn, { x: -2.98977, z: -0.56662, yaw: c.yaw, size: 0.8284 })
+  Object.assign(left, { x: -3.28492, z: -1.06889, size: 0.88 })
+  Object.assign(right, { x: -3.0424, z: 0.08696, size: 1.06698 })
+  for (const s of [left, right]) {
+    s.rejected = [c.id]
+    s.y = bed(s.x, s.z) + s.size * 0.32
+  }
+  const start = { x: c.x, z: c.z }
+  for (let i = 0; i < 600; i++) {
+    const x = c.x, z = c.z
+    step(p)
+    assert.ok(Math.hypot(x - c.x, z - c.z) < 0.005)
+    for (const s of [left, right])
+      assert.ok(Math.hypot(worn.x - s.x, worn.z - s.z) >= 0.34 * (worn.size + s.size))
+  }
+  assert.ok(Math.hypot(start.x - c.x, start.z - c.z) > 0.3)
+})
+
 test('the same crab weighs exposure, dry travel and wear without ignoring a broken lip', () => {
   const p = createPool()
   const c = p.crabs[0],

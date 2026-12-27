@@ -292,11 +292,18 @@ function clearPath(p, a, b, stop = 0) {
     if (c !== a && crosses(c, clearance(p, a, c) + 0.015)) return false
   }
   const radius = turnRadius(p, a)
+  const back = a.detour && !b.id && byId(p, a.shell)
   for (const s of p.shells) {
     if (s.owner || s === b) continue
     // A loose shell jammed against rock can no longer give way. Pick a
     // tangent or a way out before trying to push in the same direction.
-    if (a.detour && !b.id && !s.claimed && distance(a, s) > pushLimit(a, s) + 0.008) continue
+    if (back && !s.claimed && distance(a, s) > pushLimit(a, s) + 0.008) {
+      // A pinned whorl cannot pivot yet. A sidestep must open the gap
+      // behind the crab as well as clear a path for its feet.
+      if (distance(back, s) < 0.35 * (back.size + s.size) && (s.x - back.x) * dx + (s.z - back.z) * dz > 0)
+        return false
+      continue
+    }
     if (crosses(s, radius + 0.38 * s.size)) return false
   }
   for (let i = 1; i <= count; i++) {
