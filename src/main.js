@@ -68,6 +68,7 @@ async function start() {
   live.history = history
   live.observer = new Observer(live.lens, reduced)
   let original = null
+  let originalAt
   if (moment?.view && !result.invalid) {
     live.lens.restore(moment.view)
     if (result.frame) live.debt = moment.fraction * STEP
@@ -126,6 +127,7 @@ async function start() {
     retry() {
       if (!this.replay || !this.paused || original) return
       original = live
+      originalAt = this.replay.originalAt
       this.history = this.replay.takeOver()
       this.replay = null
       this.observer = new Observer(this.lens, reduced)
@@ -133,10 +135,28 @@ async function start() {
       live = { pool, frame, lens, history, observer }
       this.reset = redraw = true
     },
+    compare(held) {
+      if (!original || this.replay || held === !!this.comparison) return
+      if (held) {
+        const source = originalAt(this.pool.tick)
+        this.comparison = scene(source, this.lens.follow, true)
+        const view = this.lens.snapshot(), lens = this.comparison.lens
+        // Keep the viewing angle and scale. Recenter only if the original
+        // crab has walked out of this shot. A manual composition stays put.
+        if (lens.follow && !this.lens.manual) {
+          const point = lens.center.clone().project(this.lens.camera)
+          if (Math.abs(point.x) > 0.42 || Math.abs(point.y) > 0.39 || Math.abs(point.z) > 1)
+            lens.center.toArray(view)
+        }
+        lens.restore(view)
+      } else this.comparison = null
+      this.reset = redraw = true
+    },
     resume() {
       if (!this.replay && original) {
         live = original
         original = null
+        originalAt = null
       }
       Object.assign(this, live)
       this.replay = null
@@ -165,7 +185,7 @@ async function start() {
     ocean.resize(Math.round(innerWidth * dpr), Math.round(innerHeight * dpr))
   }
   function draw() {
-    const { lens, frame } = player
+    const { lens, frame } = player.comparison ?? player
     const { view } = frame
     shells.update(view, lens.camera)
     crabs.update(view, shells.models)
@@ -178,6 +198,7 @@ async function start() {
   }
   window.addEventListener('resize', () => {
     player.lens.resize()
+    player.comparison?.lens.resize()
     player.reset = redraw = true
     resize(still ? 4900000 : budget)
   })
@@ -185,6 +206,11 @@ async function start() {
     player.reset = true
   })
   function animate(now) {
+    if (player.comparison) {
+      if (redraw) draw()
+      redraw = false
+      return requestAnimationFrame(animate)
+    }
     const { lens, frame, pool, replay } = player
     const started = measure ? performance.now() : 0
     const dt = player.reset ? 0 : clamp((now - last) / 1000, 0, 0.1)

@@ -68,6 +68,19 @@ export function exchanges(live, past) {
     }
   }
 
+  function record(clip) {
+    // Store real contacts, including a failed lift or a second turn.
+    // The live event ring can have advanced by the time we open the clip.
+    const marks = new Map()
+    for (const e of live.events) {
+      if (e.crab !== clip.subject || e.tick < clip.lead.start.tick) continue
+      if (['approach', 'contact', 'turn', 'try', 'swap', 'return', 'decline', 'startle'].includes(e.type))
+        marks.set(e.tick, e)
+    }
+    clip.marks = [...marks.values()]
+    return clip
+  }
+
   function advance() {
     const before = live.departures
     step(live)
@@ -92,13 +105,13 @@ export function exchanges(live, past) {
       const end = live.tick, subject = c.id
       if (c.state === 'hide') {
         // A tap can interrupt between steps, even before the first inspection.
-        incidents.set('incident-' + subject, {
+        incidents.set('incident-' + subject, record({
           ...(attempt ?? { ...trail, ...trail.lead }), subject, end, kind: 'alarm',
-        })
+        }))
       } else if (attempt && (c.state === 'settle' || c.state === 'decline')) {
         const declined = c.state === 'decline'
         const kind = declined ? 'decline' : c.returned ? 'return' : 'exchange'
-        const clip = { ...attempt, subject, end, kind }
+        const clip = record({ ...attempt, subject, end, kind })
         if (clip.contender) incidents.set('incident-' + clip.contender, clip)
         // Refusals belong to the vacant shell. Keep the previous upgrade
         // and its vacancy chain available to the crab independently.
@@ -198,9 +211,18 @@ export function exchanges(live, past) {
     if (first > pool.tick) seek(0)
     const alternate = context && clip.contender
       ? { id, subject: clip.contender } : pair
+    let reference
     const replay = {
       pool, next, seek, start: first, end, relay, also: alternate, subject: clip.subject,
       get consumed() { return cursor },
+      get marks() { return find(this.current).marks },
+      originalAt(tick) {
+        // Seek only on demand. The retry owns the old viewer's pool and
+        // the original live world remains untouched, even while rewinding.
+        reference ??= open(id, relay, nextId, context)
+        reference.seek(tick - first)
+        return reference.pool
+      },
       takeOver() {
         // The viewer already owns a separate world, random stream and
         // interpolated poses. Keep those, retiring this viewer. An action

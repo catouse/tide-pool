@@ -226,6 +226,13 @@ test('returning to the original shell keeps both transfers and the intervening t
   while (pool.tick < 1250) history.advance()
   const clip = history.open('crab-1', false, null, {})
   assert.equal(clip.kind, 'return')
+  assert.deepEqual(clip.marks.filter((e) => ['turn', 'try', 'return'].includes(e.type)).map((e) => e.type),
+    ['turn', 'try', 'turn', 'return'])
+  for (const mark of clip.marks) {
+    clip.seek(mark.tick - clip.start)
+    assert.ok(clip.pool.events.some((e) => e.tick === mark.tick && e.type === mark.type))
+  }
+  clip.seek(0)
   const changes = [original]
   while (clip.pool.tick < clip.end) {
     clip.next()
@@ -246,6 +253,7 @@ test('a paused contest can change hands without rewriting the original or reveal
   viewer.seek(23667 - viewer.start)
   assert.equal(viewer.switchView(), 'crab-1')
   const retry = viewer.takeOver(), other = viewer.pool
+  assert.deepEqual(state(viewer.originalAt(other.tick)), state(other))
   assert.ok(!retry.has('crab-2'))
   assert.equal(retry.kind('shell-7'), 'decline')
   assert.equal(other.crabs[1].state, 'watch')
@@ -253,6 +261,12 @@ test('a paused contest can change hands without rewriting the original or reveal
   while (other.tick < pool.tick) retry.advance()
   assert.equal(other.crabs[0].reason, 'tight')
   assert.equal(other.crabs[0].declined, 'shell-8')
+  const changed = structuredClone(state(other))
+  assert.deepEqual(state(viewer.originalAt(other.tick + 600)), before)
+  const earlier = viewer.originalAt(23667)
+  assert.equal(earlier.tick, 23667)
+  assert.equal(earlier.crabs[1].state, 'watch')
+  assert.deepEqual(state(other), changed)
   assert.ok(other.events.some((e) => e.type === 'startle' && e.crab === 'crab-2'))
   const again = retry.open('shell-8', false, null, {})
   assert.ok(again.start < 23667 && again.declined)

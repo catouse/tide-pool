@@ -21,6 +21,10 @@ const button = (id, symbol, label, text = '', style = '') =>
   '</button>'
 
 const pad = (n) => String(n).padStart(2, '0')
+const events = {
+  approach: '靠近', contact: '触壳', turn: '转身', try: '试走',
+  swap: '换好', return: '换回', decline: '放下', startle: '受惊',
+}
 const tideNames = ['低潮', '涨潮', '高潮', '退潮']
 const centimeters = (h) => (Math.round(100 * h) / 10).toFixed(1) + ' cm'
 const curveY = (t) => 6 + 23 * (1 - (tideHeight(t) - LOW) / (HIGH - LOW))
@@ -52,6 +56,7 @@ function markup() {
         <span><b>潮池</b><small>TIDE POOL</small></span>
       </button>
       ${button('original', 'left', '结束重试，回到原现场（Esc）', '回到原现场', 'glass')}
+      ${button('compare', null, '按住对照原片，松开返回重试', '按住看原片', 'glass')}
       <div class="transport">
         <span id="clock"></span>
         <div class="glass playback">
@@ -104,7 +109,11 @@ function markup() {
       <nav id="review" class="glass" hidden aria-labelledby="review-title">
         <span id="review-title">换壳回放</span>
         ${button('retry', null, '从这里重试，保留原现场', '从这里重试')}
-        <input type="range" min="0" value="0" aria-label="回放进度">
+        <div id="scrub">
+          <span id="elapsed" aria-hidden="true"></span>
+          <div id="marks" aria-hidden="true"></div>
+          <input type="range" min="0" value="0" aria-label="回放进度" title="上下方向键跳到上一个或下一个动作">
+        </div>
         ${button('resume', 'close', '返回现场（Esc）', '返回现场')}
       </nav>
       <section id="shells" class="glass pop" aria-label="挑选空壳" hidden>
@@ -322,6 +331,9 @@ export function createPanel(player) {
     status = $('#activity'),
     hint = $('#hint')
   const timeline = $('#review input')
+  const compare = control('compare')
+  const marks = $('#marks')
+  let marked
   const playback = control('play'),
     clock = $('#clock')
   const audio = new Soundscape(import.meta.env.BASE_URL + 'shore.mp3')
@@ -482,7 +494,7 @@ export function createPanel(player) {
   async function playAudio() {
     const request = ++audioRequest
     try {
-      await audio.play(sound && !document.hidden && !player.paused)
+      await audio.play(sound && !document.hidden && !player.paused && !player.comparison)
     } catch (e) {
       if (request !== audioRequest || e.name === 'AbortError') return
       sound = false
@@ -516,6 +528,7 @@ export function createPanel(player) {
     sync()
   }
   function run(cmd) {
+    if (cmd === 'compare' || player.comparison) return
     if (cmd === 'copy' || cmd === 'share') return copyMoment()
     if (player.replay) {
       if (cmd === 'home' || cmd === 'title') cmd = 'resume'
@@ -692,6 +705,46 @@ export function createPanel(player) {
     player.seek(Number(timeline.value))
     sync()
   })
+  timeline.addEventListener('keydown', (e) => {
+    const up = e.key === 'ArrowUp'
+    if (!up && e.key !== 'ArrowDown') return
+    e.preventDefault()
+    const { replay } = player
+    const at = up ? replay.marks.findLast((m) => m.tick < pool.tick) : replay.marks.find((m) => m.tick > pool.tick)
+    if (!player.paused) togglePlay()
+    player.seek(at ? at.tick - replay.start : up ? 0 : replay.end - replay.start)
+    sync()
+  })
+  function compareWithOriginal(held) {
+    if (held === !!player.comparison) return
+    player.compare(held)
+    if (held !== !!player.comparison) return
+    compare.setAttribute('aria-pressed', held)
+    ui.classList.toggle('comparing', held)
+    write(compare.querySelector('span'), held ? (player.comparison.pool.tick < pool.tick ? '原片结尾' : '原片 · 同一刻') : '按住看原片')
+    if (sound) playAudio()
+    sync()
+  }
+  compare.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button !== 0) return
+    compare.setPointerCapture(e.pointerId)
+    compareWithOriginal(true)
+  })
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur'])
+    compare.addEventListener(type, () => compareWithOriginal(false))
+  compare.addEventListener('contextmenu', (e) => e.preventDefault())
+  for (const type of ['keydown', 'keyup']) compare.addEventListener(type, (e) => {
+    if (e.key !== ' ' && e.key !== 'Enter') return
+    e.preventDefault()
+    e.stopPropagation()
+    compareWithOriginal(type === 'keydown')
+  })
+  window.addEventListener('blur', () => compareWithOriginal(false))
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !player.comparison) return
+    e.stopImmediatePropagation()
+    compareWithOriginal(false)
+  })
   level.addEventListener('input', () => {
     sliding = true
     syncTarget(pool)
@@ -731,6 +784,13 @@ export function createPanel(player) {
     if (el.textContent !== text) el.textContent = text
   }
   function sync() {
+    if (player.comparison) {
+      const { pool, lens } = player.comparison
+      const subject = byId(pool, lens.follow)
+      status.hidden = !subject
+      if (subject) write($('#activity span'), actionText(pool, subject))
+      return
+    }
     const { replay, history, retrying } = player
     pool = player.pool
     lens = player.lens
@@ -738,6 +798,7 @@ export function createPanel(player) {
     $('#dock').hidden = $('#tides').hidden = control('help').hidden = !!replay
     $('#review').hidden = !replay
     control('original').hidden = !retrying || !!replay
+    compare.hidden = !retrying || !!replay
     control('title').hidden = !control('original').hidden
     control('title').setAttribute(
       'aria-label',
@@ -807,9 +868,22 @@ export function createPanel(player) {
       const length = replay.end - replay.start
       timeline.max = length
       timeline.value = time
+      if (marked !== replay.marks) {
+        marked = replay.marks
+        marks.replaceChildren()
+        for (const event of marked) {
+          if (event.tick < replay.start || event.tick > replay.end) continue
+          const tick = document.createElement('i')
+          tick.style.left = (100 * (event.tick - replay.start) / length) + '%'
+          marks.append(tick)
+        }
+      }
+      const nearby = marked.findLast((event) => event.tick <= pool.tick && pool.tick - event.tick <= 8)
+      const label = nearby ? ' · ' + events[nearby.type] : ''
+      write($('#elapsed'), (time * STEP).toFixed(1) + ' 秒' + label)
       timeline.setAttribute(
         'aria-valuetext',
-        (time * STEP).toFixed(1) + ' 秒，共 ' + (length * STEP).toFixed(1) + ' 秒',
+        (time * STEP).toFixed(1) + ' 秒，共 ' + (length * STEP).toFixed(1) + ' 秒' + label,
       )
     }
     const observing = player.observer.enabled

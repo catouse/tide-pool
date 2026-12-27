@@ -60,6 +60,7 @@ export function bindInput(player, ui) {
   }
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault()
+    if (player.comparison) return
     clearHover()
     clearPress()
     canvas.focus({ preventScroll: true })
@@ -159,6 +160,7 @@ export function bindInput(player, ui) {
     'wheel',
     (e) => {
       e.preventDefault()
+      if (player.comparison) return
       clearHover()
       if (points.size) {
         drag = true
@@ -173,6 +175,7 @@ export function bindInput(player, ui) {
     { passive: false },
   )
   window.addEventListener('keydown', (e) => {
+    if (player.comparison) return
     if (e.altKey || e.ctrlKey || e.metaKey) return
     if (e.target.tagName === 'INPUT' && /^(Arrow|Home|End|Page)/.test(e.key)) return
     if (e.target.tagName === 'BUTTON' && e.key === 'Enter') return
