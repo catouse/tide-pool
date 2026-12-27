@@ -128,21 +128,22 @@ export function contacts(pool, shared, sand) {
   const banks = sandBanks(sand)
   mesh.add(drops, silt.mesh, banks.mesh)
   let index = 0
-  function draw(x, z, r, strength) {
+  function draw(p, x, z, r, strength) {
     for (const q of kernel) {
       const px = x + q.x * r,
         pz = z + q.z * r
-      positions.setXYZ(index, px, bed(px, pz) + 0.008, pz)
+      positions.setXYZ(index, px, bed(px, pz, p) + 0.008, pz)
       opacity.setX(index++, q.a * strength)
     }
   }
-  function track(mark, day) {
-    const { x, y, z, size, yaw, life } = mark
+  function track(p, mark) {
+    const { x, z, size, yaw, life } = mark
+    const y = bed(x, z, p)
     const sn = Math.sin(yaw),
       cs = Math.cos(yaw)
-    const dx = (bed(x + 0.03, z) - y) / 0.03,
-      dz = (bed(x, z + 0.03) - y) / 0.03
-    const strength = Math.sqrt(life) * (0.19 + 0.21 * day) * (mark.drag ? 0.54 : 1)
+    const dx = (bed(x + 0.03, z, p) - y) / 0.03,
+      dz = (bed(x, z + 0.03, p) - y) / 0.03
+    const strength = Math.sqrt(life) * (0.19 + 0.21 * p.day) * (mark.drag ? 0.54 : 1)
     const w = mark.drag ? 0.092 : 0.038,
       h = mark.drag ? 0.135 : 0.068
     for (const q of kernel) {
@@ -163,7 +164,7 @@ export function contacts(pool, shared, sand) {
       const t = smooth(0.25, 2.8, age)
       const turn = (i % 2 ? 1 : -1) * (0.07 + 0.38 * t)
       beadOnShell(mesh, 0.049 + 0.073 * i, turn, bead)
-      if (bead.y < waterAt(p, bead.x, bead.z) || bead.y < bed(bead.x, bead.z)) continue
+      if (bead.y < waterAt(p, bead.x, bead.z) || bead.y < bed(bead.x, bead.z, p)) continue
       const r = (0.016 + 0.005 * Math.cos(phase)) * s.size * smooth(0, 0.3, age) * (1 - smooth(0.79, 1, t))
       drops.place(bead.x, bead.y, bead.z, r, r * (1 + 0.69 * t), r, 0, 0xffffff)
     }
@@ -193,7 +194,7 @@ export function contacts(pool, shared, sand) {
         const x = e.x + e.r * (along * e.u + across * e.v)
         const z = e.z + e.r * (along * e.v - across * e.u)
         const level = waterAt(p, x, z)
-        if (level < surface(x, z) + 0.018) continue
+        if (level < surface(x, z, p) + 0.018) continue
         const r = (0.011 + 0.016 * Math.sin(17 * i) ** 2) * Math.sqrt(e.force) * Math.sin(Math.PI * t) ** 0.5
         drops.place(x, level - 0.34 * r, z, r, 0.78 * r, r, 0, 0xffffff)
       }
@@ -235,22 +236,22 @@ export function contacts(pool, shared, sand) {
     drops.visible = drops.count > 0
     if (drops.visible) drops.flush()
     index = 0
-    for (const mark of p.tracks) track(mark, p.day)
+    for (const mark of p.tracks) track(p, mark)
     const shrimp = p.shrimp
     if (shrimp && shrimp.state !== 'away') {
-      const shadow = 0.34 * (1 - smooth(0.079, 0.22, shrimp.y - bed(shrimp.x, shrimp.z)))
+      const shadow = 0.34 * (1 - smooth(0.079, 0.22, shrimp.y - bed(shrimp.x, shrimp.z, p)))
       for (let i = -1; i <= 1; i++) {
         const d = i * 0.081
-        draw(shrimp.x + d * Math.sin(shrimp.yaw), shrimp.z + d * Math.cos(shrimp.yaw), 0.124, shadow)
+        draw(p, shrimp.x + d * Math.sin(shrimp.yaw), shrimp.z + d * Math.cos(shrimp.yaw), 0.124, shadow)
       }
     }
     for (const s of p.shells) {
-      const lift = (s.y - bed(s.x, s.z)) / s.size
-      draw(s.x, s.z, s.size * 0.56, clamp(0.87 - lift, 0, 0.53))
+      const lift = (s.y - bed(s.x, s.z, p)) / s.size
+      draw(p, s.x, s.z, s.size * 0.56, clamp(0.87 - lift, 0, 0.53))
     }
     for (const c of p.crabs) {
-      draw(c.x, c.z, c.size * 0.49, 0.46)
-      for (const foot of c.feet) draw(foot.x, foot.z, c.size * 0.094, 0.29 * (1 - c.tuck))
+      draw(p, c.x, c.z, c.size * 0.49, 0.46)
+      for (const foot of c.feet) draw(p, foot.x, foot.z, c.size * 0.094, 0.29 * (1 - c.tuck))
     }
     positions.needsUpdate = opacity.needsUpdate = true
     geometry.setDrawRange(0, (index / verts) * side * side * 6)

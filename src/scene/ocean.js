@@ -12,6 +12,7 @@ import {
   NearestFilter,
   OrthographicCamera,
   PlaneGeometry,
+  RedFormat,
   RepeatWrapping,
   Scene,
   ShaderMaterial,
@@ -404,10 +405,13 @@ export function createOcean(canvas) {
   const shore = new DataTexture(new Uint8Array(WIDTH * HEIGHT * 4), WIDTH, HEIGHT)
   shore.magFilter = shore.minFilter = LinearFilter
   shore.needsUpdate = true
+  const relief = new DataTexture(null, WIDTH, HEIGHT, RedFormat)
+  relief.magFilter = relief.minFilter = LinearFilter
   const shared = {
     screenHeight: { value: 1 },
     currentMap: { value: currents },
     shoreMap: { value: shore },
+    reliefMap: { value: relief },
     hasWash: { value: false },
     grain: { value: waves() },
     shadowMapSun: { value: shadow.depthTexture },
@@ -466,9 +470,15 @@ export function createOcean(canvas) {
   )
   quad.frustumCulled = grid.frustumCulled = false
   let previous = -1,
+    sandTick = -1,
     shellCount = 0
   function draw(p, camera, focus, closeUp, still, press) {
     renderer.info.reset()
+    if (relief.image.data !== p.sand || sandTick !== p.sandTick) {
+      relief.image.data = p.sand
+      relief.needsUpdate = true
+      sandTick = p.sandTick
+    }
     if (still || previous !== p.tick) {
       writeCurrent(p, currents.image.data)
       currents.needsUpdate = true

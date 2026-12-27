@@ -749,7 +749,7 @@ export class Lens {
   limit() {
     this.target.x = clamp(this.target.x, -4.84, 4.84)
     this.target.z = clamp(this.target.z, -3.66, 3.32)
-    this.target.y = Math.min(1.7, surface(this.target.x, this.target.z) + 0.21)
+    this.target.y = Math.min(1.7, surface(this.target.x, this.target.z, this.pool) + 0.21)
   }
 
   zoom(amount, x, y) {
@@ -806,7 +806,7 @@ export class Lens {
       const d = (lo + hi) / 2
       world.copy(cam.position).addScaledVector(aim, d)
       const level = water ? Math.min(plane, waterAt(this.pool, world.x, world.z)) : -Infinity
-      if (world.y < Math.max(level < cam.position.y ? level : -Infinity, surface(world.x, world.z))) hi = d
+      if (world.y < Math.max(level < cam.position.y ? level : -Infinity, surface(world.x, world.z, this.pool))) hi = d
       else lo = d
     }
     return world
@@ -857,7 +857,7 @@ export class Lens {
       if (score > closest && !(depth < reefDepth && reefDepth < Infinity)) return
       for (let i = 0.1; i < d - 0.1; i += 0.12) {
         world.lerpVectors(eye, cam.position, i / d)
-        if (surface(world.x, world.z) > world.y + 0.03) return
+        if (surface(world.x, world.z, this.pool) > world.y + 0.03) return
       }
       reefDepth = depth
       closest = score

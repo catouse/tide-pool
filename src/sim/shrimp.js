@@ -1,6 +1,6 @@
 import { bearing, clamp, delta, distance, smooth } from './math.js'
 import { surface, waterPath } from './habitat.js'
-import { currentAt } from './current.js'
+import { currentAt, surfaceCurrent } from './current.js'
 import { bite } from './food.js'
 
 // The flooded channel passes between the western spur and the urchin.
@@ -86,8 +86,10 @@ function advance(s, to, pace, standOff, dt) {
   const kick = smooth(0.89, 1, s.fear)
   const stride = clamp(d - standOff, -0.21 * dt, pace * (1 - smooth(0.28, 1.5, Math.abs(turn))) * dt)
   s.yaw += clamp(turn, -dt * 3.4, dt * 3.4) * (1 - kick)
+  // In open water the passing front lifts the swimmer off the bed.
+  // Keep its purchase in the cleft and when the claws close on a scrap.
   const drift = s.state === 'enter' ? 0.29 : 0.06
-  const wash = drift * smooth(0.02, 0.32, d - standOff)
+  const wash = drift * smooth(0.02, 0.32, d - standOff) + (s.state === 'search' ? 0.38 * flow.crest : 0)
   const ahead = stride - dt * 1.85 * kick
   const x = s.x + ahead * Math.sin(s.yaw) + dt * wash * flow.x
   const z = s.z + ahead * Math.cos(s.yaw) + dt * wash * flow.z
@@ -130,7 +132,8 @@ export function scavenge(p, dt) {
     go(s, 'enter', 1)
   }
   s.elapsed += dt
-  currentAt(p, s.x, s.z, flow)
+  if (s.state === 'search') surfaceCurrent(p, s.x, s.z, flow)
+  else currentAt(p, s.x, s.z, flow)
   if (s.state !== 'leave' && p.trend < 0 && p.level < 1.44) {
     const previous = s.state === 'back' ? s.leg : s.state === 'emerge' ? s.leg - 1 : s.leg === 4 ? 4 : 0
     go(s, 'leave', previous)
@@ -158,7 +161,7 @@ export function scavenge(p, dt) {
     else {
       const a = s.elapsed * 0.63
       advance(s, { x: mouth.x + 0.14 * Math.sin(a), z: mouth.z + 0.24 * (1 - Math.cos(a)) }, 0.16, 0.015, dt)
-      height = 0.132
+      height = 0.132 + 0.084 * flow.crest
     }
   }
   if (s.state === 'pick') {

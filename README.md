@@ -99,6 +99,7 @@ npm run dev
 | `?seed=27&step=5295&pause&follow=urchin-2` | 从海胆一侧看同一群小鱼游过 |
 | `?seed=27&step=6200&pause&follow=star-1` | 对照第 7140 步，潮高同为 0.9 厘米，东侧海星身旁的水洼缩小了，沙沿也变干了 |
 | `?seed=27&step=6670&pause` | 按 T 选「掀起一阵浪」，继续播放。青斑螺和赤塔螺随浪侧倾、颠动、停稳，泡沫绕过壳肩在背面打旋。寄居蟹压低身体撑住沙底，退水在壳沿留下沙堆，试壳前会用小螯拨开 |
+| [一道浪退去后](https://tide.catou.se/?seed=27&step=7130&follow=shell-2&pause#t1.WzEsWy0wLjM0NDYsMC41MTczLDAuMzYzMiwwLjE5NzEsMC43MSwxLjg3NDQsMSwxLjc3NzgsZmFsc2VdLFtbNjY3MCwid2F2ZSJdXV0) | 看青斑螺背水侧的沙脊。按 T 再掀一道浪，按空格继续，看水沿沟漫进来，卷起壳口的细沙和碎藻。涨潮后浅沟会逐渐变平。 |
 | `?seed=27&step=7131&pause&follow=fish-1` | 夜潮中急转的鱼尾划出一缕蓝光，继续播放看它消散 |
 | `?seed=27&step=8175&pause&follow=shell-7` | 夜潮刚冲进一枚壳口有缺损的栗纹螺，水中有微光 |
 | `?seed=27&step=8481&pause&follow=crab-1` | 01 号的大螯沿壳沿摸到缺口，缩回后再探一次 |

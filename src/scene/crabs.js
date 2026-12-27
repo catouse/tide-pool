@@ -635,7 +635,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
       const z = (k ? 0.295 : 0.312) + 0.027 * Math.sin(c.gait + k) * c.speed - 0.047 * exposed
       const across = s * (0.233 + Math.sin(pulse * 0.84 + k) * 0.022 - 0.034 * exposed) * reach
       const base =
-        (bed(c.x + (across * cs + z * sn) * c.size, c.z + (z * cs - across * sn) * c.size) - c.y) / c.size
+        (bed(c.x + (across * cs + z * sn) * c.size, c.z + (z * cs - across * sn) * c.size, pool) - c.y) / c.size
       const h = Math.max(0.128 + base, y - 0.07 + 0.02 * pick)
       hand.position.set(across, h, z * reach + nose)
       hand.rotation.set(0.19, -s * 0.28, -0.42 * s, 'YXZ')

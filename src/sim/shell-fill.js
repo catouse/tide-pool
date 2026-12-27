@@ -66,7 +66,7 @@ export function fall(p, ripple) {
     if (!drop.water || drop.landed) continue
     const t = p.time - drop.time, x = drop.x + t * drop.u, z = drop.z + t * drop.v
     const y = dropHeight(drop, t), level = waterAt(p, x, z)
-    const floor = bed(x, z)
+    const floor = bed(x, z, p)
     if (y > Math.max(floor, level)) continue
     drop.landed = p.time
     if (level > floor && !p.ripples.some((r) => p.time - r.time < 0.17)) ripple(p, x, z, 0.18, 'drip')

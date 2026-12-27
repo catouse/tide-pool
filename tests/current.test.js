@@ -1,12 +1,67 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPool, act, advanceSteps, byId, step, tideHeight } from '../src/sim/pool.js'
-import { currentAt, surfaceCurrent, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
+import { breakWave, currentAt, surfaceCurrent, updateCurrent, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
 import { distance } from '../src/sim/math.js'
 import { basins, bed, clearOfRocks, dampRefuge, pocket, surface, waterAt, waterPath } from '../src/sim/habitat.js'
-import { feed } from '../src/sim/food.js'
+import { driftFood, feed } from '../src/sim/food.js'
 import { MAX_PLUMES } from '../src/sim/silt.js'
-import { swashAt } from '../src/sim/swash.js'
+import { reliefAt, swashAt } from '../src/sim/swash.js'
+
+test('a breaker moves sand into shell wakes and changes where the next wave carries a torn tip', () => {
+  const p = advanceSteps(createPool(), 6670)
+  const clone = ({ random, ...state }) => ({ random: random.copy(), ...structuredClone(state) })
+  const bare = clone(p)
+  bare.shells.length = 0
+  act(p, { type: 'wave' })
+  act(bare, { type: 'wave' })
+  for (let i = 0; i < 460; i++) {
+    step(p)
+    // Expose the same stretch of beach to the same wave without shells.
+    const { tick, time, level, trend, retained } = p
+    Object.assign(bare, { tick, time, level, trend, retained })
+    updateCurrent(bare)
+  }
+  const balanced = (s) => {
+    assert.equal(s.sand.reduce((sum, n) => sum + n - 128, 0), 0)
+    assert.ok(s.sand.every((n) => Math.abs(n - 128) <= 100))
+  }
+  balanced(p)
+  assert.ok(reliefAt(p, -0.3, 0.7) > reliefAt(bare, -0.3, 0.7) + 0.006)
+  assert.ok(bed(-1.3, 1.3, p) < bed(-1.3, 1.3) - 0.005)
+  assert.ok(bed(-1.5, 1.5, p) > bed(-1.5, 1.5) + 0.004)
+  const imprint = p.sand.slice()
+  // Hold the tide still and vary only the relief. The low sill under
+  // the new ridge no longer spills until a larger crest overtops it.
+  function crossing(flat, strong) {
+    const q = clone(p)
+    if (flat) q.sand.fill(128)
+    q.level = 0.124
+    q.trend = q.surge = 0
+    const f = feed(q, -1.3, 1.3, 'bed')
+    f.bites = 1
+    f.torn = { time: q.time - 3, x: 0, z: 0, wear: 0, dry: 0 }
+    breakWave(q, strong)
+    let open = 0
+    for (let j = 0; j < 420; j++) {
+      q.time = ++q.tick / 60
+      updateCurrent(q)
+      driftFood(q, 1 / 60)
+      if (!pocket(q, -1.5, 1.5)) open++
+    }
+    balanced(q)
+    return { open, f }
+  }
+  assert.equal(crossing(false, false).open, 0)
+  assert.ok(crossing(true, false).open > 10)
+  const crest = crossing(false, true)
+  assert.ok(crest.open > 30)
+  assert.ok(distance(crest.f, crossing(true, true).f) > 0.055)
+  assert.deepEqual(p.sand, imprint)
+  advanceSteps(p, 4200)
+  balanced(p)
+  assert.ok(p.sand.every((n) => Math.abs(n - 128) < 9))
+})
 
 test('low tide runup crosses the lowest sill, then drains in streaks without lifting the entire tide', () => {
   const p = advanceSteps(createPool(), 6670)

@@ -1,5 +1,6 @@
 import { DoubleSide, RepeatWrapping, ShaderMaterial, TextureLoader } from 'three'
 import { WIDTH, HEIGHT } from '../sim/current.js'
+import { GRAIN } from '../sim/swash.js'
 import { basins, highestLip } from '../sim/habitat.js'
 import { sites, SPAN } from '../sim/grazing.js'
 import { mussels, stars, urchins } from '../sim/reef-life.js'
@@ -40,6 +41,13 @@ const vertex = /* glsl */ `
   uniform float time, water;
   uniform sampler2D currentMap;
 
+  #ifdef SAND
+    uniform sampler2D reliefMap;
+    varying float ridge;
+    float sandHeight(vec2 uv) {
+      return (texture2D(reliefMap,uv).r*255.-128.)*${GRAIN};
+    }
+  #endif
   #ifdef ANEMONE
     attribute vec4 armTip, strike;
     varying vec2 tissue;
@@ -199,6 +207,16 @@ const vertex = /* glsl */ `
     #endif
     P = (modelMatrix * vec4(p,1.)).xyz;
     N = normalize(mat3(modelMatrix) * n);
+    #ifdef SAND
+      vec2 texel = 1./vec2(${WIDTH}.,${HEIGHT}.);
+      vec2 at = .5 + P.xz * 5. * texel;
+      float slip = sandHeight(at);
+      P.y += slip;
+      ridge = slip * 50.;
+      vec2 stepX = vec2(.5*texel.x,0.), stepZ = vec2(0.,.5*texel.y);
+      N.x -= 5.*(sandHeight(at+stepX)-sandHeight(at-stepX));
+      N.z -= 5.*(sandHeight(at+stepZ)-sandHeight(at-stepZ));
+    #endif
     #if defined(ANEMONE) || defined(FRONDS) || defined(SPINES)
       vec2 current=(255.*texture2D(currentMap,.5+P.xz/vec2(${WIDTH / 5},${HEIGHT / 5})).rg-128.)/76.;
     #endif
@@ -325,6 +343,7 @@ const common = /* glsl */ `
 const sand = /* glsl */ `
   ${localWater}
   uniform sampler2D sandColor, sandNormal, gravelColor, gravelNormal, currentMap;
+  varying float ridge;
   void main() {
     vec2 p = P.xz, uv = p * vec2(.26,-.26);
     float mixin = smoothstep(.39,.78,field(p*.081+3.) * .75 + field(p*.32)*.25);
@@ -363,6 +382,13 @@ const sand = /* glsl */ `
     float trace = line * (1.-smoothstep(.18,.52,level-P.y));
     float fines = smoothstep(.43,.93,bedload)*smoothstep(.33,.82,furrows + .29*bump.y);
     float gloss = clamp(.44*wet + recent + swash.b,0.,1.);
+    // The fine, pale crest dries first. The exposed groove still glints
+    // when the last moving sheet is gone.
+    float groove = smoothstep(.04,.68,-ridge+.06*bump.x);
+    float berm = smoothstep(.03,.6,ridge+.07*bump.y);
+    base *= 1. + berm*(.17+.16*bump.x) - groove*(.19+.1*furrows);
+    film = max(film,groove*shore*gloss*(.57+.3*trickle));
+    wet = max(wet,groove*gloss);
     float run = .5+.5*sin(p.y*49.+wash*13.+time*13.);
     base *= 1.+.13*fines-.17*trace+.058*swash.b*trace*run;
     wet = max(wet,trace*gloss);
@@ -581,7 +607,7 @@ export async function materials(shared) {
   const [sandColor, sandNormal, gravelColor, gravelNormal, stoneColor, stoneNormal, veinColor, veinNormal] =
     textures
   return {
-    sand: material(shared, sand, { sandColor, sandNormal, gravelColor, gravelNormal }),
+    sand: material(shared, sand, { sandColor, sandNormal, gravelColor, gravelNormal }, { SAND: 1 }),
     basalt: material(shared, basalt, { stoneColor, stoneNormal, veinColor, veinNormal, grazed: null }),
     matte: material(shared, solid, { gloss: 38, spec: 0.045 }, { MOTTLE: 1 }),
     wet: material(shared, solid, { gloss: 83, spec: 0.28 }, { MOTTLE: 1 }),

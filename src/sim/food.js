@@ -33,7 +33,7 @@ export function wrack() {
 export function feed(p, x, z, mode = 'float', release) {
   const incoming = mode === 'wash'
   if (!Number.isFinite(x + z) || Math.abs(x) > 4.9 || z < -4.3 || z > 3.65) return false
-  const y = surface(x, z)
+  const y = surface(x, z, p)
   const water = waterAt(p, x, z)
   if (incoming && y > water - 0.11) return false
   // The sea draws its own strips, even if a full pool cannot admit one.
@@ -165,16 +165,16 @@ export function smells(p, c, f) {
   for (let t = 0; t < 1; t += 0.2) {
     const px = f.x + t * dx,
       pz = f.z + t * dz
-    if (surface(px, pz) >= waterAt(p, px, pz)) return false
+    if (surface(px, pz, p) >= waterAt(p, px, pz)) return false
   }
   return true
 }
 
-export function withinReach(c, f, d = 0) {
+export function withinReach(c, f, d = 0, p) {
   // Estimate the standing height at the end of the approach. Check again
   // from the actual stance before the pincer closes on a sloping shelf.
   const t = d > feedingReach(c) + 0.013 ? 1 - feedingReach(c) / d : 0
-  const y = t ? bed(mix(c.x, f.x, t), mix(c.z, f.z, t)) : c.y
+  const y = t ? bed(mix(c.x, f.x, t), mix(c.z, f.z, t), p) : c.y
   return Math.abs(f.y - y) <= 0.245 * c.size
 }
 
@@ -294,7 +294,7 @@ export function driftFood(p, dt) {
     if (mobile) {
       const x = f.x + (flow.x + push * Math.sin(f.yaw) * 0.13) * dt
       const z = f.z + (flow.z + push) * dt
-      const height = surface(x, z)
+      const height = surface(x, z, p)
       if (height < f.y + 0.02) {
         f.x = x
         f.z = z
@@ -303,7 +303,7 @@ export function driftFood(p, dt) {
       f.yaw += dt * (0.21 * Math.sin(2.3 * age + f.x) + flow.z * 1.8 - flow.x)
     }
     const level = waterAt(p, f.x, f.z)
-    const ground = (floor ?? surface(f.x, f.z)) + 0.013
+    const ground = (floor ?? surface(f.x, f.z, p)) + 0.013
     if (f.torn) strand(p, f, ground, level, strength, age, dt)
     const lift = smooth(0.24, 1.08, strength)
     const float = age < f.buoyancy ? 1 : lift

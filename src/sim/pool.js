@@ -70,7 +70,7 @@ function addShell(pool, x, z, yaw, size, kind, owner = null) {
     yaw,
     size,
     kind,
-    y: bed(x, z) + shellLift(size),
+    y: bed(x, z, pool) + shellLift(size),
     owner,
     claimed: null,
     falling: false,
@@ -130,7 +130,7 @@ export function createPool(seed = 27) {
       surge: 0,
       x,
       z,
-      y: bed(x, z),
+      y: bed(x, z, pool),
       yaw,
       shell: shell.id,
       target: null,
@@ -148,7 +148,7 @@ export function createPool(seed = 27) {
       vigilance: 0,
       alarm: null,
       groom: null,
-      claw: { x, y: bed(x, z), z, weight: 0, open: 0 },
+      claw: { x, y: bed(x, z, pool), z, weight: 0, open: 0 },
       tuck: 0,
       swaps: 0,
       returning: false,
@@ -156,7 +156,7 @@ export function createPool(seed = 27) {
       feet: [],
     }
     pool.crabs.push(c)
-    carry(c, shell)
+    carry(pool, c, shell)
     feet(pool, c, 0)
   }
   addShell(pool, 1.24, 0.99, -1.04, 1.105, 1)
@@ -170,7 +170,7 @@ export function createPool(seed = 27) {
       species: 'fish',
       x,
       z,
-      y: bed(x, z) + 0.19,
+      y: bed(x, z, pool) + 0.19,
       yaw: -0.62,
       fear: 0,
       wake: null,
@@ -225,7 +225,7 @@ function release(p, c) {
       shell.pitch = -0.15
       shell.roll = 0
     }
-    if (!shell.owner) shell.y = bed(shell.x, shell.z) + shellLift(shell.size) - shell.burial * shell.size
+    if (!shell.owner) shell.y = bed(shell.x, shell.z, p) + shellLift(shell.size) - shell.burial * shell.size
   }
   c.target = null
   c.goal = null
@@ -307,7 +307,7 @@ function alarmFront(p, hit) {
 }
 
 function disturb(p, x, z) {
-  const wet = surface(x, z) < waterAt(p, x, z)
+  const wet = surface(x, z, p) < waterAt(p, x, z)
   const hit = wet ? ripple(p, x, z, 1) : { x, z, time: p.time }
   hit.heard = 0
   for (const c of p.crabs) sense(p, c, hit)
@@ -522,7 +522,7 @@ function environment(p) {
     s.velocity += (before < level ? 4 : 13) * STEP
     if (before < level) s.velocity *= 0.937
     s.y -= s.velocity * STEP
-    if (!s.splashed && s.y - shellLift(s.size) <= level && bed(s.x, s.z) < level) {
+    if (!s.splashed && s.y - shellLift(s.size) <= level && bed(s.x, s.z, p) < level) {
       s.splashed = true
       ripple(p, s.x, s.z, 1.2, 'shell')
     }
@@ -536,7 +536,7 @@ function environment(p) {
         s.landingYaw += (flow.x - flow.z) * drag
       }
     }
-    const ground = bed(s.x, s.z) + shellLift(s.size)
+    const ground = bed(s.x, s.z, p) + shellLift(s.size)
     const tilt = smooth(0, 1.29, s.y - ground)
     s.yaw = s.landingYaw - 0.64 * tilt
     s.pitch = -0.15 + 0.38 * tilt
@@ -593,7 +593,7 @@ function roll(p, s, dx, dz) {
   s.x = Math.round((s.x + dx) * 1e10) / 1e10
   s.z = Math.round((s.z + dz) * 1e10) / 1e10
   s.burial = Math.max(0, s.burial - Math.hypot(dx, dz) * 0.36)
-  s.y = bed(s.x, s.z) + shellLift(s.size) - s.burial * s.size
+  s.y = bed(s.x, s.z, p) + shellLift(s.size) - s.burial * s.size
   scrape(p, s, dx, dz)
   s.yaw += (dx * Math.cos(s.yaw) - dz * Math.sin(s.yaw)) / (0.44 * s.size)
 }
@@ -604,7 +604,7 @@ function scrape(p, s, dx, dz) {
   s.run = 0
   const { x, z, size } = s
   if (p.tracks.length >= MAX_TRACKS) p.tracks.shift()
-  p.tracks.push({ x, z, y: bed(x, z), size, yaw: Math.atan2(dx, dz), life: 1, time: p.time, drag: true })
+  p.tracks.push({ x, z, y: bed(x, z, p), size, yaw: Math.atan2(dx, dz), life: 1, time: p.time, drag: true })
   scour(p, x, z, 0.48 * size, Math.atan2(dx, dz))
 }
 
@@ -741,7 +741,7 @@ function recede(p, s) {
 
 function rideCrest(p, s) {
   const age = p.time - s.washedIn
-  const speed = (1 - smooth(0.42, 3.4, age)) * smooth(0.01, 0.16, p.level - bed(s.x, s.z))
+  const speed = (1 - smooth(0.42, 3.4, age)) * smooth(0.01, 0.16, p.level - bed(s.x, s.z, p))
   const v = currentAt(p, s.x, s.z, drift)
   // The inlet widens towards the pool. As friction slows the rolling
   // shell, its orientation deflects it from the centre of the wash.
@@ -779,6 +779,7 @@ function looseShells(p) {
       rideCrest(p, s)
       continue
     }
+    if (p.sandTick === p.tick) s.y = bed(s.x, s.z, p) + shellLift(s.size) - s.burial * s.size
     const depth = (water - s.y) / s.size + 0.32 - s.burial
     // The crest scours the lip. Slow backwash lets stirred grains settle
     // around the lower whorl until a claw or the next wave frees it.
@@ -796,7 +797,7 @@ function looseShells(p) {
       const trap = 1 - smooth(-0.18, 0.18, s.pitch)
       s.grit = clamp(s.grit + STEP * (2.8 * settling * back * trap - 0.41 * scourByHand))
       s.burial = clamp(s.burial + STEP * (settling * back - 0.46 * front - 0.35 * scourByHand), 0, 0.18)
-      s.y = bed(s.x, s.z) + shellLift(s.size) - s.burial * s.size
+      s.y = bed(s.x, s.z, p) + shellLift(s.size) - s.burial * s.size
     }
     if (depth > 0.01 && depth < 1.8) {
       currentAt(p, s.x, s.z, drift, true)
@@ -869,21 +870,22 @@ function looseShells(p) {
   }
 }
 
-function carry(c, s) {
+function carry(p, c, s) {
   const d = carryDistance(s.size) - (0.105 + 0.065 * c.tuck) * c.tuck * c.size
   s.x = c.x - Math.sin(c.yaw) * d
   s.z = c.z - Math.cos(c.yaw) * d
   s.y =
-    Math.max(bed(s.x, s.z) + shellLift(s.size), c.y + shellLift(s.size) + (1 - c.tuck) * 0.046 * c.size) +
+    Math.max(bed(s.x, s.z, p) + shellLift(s.size), c.y + shellLift(s.size) + (1 - c.tuck) * 0.046 * c.size) +
     0.014 * Math.sin(c.gait * 2) * c.speed
   s.yaw = c.yaw
   s.pitch = 0.24 * (1 - c.tuck) + 0.034 * c.speed * Math.sin(c.gait)
   s.roll = c.strain * 0.19 * Math.sign(c.trialSide || 1) + 0.11 * c.lean
   s.pitch -= 0.07 * c.brace
-  s.y = Math.max(bed(s.x, s.z) + shellLift(s.size), s.y - 0.037 * c.size * seating(c, s))
+  const seat = seating(c, s)
+  if (seat) s.y = Math.max(bed(s.x, s.z, p) + shellLift(s.size), s.y - 0.037 * c.size * seat)
   if (c.state === 'trial') {
     s.pitch += 0.1 * Math.sin(c.gait) * c.speed - 0.16 * c.strain
-    s.y = Math.max(bed(s.x, s.z) + shellLift(s.size), s.y - c.strain * 0.066 * c.size)
+    s.y = Math.max(bed(s.x, s.z, p) + shellLift(s.size), s.y - c.strain * 0.066 * c.size)
   } else if (c.state === 'settle') {
     const adjust = Math.sin(Math.PI * smooth(0.1, 1.83, c.elapsed))
     s.roll += 0.093 * Math.sin(c.elapsed * 7.1) * adjust
@@ -1099,7 +1101,7 @@ function findMeal(p, c) {
     const refuge = f.grounded ? dampRefuge(p, f.x, f.z, f.y) : 0
     const score = d * (scented ? 0.62 : 1) * (1 - 0.25 * refuge)
     if (d < 0.19 * c.size || score >= near || !clearOfRocks(f.x, f.z, 0.08 * c.size)) continue
-    if ((f.grounded && !withinReach(c, f, d)) || !clearPath(p, c, f, feedingReach(c))) continue
+    if ((f.grounded && !withinReach(c, f, d, p)) || !clearPath(p, c, f, feedingReach(c))) continue
     best = f
     near = score
   }
@@ -1133,7 +1135,7 @@ function chooseGoal(p, c) {
     const pos = { x: c.x + Math.sin(a) * d, z: c.z + Math.cos(a) * d }
     if (!freeSpot(p, pos, c, 0.55 * c.size, c.detour)) continue
     const level = waterAt(p, pos.x, pos.z)
-    const depth = level - bed(pos.x, pos.z)
+    const depth = level - bed(pos.x, pos.z, p)
     const refuge = level > p.level && depth > 0.035 ? 0.44 : 0
     const explore = prospect ? (distance(c, prospect) - distance(pos, prospect)) * 1.6 : 0
     const score =
@@ -1334,13 +1336,13 @@ function dig(p, c, s) {
   const claw = c.claw
   claw.x = c.x + cs * side + sn * forward
   claw.z = c.z + cs * forward - sn * side
-  claw.y = bed(claw.x, claw.z) + (0.07 * (1 - smooth(0.01, 0.27, phase) + smooth(0.76, 1, phase)) - 0.006) * c.size
+  claw.y = bed(claw.x, claw.z, p) + (0.07 * (1 - smooth(0.01, 0.27, phase) + smooth(0.76, 1, phase)) - 0.006) * c.size
   claw.weight = smooth(0, 0.25, t) * (1 - smooth(1.78, 2, t))
   claw.open = 0.83 * (1 - pull)
   const depth = c.digDepth * (1 - (pass + pull) / 2)
   if (depth < s.burial && p.tick % 6 === 0) rake(p, c, claw.x, claw.y, claw.z)
   s.burial = depth
-  s.y = bed(s.x, s.z) + shellLift(s.size) - s.size * depth
+  s.y = bed(s.x, s.z, p) + shellLift(s.size) - s.size * depth
   return t >= 2
 }
 
@@ -1356,12 +1358,12 @@ function transfer(p, c, current, next) {
   c.yaw = a - Math.PI * turn
   c.x = mix(c.startX, next.x - Math.sin(a) * d, back) + Math.cos(a) * side
   c.z = mix(c.startZ, next.z - Math.cos(a) * d, back) - Math.sin(a) * side
-  current.y = mix(c.oldY, bed(current.x, current.z) + shellLift(current.size), smooth(0, 0.32, t))
+  current.y = mix(c.oldY, bed(current.x, current.z, p) + shellLift(current.size), smooth(0, 0.32, t))
   current.pitch = mix(0.24, -0.15, smooth(0, 0.32, t))
   next.pitch = mix(-0.15, 0.24, smooth(0.72, 1, t))
   next.y = mix(
     c.nextY,
-    Math.max(c.nextY, bed(c.x, c.z) + shellLift(next.size) + (0.046 - 0.037 * seating(c, next)) * c.size),
+    Math.max(c.nextY, bed(c.x, c.z, p) + shellLift(next.size) + (0.046 - 0.037 * seating(c, next)) * c.size),
     smooth(0.72, 1, t),
   )
   if (c.reflex?.back && t === 0) {
@@ -1597,7 +1599,7 @@ function updateCrab(p, c) {
         (1 - 0.46 * hesitate) * (1 - 0.87 * effort - 0.62 * compare)
       target.burial = Math.max(0, target.burial - STEP * 0.32)
       target.y =
-        bed(target.x, target.z) +
+        bed(target.x, target.z, p) +
         shellLift(target.size) - target.burial * target.size +
         (0.067 * c.size * lift) / Math.max(1, load(c, target))
       steadyShell(target, c.elapsed)
@@ -1680,7 +1682,7 @@ function updateCrab(p, c) {
   const hidden = c.state === 'hide' ? 1 - smooth(c.wait - 0.85, c.wait - 0.09, c.elapsed) : Math.max(brace, settle, covered)
   c.tuck += (hidden - c.tuck) * 0.25
   if (c.tuck < 0.0001) c.tuck = 0
-  c.y = bed(c.x, c.z)
+  c.y = bed(c.x, c.z, p)
   const travelled = Math.hypot(c.x - wasX, c.z - wasZ) / c.size + 0.31 * Math.abs(delta(wasYaw, c.yaw))
   c.gait += travelled * 15.4
   feet(p, c, travelled, byId(p, c.shell), target, delta(wasYaw, c.yaw))
@@ -1691,7 +1693,7 @@ function updateCrab(p, c) {
     weather(c, worn, waterAt(p, c.x, c.z) - c.y, flow ? Math.hypot(flow.x, flow.z) : 0, travelled, STEP)
     const x = worn.x,
       z = worn.z
-    carry(c, worn)
+    carry(p, c, worn)
     if (c.speed && load(c, worn) > 1.45) scrape(p, worn, worn.x - x, worn.z - z)
   }
 }
@@ -1741,7 +1743,7 @@ function sift(p, c) {
     forward = (0.56 - 0.121 * pull) * c.size
   const x = c.x + cs * side + sn * forward,
     z = c.z + cs * forward - sn * side
-  const y = bed(x, z)
+  const y = bed(x, z, p)
   if (
     !clearOfRocks(x, z, 0.045 * c.size) ||
     Math.abs(y - c.y) > 0.236 * c.size ||
@@ -1803,7 +1805,7 @@ function feet(pool, c, travelled, shell, target, spin = 0) {
     const x = c.x + across * cs + along * sn,
       z = c.z - across * sn + along * cs
     if (!c.feet[i]) {
-      c.feet.push({ x, z, y: surface(x, z), phase: 0, sink: 0 })
+      c.feet.push({ x, z, y: surface(x, z, pool), phase: 0, sink: 0 })
       continue
     }
     const f = c.feet[i]
@@ -1839,7 +1841,8 @@ function feet(pool, c, travelled, shell, target, spin = 0) {
       })
     }
     if (!f.phase) {
-      const soft = f.y <= bed(f.x, f.z) + 0.002
+      if (pool.sandTick === pool.tick) f.y = surface(f.x, f.z, pool)
+      const soft = f.y <= bed(f.x, f.z, pool) + 0.002
       const pressure = soft
         ? (clamp(load(c, shell), 0.74, 1.85) + (c.trialSide * side > 0 ? c.strain : 0) +
           c.brace + 0.52 * side * c.lean + (front ? effort : 1.18 * weight)) * c.size * 0.012
@@ -1866,10 +1869,10 @@ function feet(pool, c, travelled, shell, target, spin = 0) {
         skirt(f, target, c)
       }
     }
-    f.y = surface(f.x, f.z) + Math.sin(f.phase * Math.PI) * 0.07 * c.size
+    f.y = surface(f.x, f.z, pool) + Math.sin(f.phase * Math.PI) * 0.07 * c.size
     if (f.phase === 1) {
       f.phase = 0
-      if (c.tuck || f.y > bed(f.x, f.z) + 0.002) continue
+      if (c.tuck || f.y > bed(f.x, f.z, pool) + 0.002) continue
       scour(pool, f.x, f.z, (turning ? 0.35 : 0.17) * c.size)
       const marks = pool.tracks
       if (marks.length === MAX_TRACKS) marks.shift()

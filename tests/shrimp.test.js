@@ -39,6 +39,26 @@ test('the shrimp can pick up the actual piece torn loose by a fish', () => {
   assert.equal(p.finished.find((m) => m.id === scrap.id).eater, p.shrimp.id)
 })
 
+test('a crest lifts a searching shrimp, carries it towards the bank and releases it underwater', () => {
+  const still = visit(17560), wave = visit(17560)
+  for (const p of [still, wave]) {
+    p.food.length = 0
+    Object.assign(p.shrimp, { state: 'search', meal: null, pinch: 0, elapsed: 0 })
+  }
+  assert.ok(act(wave, { type: 'wave' }))
+  let lift = 0, drift = 0
+  for (let i = 0; i < 295; i++) {
+    step(wave)
+    step(still)
+    const a = wave.shrimp, b = still.shrimp
+    assert.ok(a.y > surface(a.x, a.z) + 0.04 && a.y < wave.level - 0.055)
+    lift = Math.max(lift, a.y - b.y)
+    drift = Math.max(drift, a.z - b.z)
+  }
+  assert.ok(lift > 0.045 && drift > 0.019, JSON.stringify({ lift, drift }))
+  assert.ok(Math.abs(wave.shrimp.y - still.shrimp.y) < 0.025)
+})
+
 test('a visitor comes through a submerged cleft, takes one bite and leaves before the ebb', () => {
   const p = visit(16600), s = p.shrimp
   const states = new Set()

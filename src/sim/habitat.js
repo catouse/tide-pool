@@ -1,5 +1,5 @@
 import { mix, noise, randomStream, smooth, TAU } from './math.js'
-import { swashAt } from './swash.js'
+import { reliefAt, swashAt } from './swash.js'
 
 export const RIPPLE_SPEED = 1.36
 
@@ -57,13 +57,13 @@ export function waterPath(p, from, to) {
   const steps = Math.max(1, Math.ceil(Math.hypot(from.x - to.x, from.z - to.z) / 0.135))
   for (let i = 1; i <= steps; i++) {
     const x = mix(from.x, to.x, i / steps), z = mix(from.z, to.z, i / steps)
-    if (surface(x, z) >= waterAt(p, x, z)) return false
+    if (surface(x, z, p) >= waterAt(p, x, z)) return false
   }
   return true
 }
 
 // One world unit is 10 cm. The gully to the north-west holds water at low tide.
-export function bed(x, z) {
+export function bed(x, z, p) {
   const shelf = x * 0.61 + z * 0.86 + Math.sin(z * 1.4 + x * 0.6) * 0.33
   const dune = Math.sin(z * 10.4 + x * 3.1 + 2 * Math.sin(x * 1.6 + z)) * 0.014
   const height =
@@ -79,9 +79,9 @@ export function bed(x, z) {
     if (r2 >= 1) continue
     const shape = r2 + 0.087 * Math.sin(12 * z + 5 * x) + 0.16 * (noise(6 * x, 5 * z) - 0.5)
     const bowl = b.lip + (0.265 * shape - 0.137) * b.w + dune
-    return mix(Math.min(bowl, height), height, smooth(0.55, 1, r2))
+    return mix(Math.min(bowl, height), height, smooth(0.55, 1, r2)) + (p ? reliefAt(p, x, z) : 0)
   }
-  return height
+  return height + (p ? reliefAt(p, x, z) : 0)
 }
 
 // The same footprints are used by the mesh builder, the walkers and the fish.
@@ -185,8 +185,8 @@ function nearby(x, z) {
   return cells[6 + Math.floor(x) + 12 * (6 + Math.floor(z))]
 }
 
-export function surface(x, z) {
-  let y = bed(x, z)
+export function surface(x, z, p) {
+  let y = bed(x, z, p)
   for (const r of nearby(x, z)) {
     if (Math.abs(x - r.x) > r.w * 1.15 || Math.abs(z - r.z) > r.d * 1.15) continue
     const u = (x - r.x) / r.w,

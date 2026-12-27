@@ -59,6 +59,14 @@ function check(seed, mode) {
     }
     step(p)
     if (!(p.level >= LOW && p.level <= HIGH && p.wet >= p.level)) fail('water level')
+    if (p.sandTick === p.tick) {
+      let mass = 0
+      for (const value of p.sand) {
+        if (Math.abs(value - 128) > 100) fail('unbounded sand relief')
+        mass += value - 128
+      }
+      if (mass) fail('lost sediment')
+    }
     for (let i = 0; i < basins.length; i++) {
       const { lip } = basins[i]
       if (!(p.retained[i] <= lip && p.retained[i] >= Math.min(lip, p.level))) fail('isolated water level')
@@ -122,7 +130,7 @@ function check(seed, mode) {
       if (!(s.film >= 0 && s.film <= 1 && s.brushed >= 0 && s.brushed <= 1)) fail('shell film', s)
       if (s.owner && (s.claimed || byId(p, s.owner)?.shell !== s.id)) fail('invalid owner', s)
       if (s.claimed && (s.falling || byId(p, s.claimed)?.target !== s.id)) fail('invalid claim', s)
-      if (s.y < surface(s.x, s.z)) fail('shell buried', s)
+      if (s.y < surface(s.x, s.z, p)) fail('shell buried', s)
     }
     for (let i = 0; i < p.crabs.length; i++) {
       const c = p.crabs[i]
@@ -140,7 +148,7 @@ function check(seed, mode) {
       }
       for (const f of c.feet) {
         position(f)
-        if (f.y < surface(f.x, f.z) - 0.005) fail('buried leg', c)
+        if (f.y < surface(f.x, f.z, p) - 0.005) fail('buried leg', c)
       }
       const last = moved[i]
       if (distance(last, c) > 0.12 * c.size) Object.assign(last, { x: c.x, z: c.z, time: p.time })

@@ -1,6 +1,6 @@
 import { bed, pocket, surface, waterAt } from './habitat.js'
 import { clamp, smooth } from './math.js'
-import { WIDTH, HEIGHT, swashAt, traceShore, updateSwash, drainShore } from './swash.js'
+import { WIDTH, HEIGHT, GRAIN, swashAt, traceShore, updateSwash, drainShore } from './swash.js'
 
 // A coarse, fixed map of the channels. Each cell stores the flood direction
 // along the bed slope, local shelter from the rock faces and ground height.
@@ -29,13 +29,14 @@ traceShore(cells, travel, normalZ)
 export function makeCurrent(seed) {
   return {
     strokes: [], breaker: null, swash: null, nextBreak: 28 + (seed % 19), waves: 0,
-    beach: new Uint8Array(cells.length), castUp: [], eddies: [],
+    beach: new Uint8Array(cells.length), sand: new Uint8Array(cells.length).fill(128), sandTick: 0,
+    castUp: [], eddies: [],
   }
 }
 
 export function breakWave(p, strong = false) {
   if (p.breaker) return false
-  p.breaker = { start: p.time, height: strong ? 0.44 : 0.25 }
+  p.breaker = { start: p.time, height: strong ? 0.44 : 0.25, runoff: new Float32Array(cells.length) }
   p.waves++
   p.nextBreak = p.time + 56 + ((p.seed * 17 + p.waves * 29) % 42)
   return true
@@ -55,7 +56,7 @@ export function updateCurrent(p) {
 
 export function stroke(p, { x, z, dx, dz }) {
   const length = Math.hypot(dx, dz)
-  if (!Number.isFinite(x + z + length) || length < 0.012 || surface(x, z) >= waterAt(p, x, z)) return false
+  if (!Number.isFinite(x + z + length) || length < 0.012 || surface(x, z, p) >= waterAt(p, x, z)) return false
   if (p.strokes.length >= 8) p.strokes.shift()
   const speed = clamp(length * 3.5, 0.22, 1.3)
   p.strokes.push({ x, z, u: (dx * speed) / length, v: (dz * speed) / length, time: p.time })
@@ -68,7 +69,8 @@ export function waveFront(p, x) {
 
 function sample(p, cell, x, z, out, bottom) {
   const level = waterAt(p, x, z)
-  const wet = smooth(-0.03, 0.1, level - cell.h)
+  const ground = cell.h + (p.sand[cell.index] - 128) * GRAIN
+  const wet = smooth(-0.03, 0.1, level - ground)
   // A crest enters through the north inlet, fans out over the sand and
   // recedes more slowly. Opposing wash is weaker than the leading edge.
   let crest = 0,
@@ -88,7 +90,7 @@ function sample(p, cell, x, z, out, bottom) {
   const speed = running * 2.7 + crest * 1.14 - back * 0.31
   let u = cell.dx * speed,
     v = cell.dz * speed
-  if (!bottom && shore && cell.shear && cell.h > p.level) {
+  if (!bottom && shore && cell.shear && ground > p.level) {
     // Part the sheet at a sill, then curl the lee current back into the
     // draining channel. The thin surface curl carries flecks and foam,
     // while a heavy shell on the bottom rolls with the bulk of the surge.
@@ -110,10 +112,14 @@ function sample(p, cell, x, z, out, bottom) {
   return out
 }
 
-export function currentAt(p, x, z, out = {}, bottom = false) {
+function cellAt(x, z) {
   const i = clamp(Math.floor(x * 5 + WIDTH / 2), 0, WIDTH - 1)
   const j = clamp(Math.floor(z * 5 + HEIGHT / 2), 0, HEIGHT - 1)
-  return sample(p, cells[i + j * WIDTH], x, z, out, bottom)
+  return cells[i + j * WIDTH]
+}
+
+export function currentAt(p, x, z, out = {}, bottom = false) {
+  return sample(p, cellAt(x, z), x, z, out, bottom)
 }
 
 const incoming = {}
@@ -129,7 +135,7 @@ function shellWakes(p) {
   if (!p.breaker) return
   for (const s of p.shells) {
     if (s.falling || s.dive) continue
-    const depth = (waterAt(p, s.x, s.z) - bed(s.x, s.z)) / s.size
+    const depth = (waterAt(p, s.x, s.z) - bed(s.x, s.z, p)) / s.size
     if (depth < 0.024 || depth > 0.94) continue
     const v = currentAt(p, s.x, s.z, incoming, true)
     const speed = Math.hypot(v.x, v.z)
@@ -152,13 +158,24 @@ function shellWakes(p) {
 
 // Resolve the thin surface sheet separately from the bulk current that
 // pushes the shell. Split the head, then curl both streams back into its lee.
-function deflect(p, x, z, v) {
+function deflect(p, x, z, v, cell) {
+  // Only the thin surface outflow carries drifting tips. A strip that
+  // has settled in deep water and the school below it feel the bulk flow.
+  if (p.breaker) {
+    const out = p.breaker.runoff[cell.index]
+    if (out && !pocket(p, x, z)) {
+      const wet = smooth(0, 0.045, waterAt(p, x, z) - surface(x, z, p))
+      const force = 0.41 * Math.min(1, out) * wet
+      v.x = clamp(v.x - cell.dx * force, -1.65, 1.65)
+      v.z = clamp(v.z - cell.dz * force, -1.65, 1.65)
+    }
+  }
   for (const e of p.eddies) {
     const dx = (x - e.x) / e.r, dz = (z - e.z) / e.r
     if (dx * dx + dz * dz > 11) continue
     const along = dx * e.u + dz * e.v, side = dx * e.v - dz * e.u
     const flank = Math.abs(side)
-    const wet = smooth(0, 0.045, waterAt(p, x, z) - surface(x, z))
+    const wet = smooth(0, 0.045, waterAt(p, x, z) - surface(x, z, p))
     const push = e.force * wet * (1 - smooth(0.92, 1.97, flank))
     const bow = 1 - smooth(0, 1.32, Math.abs(along + 0.66))
     const lee = 1 - smooth(0, 1.51, Math.abs(along - 1.54))
@@ -173,7 +190,8 @@ function deflect(p, x, z, v) {
 }
 
 export function surfaceCurrent(p, x, z, out = {}) {
-  return deflect(p, x, z, currentAt(p, x, z, out))
+  const cell = cellAt(x, z)
+  return deflect(p, x, z, sample(p, cell, x, z, out, false), cell)
 }
 
 // Pack the same velocities for the surface, soft corals and kelp.
@@ -182,7 +200,7 @@ export function writeCurrent(p, bytes) {
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i]
     sample(p, c, c.x, c.z, v)
-    if (p.eddies.length) deflect(p, c.x, c.z, v)
+    if (p.eddies.length || p.breaker) deflect(p, c.x, c.z, v, c)
     bytes[i * 4] = Math.round(128 + 76 * v.x)
     bytes[i * 4 + 1] = Math.round(128 + 76 * v.z)
     bytes[i * 4 + 2] = Math.round(255 * v.crest)
