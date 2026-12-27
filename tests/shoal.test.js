@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { act, createPool, step, advanceSteps, STEP } from '../src/sim/pool.js'
+import { act, createPool, step, advanceSteps, STEP, tideHeight } from '../src/sim/pool.js'
 import { swim } from '../src/sim/shoal.js'
 import { bed, surface } from '../src/sim/habitat.js'
-import { distance } from '../src/sim/math.js'
+import { distance, smooth } from '../src/sim/math.js'
 
 function centre(p) {
   return {
@@ -106,6 +106,31 @@ test('a minnow skirts a shell on the lip of the east pool before the water cuts 
     swim(p, f, 3, p.level, STEP)
     assert.ok(f.y + 0.06 * f.size < p.level)
     assert.ok(p.shells.every((s) => distance(s, f) > 0.5 * s.size))
+  }
+  assert.ok(f.x < 0 && f.z < -1)
+})
+
+test('during a rapid ebb the shoal avoids a pocket about to be cut off between two shells', () => {
+  const p = createPool(4)
+  const f = p.fish[7]
+  Object.assign(f, { x: 2.017, z: 0.51, y: 0.751, yaw: 8.774, beat: 4368.86 })
+  p.fish = [f]
+  p.day = 0
+  p.shells = [
+    { x: 2.63, z: -0.145, y: 0.586, size: 0.745 },
+    { x: 1.629, z: -0.327, y: 0.769, size: 0.797 },
+  ]
+  const water = (t) => tideHeight(0.6651 + 0.29 * smooth(0, 3.77, t))
+  for (let i = 1; i <= 240; i++) {
+    const t = (i + 2) * STEP
+    p.time = (24728 + i) * STEP
+    p.level = water(t)
+    const previous = { x: f.x, z: f.z }
+    swim(p, f, 7, water(t + 2.3), STEP)
+    assert.ok(f.y + 0.06 * f.size < p.level)
+    assert.ok(f.y - 0.04 * f.size > surface(f.x, f.z))
+    assert.ok(distance(previous, f) < 0.05)
+    assert.ok(p.shells.every((s) => distance(f, s) > 0.44 * s.size + 0.14 * f.size))
   }
   assert.ok(f.x < 0 && f.z < -1)
 })

@@ -16,7 +16,7 @@ function check(seed, mode) {
   const moved = p.crabs.map((c) => ({ x: c.x, z: c.z, time: 0 }))
   function fail(what, obj) {
     throw new Error(
-      `seed=${seed} step=${p.tick} ${what} ${obj?.id ?? ''} (shells ${p.shells.length}/${start + received + p.arrivals - p.departures})`,
+      `mode=${mode} seed=${seed} step=${p.tick} ${what} ${obj?.id ?? ''} (shells ${p.shells.length}/${start + received + p.arrivals - p.departures})`,
     )
   }
   function position(o) {

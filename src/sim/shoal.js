@@ -1,5 +1,5 @@
 import { angle, clamp, delta, distance, smooth } from './math.js'
-import { bed, clearOfRocks, hollowAt } from './habitat.js'
+import { bed, clearOfRocks, highestLip, hollowAt } from './habitat.js'
 import { currentAt } from './current.js'
 import { peck } from './food.js'
 const drift = {}
@@ -155,11 +155,17 @@ function clearShells(p, f, shallows, sx, sz, beat) {
 function exitBearing(p, f, shallows, home) {
   let best = -Infinity,
     heading = home
+  const draining = shallows < p.level && shallows < highestLip
+  const here = draining && hollowAt(f.x, f.z)
   for (const side of [0, -0.52, 0.52, -1.04, 1.04, -1.55, 1.55]) {
     const a = home + side
     const x = f.x + Math.sin(a) * 0.51,
       z = f.z + Math.cos(a) * 0.51
     if (!clearOfRocks(x, z, 0.295 * f.size)) continue
+    // On a fast ebb the deepest nearby sand can be a dead end. Keep
+    // the exit open for a fish already inside, but avoid swimming in.
+    const hollow = draining && hollowAt(x, z)
+    if (hollow && hollow !== here && hollow.lip > shallows) continue
     const h = bed(x, z)
     const clear = Math.min(0.11, clearance(p, f, x, z))
     const score = 0.21 * Math.cos(side) + clear - 1.56 * Math.max(-0.1, h - shallows + 0.24 * f.size)
