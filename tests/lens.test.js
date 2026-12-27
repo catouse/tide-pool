@@ -148,6 +148,44 @@ for (const [width, height] of [
   })
 }
 
+test('a minnow crossing the spire leaves the probing pincer visible in motion and on direct entry', () => {
+  const p = createPool(27)
+  const shells = createShells({})
+  const mat = new MeshBasicMaterial()
+  const crabs = createCrabs(p, { matte: mat, soft: mat, wet: mat, gloss: mat }, {})
+  advanceSteps(p, 8370)
+  const lenses = [canvas(1280, 720), canvas(390, 844)].map((screen) => new Lens(p, screen, cover))
+  for (const lens of lenses) {
+    lens.select('crab-1')
+    lens.update(0, true)
+  }
+  while (p.tick < 8481) {
+    step(p)
+    for (const lens of lenses) {
+      const tilt = lens.tilt
+      lens.update(STEP)
+      assert.ok(Math.abs(lens.tilt - tilt) < 1.03 * STEP)
+    }
+  }
+  shells.update(p)
+  crabs.update(p, shells.models)
+  const tip = crabs.root.children[0].getObjectByName('major').localToWorld(new Vector3(0.078, -0.005, 0.227))
+  const f = byId(p, 'fish-7')
+  const axis = new Vector3(Math.sin(f.yaw), 0, Math.cos(f.yaw))
+  const tail = new Vector3().copy(f).addScaledVector(axis, -0.16 * f.size)
+  const nose = new Vector3().copy(f).addScaledVector(axis, 0.16 * f.size)
+  for (const lens of lenses) {
+    for (const snap of [false, true]) {
+      if (snap) {
+        lens.select('crab-1')
+        lens.update(0, true)
+      }
+      const { ray } = new Raycaster(tip, lens.camera.position.clone().sub(tip).normalize())
+      assert.ok(ray.distanceSqToSegment(tail, nose) > (0.1 * f.size) ** 2)
+    }
+  }
+})
+
 test('selecting a minnow looks past the larger fish in the foreground', () => {
   const p = advanceSteps(createPool(), 5295)
   const lens = new Lens(p, canvas(1280, 720), cover)

@@ -174,10 +174,11 @@ async function start() {
     const { lens, frame, pool, replay } = player
     const started = measure ? performance.now() : 0
     const dt = player.reset ? 0 : clamp((now - last) / 1000, 0, 0.1)
+    const rate = replay ? player.rate : player.observer.pace(player.rate)
     player.reset = false
     last = now
     if (!player.paused) {
-      player.debt += dt * player.rate
+      player.debt += dt * rate
       while (player.debt >= STEP) {
         if (player.debt < STEP * 2) frame.capture()
         if (replay) replay.next()
@@ -214,7 +215,7 @@ async function start() {
       frame.sample(player.paused ? frame.fraction : player.debt / STEP)
       redraw = true
     }
-    if (!replay && !player.paused) player.observer.update(dt, player.rate)
+    if (!replay && !player.paused) player.observer.update(dt, rate)
     const moving = player.paused && lens.flight ? false : lens.update(dt)
     if (ui.audio.active) ui.audio.update(pool, lens)
     const high = player.paused && !moving

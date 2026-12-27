@@ -791,7 +791,14 @@ export function createPanel(player) {
     status.classList.toggle('success', c?.state === 'settle')
     if (replay && pool.tick === replay.end) symbol(playback, 'replay', '重新播放（空格）')
     else symbol(playback, player.paused ? 'play' : 'pause', player.paused ? '继续播放（空格）' : '暂停（空格）')
-    write(control('speed').querySelector('span'), player.rate + '×')
+    const speed = control('speed')
+    const pace = replay ? player.rate : player.observer.pace(player.rate)
+    const label = pace === player.rate ? '切换速度' : '自然观察暂降至 1×，随后恢复 ' + player.rate + '×，点击切换速度'
+    if (speed.title !== label) {
+      speed.title = label
+      speed.setAttribute('aria-label', label)
+    }
+    write(speed.querySelector('span'), (pace === player.rate ? '' : '↘') + pace + '×')
     symbol(control('audio'), sound ? 'sound' : 'mute', sound ? '关闭水声' : '开启水声')
     symbol(
       control('full'),

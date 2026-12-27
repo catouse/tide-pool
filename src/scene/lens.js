@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Raycaster, Vector3 } from 'three'
+import { Euler, PerspectiveCamera, Ray, Raycaster, Vector3 } from 'three'
 import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
 import { byId, EXCHANGE, groomingStart } from '../sim/pool.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
@@ -11,6 +11,10 @@ const eye = new Vector3()
 const aim = new Vector3()
 const front = new Vector3()
 const ray = new Raycaster()
+const sight = new Ray()
+const shellRotation = new Euler()
+const tail = new Vector3()
+const nose = new Vector3()
 
 export class Lens {
   camera = new PerspectiveCamera(43, 1, 0.035, 54)
@@ -176,6 +180,44 @@ export class Lens {
     return heading
   }
 
+  // The large pincer traces the upper lip. Look ahead about a tail beat
+  // along each minnow's course, including its full length. Choose a clear
+  // sight line just once, so successive fish don't rock the camera.
+  protectLip(s) {
+    if (this.lipTilt) {
+      this.elevation = this.lipTilt
+      return
+    }
+    const chipped = s.chipped || s.nicked
+    sight.origin.set(0.23, chipped ? 0.16 : 0.07, 0.31)
+      .applyEuler(shellRotation.set(s.pitch, s.yaw, s.roll, 'YXZ'))
+      .multiplyScalar(s.size).add(s)
+    const gap = (tilt) => {
+      const r = this.range * Math.cos(tilt)
+      sight.direction.set(Math.sin(this.heading) * r, Math.sin(tilt) * this.range, Math.cos(this.heading) * r)
+        .add(this.target).sub(sight.origin).normalize()
+      let clear = 1
+      for (const f of this.pool.fish) {
+        if (f.y < sight.origin.y - 0.1 * f.size || distance(f, sight.origin) > this.range) continue
+        front.set(Math.sin(f.yaw), 0, Math.cos(f.yaw))
+        tail.copy(f).addScaledVector(front, -0.17 * f.size)
+        nose.copy(f).addScaledVector(front, 0.18 * f.size + 0.14)
+        // A fish about to swim across the spire rises to clear it.
+        const top = s.y + 0.45 * s.size + 0.084 * f.size
+        if (top + 0.086 * f.size < this.pool.level && distance(nose, s) < 0.44 * s.size + 0.16 * f.size)
+          nose.y = tail.y = Math.max(top, f.y)
+        clear = Math.min(clear, sight.distanceSqToSegment(tail, nose) / (f.size * f.size))
+      }
+      return clear
+    }
+    const blocked = gap(this.elevation)
+    if (blocked >= 0.13 ** 2) return
+    // Looking lower can expose the lip to a foreground rock. Rise on
+    // the same side of the action and let the normal orbit damping apply.
+    const above = this.elevation + 0.5
+    if (gap(above) > Math.max(blocked, 0.105 ** 2)) this.elevation = this.lipTilt = above
+  }
+
   compose() {
     const c = byId(this.pool, this.follow)
     if (!c && this.follow?.startsWith('kelp-')) {
@@ -239,6 +281,7 @@ export class Lens {
         const pair = reversed ? left.id : right.id
         if (pair !== this.exchange) {
           this.exchange = pair
+          this.lipTilt = 0
           if (!this.manual) {
             const dir = old || c.state === 'exchange' ? c.startYaw : bearing(c, target)
             this.heading = this.clearAngle(reversed ? dir + Math.PI : dir, c, target ?? old)
@@ -329,6 +372,9 @@ export class Lens {
       framing = mix(framing, Math.max(fit, framing), smooth(0, 0.28, lift))
     }
     this.range = Math.min(this.wide * 1.12, this.factor * framing)
+    if (!this.manual && target && !context && !c.returning && !target.falling) {
+      if (c.state === 'inspect' || c.state === 'dig' || c.state === 'exchange') this.protectLip(target)
+    }
   }
 
   snapshot() {

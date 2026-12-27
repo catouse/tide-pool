@@ -151,6 +151,41 @@ test('tenfold time does not accelerate camera travel or carry it underground', (
   }
 })
 
+test('fast observation slows before contact and holds the same shot through competing inspections', () => {
+  for (const [seed, width, height, hz] of [[27, 1280, 720, 60], [3, 390, 844, 120]]) {
+    const p = createPool(seed)
+    const lens = new Lens(p, { getBoundingClientRect: () => ({ width, height }) })
+    const watch = new Observer(lens)
+    assert.equal(watch.pace(10), 10)
+    watch.start()
+    const seen = new Set()
+    let debt = 0, fast = false, approaching = false
+    while (p.tick < 10500) {
+      const rate = watch.pace(10)
+      if (rate === 10 && seen.size) fast = true
+      if (rate === 1 && !seen.size && p.crabs[0].state === 'approach') approaching = true
+      debt += 60 * rate / hz
+      advanceSteps(p, Math.floor(debt))
+      debt %= 1
+      watch.update(1 / hz, rate)
+      lens.update(1 / hz)
+      for (const c of p.crabs) {
+        if (c.state !== 'exchange') continue
+        assert.equal(rate, 1)
+        assert.equal(lens.follow, c.id)
+        assert.equal(lens.flight, null)
+        seen.add(c.id)
+      }
+    }
+    assert.ok(approaching && fast)
+    assert.equal(seen.size, 3)
+    p.crabs[0].state = 'inspect'
+    assert.equal(watch.pace(5), 1)
+    lens.orbit(0.1, 0)
+    assert.equal(watch.pace(5), 5)
+  }
+})
+
 test('stopping during a glide hands off the exact view and cannot steal it back', () => {
   const { frame, lens, watch } = setup()
   for (let i = 0; i < 138; i++) frame()

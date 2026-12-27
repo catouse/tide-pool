@@ -7,6 +7,11 @@ import { crowns, mussels, stars, starPose } from '../sim/reef-life.js'
 
 const flow = {}
 
+function reaching(p, c) {
+  const shell = c?.state === 'approach' && byId(p, c.target)
+  return shell && distance(c, shell) < 1.5 * c.size
+}
+
 // Project a sinking strip towards the tilted crown. This is a camera cue
 // only. A fish can still get there first or a gust can carry it past.
 function incoming(p, a, f) {
@@ -50,6 +55,23 @@ export class Observer {
     this.enabled = false
     this.lens.scenic = false
     if (this.lens.flight) this.lens.take()
+  }
+
+  // Only the observer borrows time. Preserve the requested speed so a
+  // manual camera takeover immediately gives the viewer their clock back.
+  pace(rate) {
+    if (rate <= 1 || !this.enabled || this.lens.manual) return rate
+    const p = this.lens.pool
+    for (const c of p.crabs) {
+      if (
+        reaching(p, c) ||
+        ['inspect', 'dig', 'exchange', 'trial'].includes(c.state) ||
+        c.returning ||
+        ((c.state === 'settle' || c.state === 'decline') && c.elapsed < 1.2)
+      )
+        return 1
+    }
+    return rate
   }
 
   update(dt, rate = 1) {
@@ -143,6 +165,7 @@ export class Observer {
     const locked =
       subject &&
       (['dig', 'inspect', 'exchange', 'trial', 'feed'].includes(subject.state) ||
+        (reaching(p, subject) && choice?.state !== 'exchange') ||
         subject.returning ||
         (subject.state === 'decline' && subject.elapsed < 1.55) ||
         (subject.state === 'settle' && subject.elapsed < 1.6) ||
