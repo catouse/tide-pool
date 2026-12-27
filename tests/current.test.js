@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPool, act, advanceSteps, byId, step } from '../src/sim/pool.js'
-import { currentAt, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
+import { currentAt, surfaceCurrent, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
 import { distance } from '../src/sim/math.js'
 import { basins, bed, clearOfRocks, surface, waterAt } from '../src/sim/habitat.js'
 import { MAX_PLUMES } from '../src/sim/silt.js'
@@ -71,6 +71,56 @@ test('a chosen shell drifts until contact, then a directed wash cannot pull it t
   act(p, { type: 'stroke', x: s.x, z: s.z, dx: -0.48, dz: 0.1 })
   advanceSteps(p, 60)
   assert.equal(distance(s, held), 0)
+})
+
+test('the same breaker loads an upstream mouth, tips the flank and leaves a dry shell at rest', () => {
+  const { random, ...before } = advanceSteps(createPool(27), 6670)
+  for (const turn of [0, Math.PI, Math.PI / 2]) {
+    const p = { ...structuredClone(before), random: random.copy() }
+    const s = byId(p, 'shell-2'), dry = byId(p, 'shell-6')
+    s.yaw += turn
+    act(p, { type: 'wave' })
+    let fill = 0, roll = 0, brace = 0, split = false
+    for (let i = 0; i < 440; i++) {
+      const previous = s.roll
+      step(p)
+      assert.ok(Math.abs(s.roll - previous) < 0.094)
+      fill = Math.max(fill, s.rock?.fill ?? 0)
+      roll = Math.max(roll, Math.abs(s.roll))
+      brace = Math.max(brace, p.crabs[0].brace)
+      assert.equal(dry.roll, 0)
+      assert.equal(dry.pitch, -0.15)
+      assert.ok(p.eddies.length <= p.shells.length)
+      split ||= p.eddies.some((e) => e.id === s.id && e.force > 0.75)
+    }
+    if (turn === 0) assert.ok(fill < 0.05 && roll > 0.12)
+    if (turn === Math.PI) assert.ok(fill > 0.8)
+    if (turn === Math.PI / 2) assert.ok(roll > 0.29)
+    assert.ok(split && brace > 0.7 && s.burial > 0.02)
+    assert.equal(s.pitch, -0.15)
+    assert.equal(s.roll, 0)
+    assert.equal(p.crabs[0].brace, 0)
+    assert.equal(p.eddies.length, 0)
+  }
+})
+
+test('a surface wake splits around the whorl and rejoins in the lee without driving the bed', () => {
+  const p = createPool()
+  const e = { id: 'shell-1', x: 0, z: 0, r: 0.23, u: 0, v: 1, force: 0.9, time: p.time }
+  p.eddies.push(e)
+  for (const side of [-1, 1]) {
+    const x = 0.19 * side
+    assert.ok(surfaceCurrent(p, x, -0.17).x * side > 0.36)
+    assert.ok(surfaceCurrent(p, x, 0.38).x * side < -0.22)
+    assert.equal(currentAt(p, x, -0.17, {}, true).x, 0)
+  }
+  assert.ok(surfaceCurrent(p, 0, 0.38).z < -0.51)
+  const bytes = new Uint8Array(WIDTH * HEIGHT * 4)
+  writeCurrent(p, bytes)
+  const i = 4 * ((HEIGHT / 2 - 1) * WIDTH + WIDTH / 2)
+  assert.ok(Math.abs((bytes[i] - 128) / 76 - surfaceCurrent(p, 0.1, -0.1).x) < 0.01)
+  advanceSteps(p, 90)
+  assert.equal(p.eddies.length, 0)
 })
 
 test('minor drift error does not feed back into the school through a moving obstacle', () => {

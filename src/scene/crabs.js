@@ -420,7 +420,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     const exposed = c.state === 'exchange' ? Math.sin(Math.PI * smooth(0.1, 0.88, c.elapsed / EXCHANGE)) : 0
     const pulse = time * [2.73, 3.23, 3.75][index] + index
     const bob = 0.012 * c.speed * Math.sin(c.gait * 2) + 0.0035 * Math.sin(pulse)
-    const y = 0.211 + bob - tucked * 0.026 + exposed * 0.032 - 0.058 * c.strain
+    const y = 0.211 + bob - tucked * 0.026 + exposed * 0.032 - 0.058 * c.strain - 0.054 * c.brace
     const nose = -0.015 - 0.148 * tucked + 0.036 * inspect - 0.04 * flinch
     root.position.set(c.x, c.y, c.z)
     root.rotation.y = c.yaw
@@ -435,7 +435,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     face.rotation.set(
       0.24 * inspect + 0.22 * tucked - 0.24 * probe,
       0.058 * Math.sin(pulse) - probe * 0.21 + weigh * 0.25 + (part === 'rim' ? 0.26 * clean : 0),
-      0.046 * Math.sin(c.gait) * c.speed - Math.sign(c.trialSide || 1) * c.strain * 0.14,
+      0.046 * Math.sin(c.gait) * c.speed - Math.sign(c.trialSide || 1) * c.strain * 0.14 + 0.15 * c.lean,
     )
     if (part) face.updateMatrix()
     tail.position.set(0, y, nose)
@@ -533,10 +533,13 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         dx = (f.x - c.x) / c.size,
         dz = (f.z - c.z) / c.size
       foot.set(dx * cs - dz * sn, (f.y - c.y - f.sink) / c.size + 0.007, dx * sn + dz * cs)
-      foot.x = mix(foot.x, 0.131 * s, tucked)
-      foot.z = mix(foot.z, 0.016, tucked)
-      foot.y = mix(foot.y, 0.167, tucked)
-      const reach = 1 - tucked * 0.58
+      // Keep the feet planted as pressure on the back drives the body
+      // down between the knees. Only a retreat draws them under the lip.
+      const fold = Math.max(0, tucked - 0.32 * c.brace)
+      foot.x = mix(foot.x, 0.131 * s, fold)
+      foot.z = mix(foot.z, 0.016, fold)
+      foot.y = mix(foot.y, 0.167, fold)
+      const reach = 1 - fold * 0.58 + 0.13 * c.brace
       p.set(s * 0.104, y - 0.037, (front ? 0.053 : -0.019) + nose)
       q.set(s * 0.258 * reach, y + 0.081 - tucked * 0.034, (front ? 0.145 : 0.052) * reach + nose)
       const bend = front ? foot.z * 0.74 : Math.max(0.024, foot.z * 0.58 + 0.089)

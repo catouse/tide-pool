@@ -2,7 +2,7 @@ import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU 
 import { basins, bed, clearOfRocks, surface, waterAt, RIPPLE_SPEED } from './habitat.js'
 import { reefSubject } from './reef-life.js'
 import { ledges, runoff } from './runoff.js'
-import { offerings, assess, cost, load, unwieldy, weather, advantage, inspection } from './choice.js'
+import { offerings, assess, cost, load, leverage, unwieldy, weather, advantage, inspection } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { swashAt } from './swash.js'
 import { scour, settle } from './silt.js'
@@ -126,6 +126,8 @@ export function createPool(seed = 27) {
       gait: 0,
       speed: 0,
       strain: 0,
+      brace: 0,
+      lean: 0,
       vigilance: 0,
       alarm: null,
       groom: null,
@@ -194,7 +196,10 @@ function release(p, c) {
   const shell = byId(p, c.target)
   if (shell?.claimed === c.id) {
     shell.claimed = null
-    shell.pitch = -0.15
+    if (!shell.rock) {
+      shell.pitch = -0.15
+      shell.roll = 0
+    }
     if (!shell.owner) shell.y = bed(shell.x, shell.z) + shellLift(shell.size) - shell.burial * shell.size
   }
   c.target = null
@@ -541,7 +546,36 @@ function scrape(p, s, dx, dz) {
   const { x, z, size } = s
   if (p.tracks.length >= MAX_TRACKS) p.tracks.shift()
   p.tracks.push({ x, z, y: bed(x, z), size, yaw: Math.atan2(dx, dz), life: 1, time: p.time, drag: true })
-  scour(p, x, z, 0.48 * size)
+  scour(p, x, z, 0.48 * size, Math.atan2(dx, dz))
+}
+
+// A flood striking the aperture fills it before the rest of the shell
+// submerges. The extra weight pulls the lip down and damps the next roll.
+// A blocked shell can tip under pressure but only travel excites the bumps.
+function rockShell(s, flow, depth, travel) {
+  const speed = flow ? Math.hypot(flow.x, flow.z) : 0
+  const push = smooth(0.13, 0.86, speed) * smooth(0.01, 0.23, depth) * (1 - smooth(0.84, 1.8, depth))
+  if (!push && !s.rock) return
+  const r = (s.rock ??= { pitch: 0, roll: 0, fill: 0, run: 0 })
+  const sn = Math.sin(s.yaw), cs = Math.cos(s.yaw)
+  const along = speed ? (flow.x * sn + flow.z * cs) / speed : 0
+  const side = speed ? (flow.x * cs - flow.z * sn) / speed : 0
+  const intake = push * smooth(-0.2, 0.78, -along) * smooth(0.05, 0.34, depth + s.burial)
+  r.fill += (intake - r.fill) * (intake > r.fill ? 0.16 : 0.046)
+  r.run += travel / s.size
+  const force = Math.min(1.24, leverage(s) * push) * (1 - 3.4 * s.burial) / (1 + 0.85 * r.fill)
+  const bump = Math.min(1, travel / (STEP * s.size)) * Math.sin(26 * r.run + 7 * s.x)
+  const pitch = -0.15 + 0.21 * r.fill + force * (0.16 * along + 0.09 * bump)
+  const roll = force * (0.33 * side + 0.16 * Math.max(0, along) + 0.08 * bump)
+  r.pitch += STEP * (178 * (pitch - s.pitch) - 15 * r.pitch)
+  r.roll += STEP * (155 * (roll - s.roll) - 12 * r.roll)
+  s.pitch += STEP * r.pitch
+  s.roll += STEP * r.roll
+  if (!push && r.fill + Math.abs(s.pitch + 0.15) + Math.abs(s.roll) + Math.abs(r.pitch) + Math.abs(r.roll) < 0.001) {
+    s.rock = null
+    s.pitch = -0.15
+    s.roll = 0
+  }
 }
 
 const drift = {}
@@ -701,6 +735,7 @@ function looseShells(p) {
     }
     if (depth > 0.01 && depth < 1.8) {
       currentAt(p, s.x, s.z, drift, true)
+      const x = s.x, z = s.z
       const motion = Math.hypot(drift.x, drift.z)
       // The exposed toe of a heavy shell catches in sand. A flooded shell
       // on the deep bed only moves under a passing breaker or a hand sweep.
@@ -708,7 +743,8 @@ function looseShells(p) {
       const pulse = smooth(0.14, 0.74, motion) * smooth(0.01, 0.26, depth)
       const drag = (STEP * (wash * 0.19 + pulse * 0.36) * (1 - 2.7 * s.burial)) / Math.max(0.5, s.size)
       if (drag) roll(p, s, drift.x * drag, drift.z * drag)
-    }
+      rockShell(s, drift, depth, Math.hypot(s.x - x, s.z - z))
+    } else if (s.rock) rockShell(s, null, depth, 0)
     for (const c of p.crabs) {
       if (s.claimed || !c.detour || c.state !== 'walk') continue
       const d = distance(s, c),
@@ -777,7 +813,8 @@ function carry(c, s) {
     0.014 * Math.sin(c.gait * 2) * c.speed
   s.yaw = c.yaw
   s.pitch = 0.24 * (1 - c.tuck) + 0.034 * c.speed * Math.sin(c.gait)
-  s.roll = c.strain * 0.19 * Math.sign(c.trialSide || 1)
+  s.roll = c.strain * 0.19 * Math.sign(c.trialSide || 1) + 0.11 * c.lean
+  s.pitch -= 0.07 * c.brace
   if (c.state === 'trial') {
     s.pitch += 0.1 * Math.sin(c.gait) * c.speed - 0.16 * c.strain
     s.y = Math.max(bed(s.x, s.z) + shellLift(s.size), s.y - c.strain * 0.066 * c.size)
@@ -1134,6 +1171,7 @@ function beginApproach(p, c, s) {
 }
 
 function touchShell(p, c, shell, target) {
+  target.rock = null
   if (target.burial > 0.012) {
     c.digDepth = target.burial
     setState(c, 'dig', 1.15 + target.burial * 4)
@@ -1146,9 +1184,16 @@ function inspectShell(p, c, shell, target) {
   log(p, 'contact', c, target)
 }
 
+function steadyShell(s, elapsed) {
+  const ease = 0.83 * (1 - smooth(0.08, 0.27, elapsed))
+  s.pitch = mix(-0.15, s.pitch, ease)
+  s.roll *= ease
+}
+
 // Rake sand back from the near side of the lip. The second stroke reaches
 // across the first furrow. A startle leaves the half-cleared shell in place.
 function dig(p, c, s) {
+  steadyShell(s, c.elapsed)
   const t = clamp(c.elapsed / c.wait) * 2
   const pass = t >= 1 ? 1 : 0
   const phase = t - pass
@@ -1386,7 +1431,8 @@ function updateCrab(p, c) {
         bed(target.x, target.z) +
         shellLift(target.size) - target.burial * target.size +
         (0.067 * c.size * lift) / Math.max(1, load(c, target))
-      target.pitch = -0.15 + 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU) + 0.11 * hesitate
+      steadyShell(target, c.elapsed)
+      target.pitch += 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU) + 0.11 * hesitate
       if (progress >= 1) {
         const reason = c.returning ? null : assess(c, shell, target)
         // A familiar, intact shell is worth trying again under water.
@@ -1440,6 +1486,11 @@ function updateCrab(p, c) {
   const flow = p.breaker || p.strokes.length ? currentAt(p, c.x, c.z, drift) : null
   if (c.state !== 'trial') c.strain = Math.max(0, c.strain - 5 * STEP)
   const brace = flow && !c.target ? flow.crest * 0.32 : 0
+  const push = brace && !c.meal && c.state !== 'hide' ? smooth(0.14, 0.84, Math.hypot(flow.x, flow.z)) * flow.crest : 0
+  const side = push ? clamp(flow.x * Math.cos(c.yaw) - flow.z * Math.sin(c.yaw), -1, 1) : 0
+  c.brace += (push - c.brace) * (push > c.brace ? 0.23 : 0.089)
+  c.lean += (push * side - c.lean) * 0.15
+  if (c.brace < 0.0001) c.brace = c.lean = 0
   const settle = c.state === 'settle' ? 0.34 * Math.sin(Math.PI * smooth(0, 1.72, c.elapsed)) : 0
   const hidden = c.state === 'hide' ? 1 - smooth(c.wait - 0.85, c.wait - 0.09, c.elapsed) : Math.max(brace, settle)
   c.tuck += (hidden - c.tuck) * 0.25
@@ -1519,7 +1570,7 @@ function sift(p, c) {
 function rake(p, c, x, y, z) {
   if (p.tracks.length >= MAX_TRACKS) p.tracks.shift()
   p.tracks.push({ x, y, z, yaw: c.yaw + 0.61, size: c.size * 0.72, time: p.time, life: 1, sift: true })
-  scour(p, x, z, 0.43 * c.size)
+  scour(p, x, z, 0.43 * c.size, c.yaw)
 }
 
 // Keep a swinging leg on the near side of either lip while the body
@@ -1579,7 +1630,8 @@ function feet(pool, c, travelled, shell, target) {
     if (!f.phase) {
       const soft = f.y <= bed(f.x, f.z) + 0.002
       const pressure = soft
-        ? (clamp(load(c, shell), 0.74, 1.85) + (c.trialSide * side > 0 ? c.strain : 0)) * c.size * 0.012
+        ? (clamp(load(c, shell), 0.74, 1.85) + (c.trialSide * side > 0 ? c.strain : 0) +
+          c.brace + 0.52 * side * c.lean) * c.size * 0.012
         : 0
       f.sink += 0.29 * (pressure - f.sink)
       continue

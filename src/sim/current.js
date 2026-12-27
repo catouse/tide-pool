@@ -29,7 +29,7 @@ traceShore(cells, travel, normalZ)
 export function makeCurrent(seed) {
   return {
     strokes: [], breaker: null, swash: null, nextBreak: 28 + (seed % 19), waves: 0,
-    beach: new Uint8Array(cells.length), castUp: [],
+    beach: new Uint8Array(cells.length), castUp: [], eddies: [],
   }
 }
 
@@ -48,6 +48,7 @@ export function updateCurrent(p) {
   // makes every later wave break at the same depth on the next flood.
   if (!p.breaker && p.time >= p.nextBreak && p.level > 0.4 && (p.trend > 0 || p.level > 1.4)) breakWave(p)
   updateSwash(p, cells)
+  if (p.breaker || p.eddies.length) shellWakes(p)
   if (p.tick % 6 === 0) drainShore(p, cells, waterAt)
   while (p.strokes.length && p.time - p.strokes[0].time > 1.65) p.strokes.shift()
 }
@@ -114,12 +115,73 @@ export function currentAt(p, x, z, out = {}, bottom = false) {
   return sample(p, cells[i + j * WIDTH], x, z, out, bottom)
 }
 
+const incoming = {}
+
+// Only a shell breaking the sheet splits it. The weaker return flow
+// drains through the gap left by the crest instead of flipping the wake.
+function shellWakes(p) {
+  for (let i = p.eddies.length - 1; i >= 0; i--) {
+    const e = p.eddies[i]
+    e.force *= 0.954
+    if (e.force < 0.024 || !p.shells.some((s) => s.id === e.id)) p.eddies.splice(i, 1)
+  }
+  if (!p.breaker) return
+  for (const s of p.shells) {
+    if (s.falling || s.dive) continue
+    const depth = (waterAt(p, s.x, s.z) - bed(s.x, s.z)) / s.size
+    if (depth < 0.024 || depth > 0.94) continue
+    const v = currentAt(p, s.x, s.z, incoming, true)
+    const speed = Math.hypot(v.x, v.z)
+    const force = v.crest * smooth(0.024, 0.23, depth) * (1 - smooth(0.48, 0.94, depth)) * Math.min(1, speed)
+    if (force < 0.024) continue
+    let e = p.eddies.find((a) => a.id === s.id)
+    if (!e) {
+      e = { id: s.id, force: 0, r: 0.42 * s.size }
+      p.eddies.push(e)
+    }
+    if (force < e.force) continue
+    e.x = s.x
+    e.z = s.z
+    e.u = v.x / speed
+    e.v = v.z / speed
+    e.force = force
+    e.time = p.time
+  }
+}
+
+// Resolve the thin surface sheet separately from the bulk current that
+// pushes the shell. Split the head, then curl both streams back into its lee.
+function deflect(p, x, z, v) {
+  for (const e of p.eddies) {
+    const dx = (x - e.x) / e.r, dz = (z - e.z) / e.r
+    if (dx * dx + dz * dz > 11) continue
+    const along = dx * e.u + dz * e.v, side = dx * e.v - dz * e.u
+    const flank = Math.abs(side)
+    const wet = smooth(0, 0.045, waterAt(p, x, z) - surface(x, z))
+    const push = e.force * wet * (1 - smooth(0.92, 1.97, flank))
+    const bow = 1 - smooth(0, 1.32, Math.abs(along + 0.66))
+    const lee = 1 - smooth(0, 1.51, Math.abs(along - 1.54))
+    const across = push * side * (0.85 * bow - 0.54 * lee)
+    const centre = 1 - smooth(0.14, 1.22, flank)
+    const forward = push * ((0.37 - 1.29 * centre) * lee + (0.23 - 0.9 * centre) * bow)
+    v.x = clamp(v.x + e.u * forward + e.v * across, -1.65, 1.65)
+    v.z = clamp(v.z + e.v * forward - e.u * across, -1.65, 1.65)
+    v.crest = clamp(v.crest + push * (0.34 * (1 - centre) * (bow + lee) - 0.85 * centre * lee))
+  }
+  return v
+}
+
+export function surfaceCurrent(p, x, z, out = {}) {
+  return deflect(p, x, z, currentAt(p, x, z, out))
+}
+
 // Pack the same velocities for the surface, soft corals and kelp.
 export function writeCurrent(p, bytes) {
   const v = {}
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i]
     sample(p, c, c.x, c.z, v)
+    if (p.eddies.length) deflect(p, c.x, c.z, v)
     bytes[i * 4] = Math.round(128 + 76 * v.x)
     bytes[i * 4 + 1] = Math.round(128 + 76 * v.z)
     bytes[i * 4 + 2] = Math.round(255 * v.crest)

@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Points, ShaderMaterial } from 'three'
 import { MAX_PLUMES } from '../sim/silt.js'
+import { MAX_TRACKS } from '../sim/pool.js'
 import { WAKE_SAMPLES } from '../sim/shoal.js'
 import { WAVE_SPEED, waveFront } from '../sim/current.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
@@ -16,7 +17,7 @@ export function suspendedSand(shared) {
       z = (rng() - 0.5) * 5.8
     return { x, z, y: bed(x, z), phase: rng() * 6.28, size: 0.004 + rng() * 0.009 }
   })
-  const total = flecks.length * 2 + MAX_PLUMES * (31 + 4) + 6 * 16 + 8 * WAKE_SAMPLES
+  const total = flecks.length * 2 + MAX_PLUMES * (31 + 4) + 6 * 16 + 8 * WAKE_SAMPLES + MAX_TRACKS * 12
   const geo = new BufferGeometry()
   const pos = new BufferAttribute(new Float32Array(total * 3), 3)
   const style = new BufferAttribute(new Float32Array(total * 3), 3)
@@ -89,6 +90,20 @@ export function suspendedSand(shared) {
         }
       }
     }
+    // A claw on exposed sand throws grains, but no suspended cloud.
+    for (const mark of p.tracks) {
+      const age = p.time - mark.time
+      if (!mark.sift || age < 0 || age > 0.38 || waterAt(p, mark.x, mark.z) > mark.y + 0.025) continue
+      for (let i = 0; i < 12; i++) {
+        const a = mark.yaw + (i % 2 ? 1 : -1) * (1.74 + 0.6 * Math.sin(3.3 * i))
+        const d = age * (0.48 + 0.29 * Math.cos(i * 2.4))
+        const x = mark.x + d * Math.sin(a), z = mark.z + d * Math.cos(a)
+        const y = mark.y + age * (0.64 + 0.23 * Math.sin(i * 7.1) - age * 2.4)
+        if (y < bed(x, z)) continue
+        pos.setXYZ(n, x, y, z)
+        style.setXYZ(n++, 0.017, 0.83 * (1 - smooth(0.21, 0.38, age)), 0.33)
+      }
+    }
     for (const puff of p.silt) {
       const t = p.time - puff.born
       if (t < 0) continue
@@ -97,10 +112,12 @@ export function suspendedSand(shared) {
       const r = (0.061 + 0.44 * Math.sqrt(age)) * w
       const level = waterAt(p, puff.x, puff.z)
       for (let j = 0; j < 31; j++) {
-        const a = j * 2.399 + puff.born * 13
         const fine = j < 6
-        const d = r * (0.44 + 0.52 * Math.sin(j * 31.1))
-        const y = puff.y + (fine ? 0.004 : (0.24 + 0.13 * Math.cos(j)) * t * (1 - 1.76 * t) * w)
+        const spray = !fine && puff.across != null
+        const spin = j * 2.399 + puff.born * 13
+        const a = spray ? puff.across + (j % 2 ? 1 : -1) * (1.7 + 0.51 * Math.sin(spin)) : spin
+        const d = spray ? (0.044 + 0.55 * t) * (0.71 + 0.29 * Math.cos(spin)) : r * (0.44 + 0.52 * Math.sin(j * 31.1))
+        const y = puff.y + (fine ? 0.004 : (spray ? 0.57 : 0.24) * (1 + 0.45 * Math.cos(j)) * t * (1 - 1.76 * t) * w)
         if (y > level || (!fine && t > 0.6)) continue
         const opacity = fine ? 0.18 * (1 - age) ** 2 : 0.81 * (1 - smooth(0.19, 0.6, t))
         pos.setXYZ(n, puff.x + Math.sin(a) * d, y, puff.z + Math.cos(a) * d)

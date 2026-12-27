@@ -23,6 +23,7 @@ const weight = [1, 1.03, 0.96, 1.23, 0.82]
 // than a tall one. A thin shell can still be easy to sweep sideways.
 const profile = [0.95, 1.28, 0.75, 1.54, 1.03]
 export const load = (c, s) => weight[s.kind] * (s.size / c.size) ** 3
+export const leverage = (s) => profile[s.kind] / (weight[s.kind] * s.size)
 
 export const unwieldy = (c, s) => load(c, s) * balance[c.profile].load > 1.3
 
@@ -36,7 +37,7 @@ export function weather(c, s, depth, speed, distance, dt) {
 }
 
 function exposure(c, s) {
-  const drag = (profile[s.kind] * (s.size / c.size) ** 2) / load(c, s)
+  const drag = leverage(s) * c.size
   const surf = smooth(0.42, 1, c.surge ?? 0) * drag * 0.19
   const sand = smooth(0.35, 0.97, c.haul ?? 0) * load(c, s) * 0.25
   return surf + sand + 0.18 * smooth(0.27, 1, s.wear ?? 0)

@@ -75,7 +75,7 @@ async function start() {
   const shore = createShore(mat)
   ocean.scene.add(animals.root, shore, reef.root, shells.root, crabs.root)
   ocean.scene.onBeforeRender = coastVisibility(shore, reef.root)
-  const grounding = contacts(view, ocean.shared)
+  const grounding = contacts(view, ocean.shared, mat.sand)
   ocean.scene.add(grounding.mesh)
 
   const player = {

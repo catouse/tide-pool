@@ -321,6 +321,13 @@ const sand = /* glsl */ `
     base *= 1. - .12*recent*shore*(1.-trickle);
     base *= 1. + wet*shore*.39*(furrows-.5)*smoothstep(.27,.83,mixin+.15);
     base *= mix(vec3(1.05,1.015,.94),vec3(.72,.73,.72),wet*shore);
+    // Grains pushed out of a furrow retain a darker foot and a rough,
+    // pale crest. The green vertex channel is zero on the bank only.
+    if (C.g < .5) {
+      float crest = sin(UV.x * 3.14159) * sin(UV.y * 3.14159);
+      base *= .86 + crest * (.27 + .29 * texture2D(grain,p*1.94).a);
+      film *= 1. - .82 * crest;
+    }
     n = normalize(mix(n,vec3(0.,1.,0.),film*.56));
     vec3 light = shade(base * base, n, mix(48.,137.,film), .025 + wet*shore*.09 + .44*film, .48+.52*C.r);
     vec3 reflection = reflect(normalize(P-cameraPosition),n);

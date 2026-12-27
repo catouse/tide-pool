@@ -1,16 +1,56 @@
 import { BufferAttribute, BufferGeometry, FrontSide, Mesh, ShaderMaterial, SphereGeometry, Vector3 } from 'three'
-import { Instances } from './geometry.js'
+import { Instances, Patch } from './geometry.js'
 import { material } from './materials.js'
-import { bed, waterAt } from '../sim/habitat.js'
+import { bed, surface, waterAt } from '../sim/habitat.js'
 import { ledges } from '../sim/runoff.js'
 import { MAX_SHELLS, MAX_TRACKS } from '../sim/pool.js'
 import { clamp, smooth } from '../sim/math.js'
 import { beadOnShell } from './shells.js'
 import { suspendedSand } from './silt.js'
 
+// One batch of short banks, curved around each partly buried aperture.
+// Their toes sink just below the actual bed, even on a sloping beach.
+function sandBanks(sand) {
+  const patch = new Patch()
+  const columns = 21, rows = 6
+  for (let i = 0; i < MAX_SHELLS; i++)
+    patch.grid(columns, rows, (u, v) => patch.add(u, 0, v, 0xff00ff, u, v))
+  const mesh = patch.mesh(sand)
+  mesh.frustumCulled = false
+  mesh.layers.set(1)
+  const { geometry } = mesh
+  const positions = geometry.attributes.position
+  function update(p) {
+    let count = 0, n = 0
+    for (const s of p.shells) {
+      if (s.owner || s.falling || s.burial < 0.004) continue
+      count++
+      for (let j = 0; j <= rows; j++) {
+        const v = j / rows
+        for (let i = 0; i <= columns; i++) {
+          const u = i / columns
+          const angle = s.yaw + (u - 0.5) * 4.71
+          const irregular = Math.sin(19 * u + s.x * 7) + 0.48 * Math.sin(39 * u - s.z * 9)
+          const r = (0.18 + 0.38 * v + 0.026 * irregular) * s.size
+          const x = s.x + r * Math.sin(angle), z = s.z + r * Math.cos(angle)
+          const ridge = Math.sin(Math.PI * u) * Math.sin(Math.PI * v) ** 2
+          const h = ridge * s.size * Math.min(0.14, 1.66 * s.burial) * (1 + 0.19 * irregular)
+          positions.setXYZ(n++, x, bed(x, z) + h - 0.006, z)
+        }
+      }
+    }
+    mesh.visible = count > 0
+    if (!count) return
+    positions.needsUpdate = true
+    geometry.setDrawRange(0, count * columns * rows * 6)
+    geometry.computeVertexNormals()
+  }
+  return { mesh, update }
+}
+
 // Soft ambient contact under a shell complements its sharper sun shadow.
 // Drape the footprint over the same sloping sand as the walkers.
-export function contacts(pool, shared) {
+export function contacts(pool, shared, sand) {
   const side = 10,
     verts = (side + 1) ** 2
   const count = MAX_SHELLS + pool.crabs.length * 5 + MAX_TRACKS
@@ -79,10 +119,12 @@ export function contacts(pool, shared) {
   drop.transparent = true
   drop.depthWrite = false
   const bead = new Vector3()
-  const drops = new Instances(new SphereGeometry(1, 9, 6), drop, 6 * 14 + ledges.length * 3 + MAX_SHELLS * 6)
+  const bubbles = 22
+  const drops = new Instances(new SphereGeometry(1, 9, 6), drop, 6 * 14 + ledges.length * 3 + MAX_SHELLS * (6 + bubbles))
   drops.layers.set(1)
   const silt = suspendedSand(shared)
-  mesh.add(drops, silt.mesh)
+  const banks = sandBanks(sand)
+  mesh.add(drops, silt.mesh, banks.mesh)
   let index = 0
   function draw(x, z, r, strength) {
     for (const q of kernel) {
@@ -104,8 +146,9 @@ export function contacts(pool, shared) {
     for (const q of kernel) {
       const u = (q.x * cs * w + q.z * sn * h) * size
       const v = (q.z * cs * h - q.x * sn * w) * size
-      positions.setXYZ(index, x + u, y + 0.006 + u * dx + v * dz, z + v)
-      opacity.setX(index++, q.mark * strength)
+      const berm = mark.drag ? Math.max(0, 1 - 5 * Math.abs(Math.abs(q.x) - 0.71)) * (1 - q.z ** 2) : 0
+      positions.setXYZ(index, x + u, y + 0.006 + u * dx + v * dz + 0.012 * berm * life * size, z + v)
+      opacity.setX(index++, (q.mark - 0.49 * berm) * strength)
     }
   }
   function drainShell(p, s, mesh) {
@@ -125,10 +168,28 @@ export function contacts(pool, shared) {
   }
   function update(p, shells) {
     silt.update(p)
+    banks.update(p)
     // Each impact throws a few droplets. Derive their flight from the
     // simulation clock so they also freeze and reverse when scrubbing.
     drops.count = 0
     if (shells) for (const s of p.shells) drainShell(p, s, shells.get(s.id))
+    // The two streams round the shoulder, then curl inwards. Time and
+    // strength belong to the wave, so rewinding restores the same beads.
+    for (const e of p.eddies) {
+      for (let i = 0; i < bubbles; i++) {
+        const t = (p.time * 0.88 + 0.618 * i + 0.34 * (p.time - e.time)) % 1
+        const side = i % 2 ? 1 : -1
+        const turn = smooth(0.49, 1, t) * Math.PI
+        const across = side * (0.53 + 0.54 * Math.cos(turn) + 0.17 * Math.sin(i * 3.9))
+        const along = -0.81 + 2.11 * smooth(0, 0.74, t) + 0.54 * Math.sin(turn)
+        const x = e.x + e.r * (along * e.u + across * e.v)
+        const z = e.z + e.r * (along * e.v - across * e.u)
+        const level = waterAt(p, x, z)
+        if (level < surface(x, z) + 0.018) continue
+        const r = (0.011 + 0.016 * Math.sin(17 * i) ** 2) * Math.sqrt(e.force) * Math.sin(Math.PI * t) ** 0.5
+        drops.place(x, level - 0.34 * r, z, r, 0.78 * r, r, 0, 0xffffff)
+      }
+    }
     for (let i = 0; i < ledges.length; i++) {
       const a = ledges[i],
         b = p.drips[i]

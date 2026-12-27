@@ -119,7 +119,9 @@ export class Lens {
     const start = groomingStart(c)
     const side = c.groom || (Number.isFinite(start) && c.elapsed < start) ? 1 : -1
     const offsets = shell
-      ? [-1.69, -1.38, -1.91, 1.55, 1.87, 1.27]
+      ? shell.burial > 0.012
+        ? [1.55, 1.87, 1.27, -1.69, -1.38, -1.91] // Keep the raking claw on the near side.
+        : [-1.69, -1.38, -1.91, 1.55, 1.87, 1.27]
       : c.shell
         ? [side * 0.72, -side * 0.72, 0, side * 1.38, -side * 1.38]
         : c.species === 'snail'
