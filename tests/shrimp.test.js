@@ -110,6 +110,50 @@ test('both screen shapes can pick the shrimp and see the feeding site before the
   }
 })
 
+test('a tenfold visitor is in focus before the pinch and through chewing and the first retreat', () => {
+  const p = visit(16600), s = p.shrimp
+  const lens = new Lens(p, canvas(390, 844), cover)
+  const observer = new Observer(lens)
+  observer.start()
+  let pinch = 0, chewing = 0, retreat = 0, fast = 0
+  while (p.tick < 18750) {
+    const rate = observer.pace(10)
+    advanceSteps(p, rate)
+    observer.update(STEP, rate)
+    lens.update(STEP)
+    if (s.pinch || s.state === 'chew' || (s.state === 'back' && s.elapsed > 0.4 && s.elapsed < 1.4)) {
+      assert.equal(rate, 1, 'missed ' + s.state + ' at ' + p.tick)
+      assert.equal(lens.follow, s.id)
+      assert.equal(lens.flight, null)
+      if (s.pinch) pinch++
+      else if (s.state === 'chew') chewing++
+      else retreat++
+    }
+    if (s.state === 'search' && rate === 10) fast++
+  }
+  assert.ok(pinch > 110 && chewing > 150 && retreat > 48 && fast > 15)
+  assert.equal(observer.pace(10), 10)
+})
+
+test('an empty cleft or manual takeover does not hold fast observation at real time', () => {
+  const p = visit(17480), s = p.shrimp
+  const lens = new Lens(p, canvas(1280, 720), cover)
+  const observer = new Observer(lens)
+  observer.start()
+  const food = p.food
+  p.food = []
+  observer.update(0.14, 10)
+  assert.equal(observer.pace(10), 10)
+  p.food = food
+  lens.watch(s.id, true)
+  observer.update(0.14, 10)
+  assert.equal(observer.pace(10), 1)
+  lens.orbit(0.03, 0.03)
+  assert.equal(observer.pace(10), 10)
+  observer.update(STEP, 10)
+  assert.equal(observer.enabled, false)
+})
+
 function assertVisible(lens, shells, target) {
   const eye = lens.camera.position
   const direction = new Vector3().subVectors(target, eye)

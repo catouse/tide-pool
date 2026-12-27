@@ -330,6 +330,15 @@ export class Lens {
     if (!worn) {
       const raised = c.species === 'snail' || c.species === 'anemone' || c.species === 'urchin'
       this.target.set(c.x, c.y + (raised ? 0.238 * c.size : c.w ? 0.64 * c.w : 0), c.z)
+      if (this.scenic && c.chasing) {
+        const food = byId(this.pool, c.chasing)
+        if (food) {
+          const gap = this.target.distanceTo(food)
+          const near = 1 - smooth(0.73, 1.84, gap)
+          this.target.lerp(food, 0.36 * near)
+          span = Math.max(span, (0.66 * c.size + gap) * near)
+        }
+      }
       if (c.lastVisit) handoff = this.handoff(c)
       if (shrimp) {
         // Include both ends of the long antennae without chasing a

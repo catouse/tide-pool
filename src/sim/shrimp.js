@@ -14,6 +14,7 @@ const channel = [
 ]
 const ledge = channel[1], mouth = channel[4]
 const flow = {}
+export const SEARCH_TIME = 8, PINCH_TIME = 2.15, CHEW_TIME = 2.65
 
 // The scoured part of the cleft is too narrow for large kelp holdfasts.
 export function inCleft(x, z) {
@@ -71,6 +72,12 @@ function seek(p, s) {
     best = f
   }
   return best
+}
+
+// The camera can look ahead to the end of the cleft without reserving a
+// piece or changing the visitor's search cadence.
+export function waitingScrap(p) {
+  return seek(p, p.shrimp.state === 'search' ? p.shrimp : mouth)
 }
 
 function advance(s, to, pace, standOff, dt) {
@@ -147,7 +154,7 @@ export function scavenge(p, dt) {
     if (food) {
       go(s, 'pick', 4)
       s.meal = food.id
-    } else if (s.elapsed > 8) go(s, 'back', 3)
+    } else if (s.elapsed > SEARCH_TIME) go(s, 'back', 3)
     else {
       const a = s.elapsed * 0.63
       advance(s, { x: mouth.x + 0.14 * Math.sin(a), z: mouth.z + 0.24 * (1 - Math.cos(a)) }, 0.16, 0.015, dt)
@@ -159,7 +166,7 @@ export function scavenge(p, dt) {
     const lift = food.y + 0.142 * s.size
     height = lift - surface(s.x, s.z) + 0.07 * smooth(0.16, 0.48, distance(s, food))
     if (ready && Math.abs(s.y - lift) < 0.008) {
-      s.pinch += dt / 2.15
+      s.pinch += dt / PINCH_TIME
       if (s.pinch >= 1) {
         // Peel a single morsel from the edge. The rest of the strip can
         // still move with the next wave and draw a larger scavenger.
@@ -170,7 +177,7 @@ export function scavenge(p, dt) {
   } else if (s.state === 'chew') {
     height = 0.094
     s.speed *= 0.83
-    if (s.elapsed > 2.65) go(s, 'search', 4)
+    if (s.elapsed > CHEW_TIME) go(s, 'search', 4)
   } else if (s.state === 'shelter') {
     s.speed *= 0.83
     s.yaw += clamp(delta(s.yaw, bearing(s, channel[2]) + 0.26 * Math.sin(p.time * 1.7)), -2 * dt, 2 * dt)

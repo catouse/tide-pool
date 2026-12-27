@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 } from 'three'
-import { createPool, advanceSteps, STEP } from '../src/sim/pool.js'
+import { act, createPool, advanceSteps, STEP } from '../src/sim/pool.js'
 import { Lens } from '../src/scene/lens.js'
 import { Observer } from '../src/scene/observer.js'
 import { surface } from '../src/sim/habitat.js'
@@ -201,6 +201,50 @@ test('stopping during a glide hands off the exact view and cannot steal it back'
   assert.equal(lens.follow, null)
   assert.ok(lens.manual)
   assert.equal(watch.enabled, false)
+})
+
+test('a first school gets one close look, then the same fish cannot keep slowing down the tide', () => {
+  const { p, watch, lens } = setup()
+  const leaf = act(p, { type: 'feed', x: -1.42, z: -2.47 })
+  p.fish[0].chasing = leaf.id
+  watch.update(0.15, 10)
+  assert.equal(watch.pace(10), 10)
+  p.fish[1].chasing = leaf.id
+  leaf.bites = 1
+  watch.update(0.15, 10)
+  assert.equal(watch.pace(10), 10)
+  leaf.bites = 2
+  watch.update(0.15, 10)
+  assert.ok(lens.follow.startsWith('fish-'))
+  assert.equal(watch.pace(10), 1)
+  assert.equal(watch.pace(0.5), 0.5)
+  for (let i = 0; i < 270; i++) {
+    p.time += STEP
+    p.tick++
+    watch.update(STEP, watch.pace(10))
+    lens.update(STEP)
+  }
+  assert.equal(watch.pace(10), 10)
+})
+
+test('at tenfold speed the camera settles before the crown closes and restores the requested rate', () => {
+  const { p, watch, lens, frame } = setup()
+  let fish = 0, steady = 0, feeding = 0
+  while (p.tick < 3100) {
+    const speed = watch.pace(10)
+    frame(speed)
+    if (lens.follow?.startsWith('fish-') && !lens.flight && speed === 1) fish++
+    const crown = p.anemones[0]
+    if (crown.meal) {
+      if (!feeding) assert.ok(steady > 0)
+      assert.equal(speed, 1)
+      assert.equal(lens.follow, crown.id)
+      assert.equal(lens.flight, null)
+      feeding++
+    } else steady = lens.follow === crown.id && !lens.flight ? steady + 1 : 0
+  }
+  assert.ok(fish > 30 && feeding > 100)
+  assert.equal(watch.pace(10), 10)
 })
 
 test('reduced motion selects a steady shot with no sweeping transition', () => {
