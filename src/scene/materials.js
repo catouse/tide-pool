@@ -45,7 +45,7 @@ const vertex = /* glsl */ `
     varying vec2 tissue;
   #endif
   #ifdef SHOAL
-    uniform float beats[8], banks[8];
+    uniform float beats[8], banks[8], gapes[8];
   #endif
   #ifdef WRACK
     attribute vec4 tear;
@@ -101,15 +101,20 @@ const vertex = /* glsl */ `
     #ifdef SHOAL
       float beat = beats[gl_InstanceID], bank = banks[gl_InstanceID];
       float side = sign(p.x), id = float(gl_InstanceID);
+      float gape = gapes[gl_InstanceID];
       if (uv.x >= 4.) {
         float breath = .5+.5*sin(time*(6.2+.44*cos(id)) + id*2.4);
-        p.x += side*.006*breath*uv.y*sin(uv.x*3.14159);
+        p.x += side*(.006*breath+.004*gape)*uv.y*sin(uv.x*3.14159);
       } else if (uv.x >= 2.) {
         float stroke = .5+.5*cos(beat*.68+side*.35);
         float spread = clamp(.14+.61*stroke+bank*side,0.,1.);
         p.x += side*.032*spread*uv.y;
         p.y += .012*sin(beat*.68)*uv.y;
         p.z += .026*spread*uv.y;
+      } else if (p.z > .139) {
+        float lip = gape*smoothstep(.139,.174,p.z);
+        p.y += lip*(.012*smoothstep(-.003,.002,p.y)-.010);
+        p.z += .006*lip;
       }
       mat2 lean = mat2(cos(bank),-sin(bank),sin(bank),cos(bank));
       p.xy = lean * p.xy;
@@ -585,7 +590,7 @@ export async function materials(shared) {
     filament: material(shared, solid, { gloss: 84, spec: 0.22 }, { FILAMENT: 1 }),
     plant: material(shared, solid, { gloss: 62, spec: 0.15 }, { FRONDS: 1 }),
     fish: material(shared, solid, {
-      gloss: 70, spec: 0.48, beats: new Float32Array(8), banks: new Float32Array(8),
+      gloss: 70, spec: 0.48, beats: new Float32Array(8), banks: new Float32Array(8), gapes: new Float32Array(8),
     }, { SHOAL: 1 }),
     anemone: material(shared, solid, { gloss: 63, spec: 0.29 }, { ANEMONE: 1 }),
     spines: material(shared, solid, { gloss: 30, spec: 0.08, crowns: urchins.flat() }, { SPINES: 1 }),

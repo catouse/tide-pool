@@ -9,10 +9,42 @@ import { act, advanceSteps, byId, createPool, step } from '../src/sim/pool.js'
 function inhabitants(pool) {
   const wet = new MeshBasicMaterial()
   const fish = new MeshBasicMaterial()
-  fish.uniforms = { beats: { value: [] }, banks: { value: [] } }
+  fish.uniforms = { beats: { value: [] }, banks: { value: [] }, gapes: { value: new Float32Array(8) } }
   const basalt = { uniforms: { grazed: {} } }
   return createAnimals(pool, { wet, basalt, fish, anemone: wet, wrack: wet })
 }
+
+test('the near side of a drifting blade meets the open mouth, including the last bite', () => {
+  const p = advanceSteps(createPool(), 2442)
+  const animals = inhabitants(p)
+  const blades = animals.root.children.find((m) => m.geometry?.attributes.tear)
+  const fish = animals.root.children.find((m) => m.material?.uniforms?.gapes)
+  const { position } = blades.geometry.attributes
+  const pose = new Matrix4(), point = new Vector3()
+  const leaf = byId(p, 'kelp-9')
+  const slot = p.food.filter((f) => f.bites).indexOf(leaf)
+  for (const tick of [2443, 2518, 2532]) {
+    advanceSteps(p, tick - p.tick)
+    const eater = p.fish.findIndex((f) => f.id === leaf.nibbledBy)
+    for (const detail of [0, 1]) {
+      animals.update(p, detail)
+      fish.getMatrixAt(eater, pose)
+      const mouth = new Vector3(0, -0.003, 0.18).applyMatrix4(pose)
+      blades.getMatrixAt(slot, pose)
+      let gap = Infinity
+      for (let i = 0; i < position.count; i++)
+        gap = Math.min(gap, point.fromBufferAttribute(position, i).applyMatrix4(pose).distanceTo(mouth))
+      assert.ok(gap < 0.019, 'missed the lip at ' + tick + ' by ' + gap)
+      assert.ok(fish.material.uniforms.gapes.value[eater] > 0.8)
+    }
+  }
+  assert.equal(leaf.bites, 0)
+  assert.equal(byId(p, leaf.id), undefined)
+  advanceSteps(p, 15)
+  animals.update(p)
+  assert.equal(blades.count, p.food.filter((f) => f.bites).length)
+  assert.ok(fish.material.uniforms.gapes.value.every((value) => value === 0))
+})
 
 test('one batch shows matching torn edges and clears old cuts when a slot is reused', () => {
   const p = advanceSteps(createPool(), 2950)

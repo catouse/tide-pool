@@ -1,20 +1,28 @@
 import { Color, Euler, Float32BufferAttribute, Group, InstancedBufferAttribute, Quaternion, Vector3 } from 'three'
-import { randomStream, smooth, TAU } from '../sim/math.js'
+import { clamp, randomStream, smooth, TAU } from '../sim/math.js'
 import { Instances, Patch, pigment } from './geometry.js'
 import { surface } from '../sim/habitat.js'
+import { peckReach } from '../sim/food.js'
 import { createSnails } from './snails.js'
 import { createShrimp } from './shrimp.js'
 import { MAX_WRACK } from '../sim/swash.js'
 
 // A folded strip of kelp, with a lighter midrib and a torn margin.
+function bladePoint(out, u, v) {
+  const across = u * 2 - 1
+  const width = (0.017 + 0.056 * Math.sin(v * 2.96)) * (0.91 + 0.09 * Math.sin(v * 33 + u))
+  return out.set(
+    width * across + 0.015 * Math.sin(v * 6),
+    0.006 + 0.01 * Math.cos(v * 9) + across * across * (0.018 + 0.021 * Math.sin(v * 12 + u)),
+    (v - 0.5) * 0.285 + 0.014 * Math.cos(u * 13) * v,
+  )
+}
+
 function blade() {
-  const patch = new Patch()
+  const patch = new Patch(), point = new Vector3()
   patch.grid(10, 18, (u, v, i) => {
     const across = u * 2 - 1
-    const width = (0.017 + 0.056 * Math.sin(v * 2.96)) * (0.91 + 0.09 * Math.sin(v * 33 + u))
-    const x = width * across + 0.015 * Math.sin(v * 6)
-    const y = 0.006 + 0.01 * Math.cos(v * 9) + across * across * (0.018 + 0.021 * Math.sin(v * 12 + u))
-    const z = (v - 0.5) * 0.285 + 0.014 * Math.cos(u * 13) * v
+    const { x, y, z } = bladePoint(point, u, v)
     const color = i === 5 ? 0xe3df62 : i === 0 || i === 10 ? 0xb5ce46 : 0x77a62e
     patch.add(x, y, z, color, u, v, 0.87 + 0.13 * Math.sin(v * 48 - across * 4))
   })
@@ -176,6 +184,38 @@ export function createAnimals(pool, mat, shared = {}) {
     return animals((close) => polyp(kind, count, close), mat.anemone, count)
   })
   const origin = new Vector3(), inverse = new Quaternion()
+  const lip = new Vector3(), point = new Vector3(), center = new Vector3(), forward = new Vector3()
+  const gapes = mat.fish.uniforms.gapes.value
+  // Suction draws the near fold to the mouth. Once the jaws close, the
+  // uneaten part springs back to its current without moving its drift path.
+  function drawIn(p, strip, size, eater, age) {
+    const grip = strip.bites ? 1 - smooth(0.022, 0.16, age) : 1
+    center.set(0, 0, 0)
+    let total = 0
+    for (let i = 0; i < p.fish.length; i++) {
+      const f = p.fish[i]
+      if (f !== eater && (!strip.bites || f.chasing !== strip.id)) continue
+      forward.set(Math.sin(f.yaw), 0, Math.cos(f.yaw))
+      const side = 0.008 * Math.sin(f.beat + 0.18 * 11.8)
+      lip.set(side * forward.z, -0.003, -side * forward.x).addScaledVector(forward, 0.18).multiplyScalar(f.size).add(f)
+      const gap = lip.distanceTo(strip)
+      const reach = peckReach(strip.bites)
+      const pull = f === eater ? grip : (1 - grip) * (1 - smooth(reach, reach + 0.086, gap))
+      if (!pull) continue
+      gapes[i] = f === eater ? 1 - smooth(0, 0.11, age) : pull
+      // Keep the broad face ahead of the snout. Two approaching fish
+      // share the pull until one closes its mouth.
+      point.subVectors(lip, strip).addScaledVector(forward, -0.063 * size)
+        .applyQuaternion(inverse.copy(turn).invert()).divideScalar(size)
+      const u = clamp(0.5 + point.x / 0.13, 0.16, 0.84)
+      const v = clamp(0.5 + point.z / 0.285, 0.04, 0.96)
+      bladePoint(point, u, v).multiplyScalar(size).applyQuaternion(turn)
+      const weight = pull * pull
+      center.addScaledVector(lip.sub(point).sub(strip), weight)
+      total += weight
+    }
+    center.divideScalar(Math.max(1, total)).add(strip)
+  }
   const normals = pool.anemones.map((a) => new Quaternion().setFromUnitVectors(up, normal.copy(a.axis)))
   root.add(fish, scraps, snails.root, ...colonies, shrimp.root)
   function update(p, closeUp = 1) {
@@ -183,19 +223,27 @@ export function createAnimals(pool, mat, shared = {}) {
     snails.update(p)
     shrimp.update(p)
     scraps.count = 0
+    gapes.fill(0)
     for (const f of p.food) {
-      if (!f.bites) continue
+      const eater = f.nibbledBy && p.fish.find((a) =>
+        a.id === f.nibbledBy && a.peck?.id === f.id && p.time - a.peck.time < 0.16)
+      const elapsed = eater ? Math.max(0, p.time - eater.peck.time) : 0.16
+      const closing = 1 - smooth(0, 0.13, elapsed)
+      if (!f.bites && (!eater?.peck.last || closing < 0.01)) continue
       const tip = f.torn, part = tip ? 1 : f.fragment ? -1 : 0
       const age = tip ? p.time - (tip.afloat ?? tip.time) : 0
       const flight = tip && !f.grounded && !f.heldBy ? 1 - smooth(0, 1.64, age) : 0
       const flutter = f.heldBy ? 0.65 : f.grounded ? 0 :
         tip ? 0.65 * Math.sin(7.4 * age) : 0.39 * Math.sin(4.2 * p.time + f.x)
       const fold = tip ? 0.24 + 0.79 * tip.dry + 0.21 * Math.cos(age * 8) * flight : 0
-      const size = (0.25 + 0.25 * f.bites) * (tip ? 1 - 0.86 * smooth(0.76, 1, tip.wear) : 1)
+      const scale = f.bites ? 0.25 * (1 + f.bites + (f.fragment ? 0 : closing)) : 0.5 * closing
+      const size = scale * (tip ? 1 - 0.86 * smooth(0.76, 1, tip.wear) : 1)
       tear.setXYZW(scraps.count, f.nick, part, fold, tip ? Math.min(1, tip.wear + 0.87 * tip.dry) : 0)
       turn.setFromEuler(tilt.set(flutter, f.yaw, flutter * 0.64 + f.nick * TAU * flight))
       if (f.grounded && !f.heldBy) turn.premultiply(tiltAt(f.x, f.z, 0.096 * size, slope))
-      scraps.place(f.x, f.y, f.z, size, size, size, turn, f.push > 0.63 ? 0xffd490 : 0xffffff)
+      if (f.grounded || f.heldBy) center.copy(f)
+      else drawIn(p, f, size, eater, elapsed)
+      scraps.place(center.x, center.y, center.z, size, size, size, turn, f.push > 0.63 ? 0xffd490 : 0xffffff)
     }
     for (const f of p.castUp) {
       const lift = f.lift

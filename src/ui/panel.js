@@ -225,6 +225,7 @@ function actionText(pool, c) {
   if (c.species === 'fish') {
     if (c.fear > 0.13) return '小鱼受惊，游离鱼群'
     if (c.toreAt && pool.time - c.toreAt < 1.46) return '小鱼撕下了一块碎藻'
+    if (c.peck && pool.time - c.peck.time < 1.35) return c.peck.last ? '小鱼吃掉了最后一口' : '小鱼啄下一口藻片'
     if (c.chasing) return '小鱼追逐水中的藻片'
     if (pool.day < 0.36) return '小鱼在深水沟里聚拢'
     return pool.trend > 0 ? '小鱼随潮水游动' : '小鱼在水中结群'

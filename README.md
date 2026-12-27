@@ -79,6 +79,7 @@ npm run dev
 | `?seed=27&step=618&pause&follow=crab-1` | 01 号在两枚壳之间转身 |
 | `?seed=27&step=700&pause&follow=crab-1` | 点「回看换壳」看第一次换壳 |
 | `?seed=27&step=1610&pause&follow=crab-2` | 02 号检查刚腾出的栗纹螺 |
+| `?seed=27&step=2443&pause&follow=fish-5` | 小鱼张口啄住藻片。切到 0.5× 继续，看藻片从嘴边弹回水里 |
 | `?seed=27&step=2770&pause&follow=kelp-3` | 从漂来的藻片一路跟到海葵把它吃完 |
 | `?seed=27&step=2793&pause&follow=crab-1` | 小螯把藻片送到口边 |
 | `?seed=27&step=2857&pause&follow=anemone-0` | 海葵先弯向藻片碰到的一侧，再用其余触手把食物拢向口盘 |

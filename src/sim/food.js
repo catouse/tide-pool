@@ -4,6 +4,7 @@ import { angle, distance, mix, randomStream, smooth, TAU } from './math.js'
 
 export const MAX_FLAKES = 12
 export const ANEMONE_BITE_INTERVAL = 0.37
+export const peckReach = (bites) => 0.064 + 0.017 * bites
 const firstBite = 1.71,
   chewTime = 0.68
 const flow = {}
@@ -102,6 +103,7 @@ export function bite(p, f, eater, id) {
 // Washed-in strips are already torn and keep their original drift.
 export function peck(p, blade, fish) {
   const across = Math.sin(fish.yaw - blade.yaw)
+  fish.peck = { id: blade.id, time: p.time, last: blade.bites === 1 }
   if (!blade.nick) blade.nick = across < 0 ? 1 : -1
   bite(p, blade, 'fish', fish.id)
   if (blade.bites !== 2 || blade.push || Math.abs(across) < 0.56) return
