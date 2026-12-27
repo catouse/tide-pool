@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPool, act, advanceSteps, byId, step } from '../src/sim/pool.js'
+import { createPool, act, advanceSteps, byId, step, tideHeight } from '../src/sim/pool.js'
 import { currentAt, surfaceCurrent, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
 import { distance } from '../src/sim/math.js'
 import { basins, bed, clearOfRocks, dampRefuge, surface, waterAt } from '../src/sim/habitat.js'
@@ -242,6 +242,32 @@ test('a crab cannot push a loose shell through another one pinned against the ea
   }
   assert.ok(distance(c, along(1.18)) > 0.05)
   assert.ok(distance(pinned, along(0)) < 0.01)
+})
+
+test('a swept shell cannot pass through the old shell while its owner turns away', () => {
+  const p = createPool(1298)
+  const [, c, neighbour] = p.crabs
+  const old = byId(p, c.shell), next = p.shells[3], loose = p.shells[4]
+  p.phase = 0.43
+  p.level = tideHeight(p.phase)
+  Object.assign(c, {
+    state: 'exchange', wait: 2.45, elapsed: 0.73, startX: -0.341, startZ: 1.942,
+    startYaw: -0.605, arc: -0.265 * c.size, oldY: 0.72, nextY: 0.83, target: next.id,
+  })
+  Object.assign(old, { x: -0.181, z: 1.71, size: 0.777 })
+  Object.assign(next, { x: -0.704, z: 2.467, size: 0.828, claimed: c.id })
+  Object.assign(loose, { x: 0.329, z: 1.958, size: 0.798 })
+  Object.assign(neighbour, { x: 0.869, z: 1.888, yaw: 0.828, wait: 5 })
+  byId(p, neighbour.shell).size = 0.616
+  for (const s of [loose, next, old]) s.y = bed(s.x, s.z) + 0.32 * s.size
+  for (let i = 0; i < 65; i++) {
+    if (i % 14 === 0) act(p, { type: 'stroke', x: loose.x + 0.09, z: loose.z + 0.06, dx: -0.39, dz: -0.17 })
+    step(p)
+    assert.ok(distance(loose, old) >= 0.35 * (loose.size + old.size))
+  }
+  assert.equal(c.state, 'exchange')
+  assert.equal(old.x, -0.181)
+  assert.equal(old.z, 1.71)
 })
 
 test('an incoming crest crosses the inlet before the beach, with no tide discontinuity', () => {

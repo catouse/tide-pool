@@ -545,6 +545,12 @@ function roll(p, s, dx, dz) {
   for (const c of p.crabs) {
     const worn = byId(p, c.shell)
     if (blocks(s.x - c.x, s.z - c.z, 0.42 * c.size + 0.35 * s.size)) return
+    // Ownership changes at the end of the transfer, but the old shell
+    // has already stopped following the crab's back through the turn.
+    if (c.state === 'exchange') {
+      if (blocks(s.x - worn.x, s.z - worn.z, 0.35 * (worn.size + s.size))) return
+      continue
+    }
     const d = carryDistance(worn.size)
     if (blocks(s.x - c.x + Math.sin(c.yaw) * d, s.z - c.z + Math.cos(c.yaw) * d, 0.35 * (worn.size + s.size)))
       return
