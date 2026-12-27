@@ -8,6 +8,7 @@ import {
   MeshBasicMaterial,
   OrthographicCamera,
   PerspectiveCamera,
+  Ray,
   Vector3,
 } from 'three'
 import { coastVisibility } from '../src/scene/coast.js'
@@ -15,8 +16,28 @@ import { Patch } from '../src/scene/geometry.js'
 import { Lens } from '../src/scene/lens.js'
 import { createReef, shadeSpines, urchins } from '../src/scene/reef.js'
 import { createShore } from '../src/scene/shore.js'
-import { createPool } from '../src/sim/pool.js'
+import { advanceSteps, byId, createPool } from '../src/sim/pool.js'
 import { surface } from '../src/sim/habitat.js'
+
+test('arms rest above the actual shingle at the edge of the eastern hollow', () => {
+  const shore = createShore({})
+  const reef = createReef({}, shore)
+  const p = advanceSteps(createPool(), 6200), star = byId(p, 'star-1')
+  reef.update(p)
+  const stones = shore.getObjectByName('shingle').geometry.attributes.position
+  const ray = new Ray(new Vector3(), new Vector3(0, -1, 0))
+  let covered = 0
+  for (let i = 0; i < stones.count; i++) {
+    const x = stones.getX(i), z = stones.getZ(i), y = stones.getY(i)
+    if (Math.hypot(x - star.x, z - star.z) > star.r || y < surface(x, z) + 0.008) continue
+    ray.origin.set(x, 4, z)
+    const d = reef.pick(ray, star)
+    if (!Number.isFinite(d)) continue
+    assert.ok(4 - d >= y - 0.001, 'stone through arm at ' + [x, y, z])
+    covered++
+  }
+  assert.ok(covered > 100)
+})
 
 test('sea stars creep across the relief and rewind without drifting or moving the mussel beds', () => {
   const reef = createReef({})

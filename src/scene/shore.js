@@ -90,7 +90,9 @@ function shingle(mat) {
       rng() * 0.65,
     )
   }
-  return patch.mesh(mat.wet)
+  const stones = patch.mesh(mat.wet)
+  stones.name = 'shingle'
+  return stones
 }
 
 export function createShore(mat) {

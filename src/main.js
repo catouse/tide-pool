@@ -55,7 +55,8 @@ async function start() {
     history = exchanges(pool)
     await restore(pool, history, ticks)
   }
-  const reef = createReef(mat)
+  const shore = createShore(mat)
+  const reef = createReef(mat, shore)
   function scene(source, follow, paused, frame = createFrame(source)) {
     const lens = new Lens(frame.view, canvas, reef.cover)
     lens.select(follow)
@@ -76,7 +77,6 @@ async function start() {
   const crabs = createCrabs(view, mat, ocean.shared)
   const pickable = [crabs.root, shells.root]
   const animals = createAnimals(view, mat)
-  const shore = createShore(mat)
   ocean.scene.add(animals.root, shore, reef.root, shells.root, crabs.root)
   ocean.scene.onBeforeRender = coastVisibility(shore, reef.root)
   const grounding = contacts(view, ocean.shared, mat.sand)

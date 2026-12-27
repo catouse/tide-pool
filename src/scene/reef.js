@@ -11,10 +11,25 @@ const pick = (values, random) => values[Math.floor(random() * values.length)]
 
 // Sample one footprint around the route. The tube feet bridge fine cracks
 // instead of stepping straight down a discontinuous rock edge.
-function foothold(x, z) {
+function foothold(x, z, stones) {
   const heights = Float32Array.from({ length: 41 * 41 }, (_, i) =>
     surface(x + ((i % 41) - 20) / 20, z + (Math.floor(i / 41) - 20) / 20),
   )
+  // Drape the skin over actual pebble tops. Spread each high point over
+  // the adjacent feet once, before the moving rays sample this patch.
+  if (stones) for (let k = 0; k < stones.count; k++) {
+    const u = 20 + 20 * (stones.getX(k) - x)
+    if (u < 0 || u > 40) continue
+    const v = 20 + 20 * (stones.getZ(k) - z)
+    if (v < 0 || v > 40) continue
+    const top = stones.getY(k)
+    if (top <= heights[Math.round(u) + 41 * Math.round(v)] - 0.024) continue
+    for (let j = Math.max(0, Math.ceil(v - 3)); j <= Math.min(40, v + 3); j++)
+      for (let i = Math.max(0, Math.ceil(u - 3)); i <= Math.min(40, u + 3); i++) {
+        const at = i + j * 41
+        heights[at] = Math.max(heights[at], top + 0.015 - 0.036 * Math.hypot(i - u, j - v))
+      }
+  }
   return (px, pz) => {
     const u = 20 + 20 * (px - x),
       v = 20 + 20 * (pz - z)
@@ -25,10 +40,10 @@ function foothold(x, z) {
 
 // A sea star is a continuous five-lobed disc, draped over the local relief.
 // The arms have unequal lengths, curled tips and a line of pale ossicles.
-function seaStar(p, site, palette, random, gait) {
+function seaStar(p, site, palette, random, gait, stones) {
   const { x, z, r: size, rotation } = site
   const [orange, rust, cream] = palette
-  const footholdAt = foothold(x, z)
+  const footholdAt = foothold(x, z, stones)
   const base = footholdAt(x, z)
   const anchors = []
   const tips = []
@@ -395,7 +410,7 @@ function wrack(mat, random) {
   return p.mesh(mat.plant)
 }
 
-export function createReef(mat) {
+export function createReef(mat, shore) {
   const root = new Group(), raysPatch = new Patch(), spines = new Patch()
   const starRandom = randomStream(7393)
   const colors = [
@@ -405,7 +420,8 @@ export function createReef(mat) {
     [0xee6734, 0xb93c22, 0xffae55],
   ]
   const gait = []
-  const creep = stars.map((s, i) => seaStar(raysPatch, s, colors[i], starRandom, gait))
+  const stones = shore?.getObjectByName('shingle').geometry.attributes.position
+  const creep = stars.map((s, i) => seaStar(raysPatch, s, colors[i], starRandom, gait, stones))
   const bed = shellBed(mat)
   // Preserve the surveyed crowns and kelp independently of surface detail.
   const random = randomStream(-1061002634)
