@@ -176,6 +176,10 @@ function log(p, type, c, s) {
 }
 
 function setState(c, state, wait = 0) {
+  if (c.state === 'watch') {
+    c.watching = null
+    c.rival = null
+  }
   c.state = state
   c.notice = null
   c.elapsed = 0
@@ -499,7 +503,7 @@ function washIn(p) {
   // Later floods sample a different shape in each size band. Nothing is
   // sized to fit a particular crab, or added until the ebb frees space.
   const type = offshore[p.arrivals] ?? {
-    size: [1.03, 0.755, 0.59][p.arrivals % 3],
+    size: [1.03, 0.706, 0.59, 0.886][(p.arrivals - offshore.length) % 4],
     spread: 0.103,
     kind: Math.floor(rng() * 5),
     damage: 0.12,
@@ -756,7 +760,8 @@ function findShell(p, c, lookOnly = false) {
       const other = byId(p, s.owner || s.claimed)
       if (
         other !== c &&
-        (other.state === 'inspect' ||
+        (other.state === 'dig' ||
+          other.state === 'inspect' ||
           other.state === 'exchange' ||
           (s.claimed && other.state === 'approach')) &&
         d < 2.85 &&
@@ -798,6 +803,113 @@ function findShell(p, c, lookOnly = false) {
   }
   beginApproach(p, c, best)
   return true
+}
+
+// A moving shell draws attention from further away than a quiet one.
+// At this distance a crab can judge the silhouette but not the cavity.
+function spotRival(p, c, worn) {
+  if (p.time < (c.watchAfter ?? 0) || c.claw.weight || c.groom || c.notice) return
+  if (p.shells.some((s) => s.offeredTo === c.id)) return
+  for (const other of p.crabs) {
+    if (other === c || (!other.target && other.state !== 'trial')) continue
+    const trial = other.state === 'trial'
+    const next = byId(p, trial ? other.previousShell : other.target)
+    if (!next || next.rolling) continue
+    const old = byId(p, other.shell)
+    const trail =
+      !trial &&
+      other.size > c.size &&
+      next.size > 1.26 * c.size &&
+      old.size < c.size * 1.36 &&
+      (next.offeredTo || next.placed || worn.wear > 0.29) &&
+      old.wear < worn.wear + 0.18
+    const s = trail ? old : next
+    const d = distance(c, s)
+    const ratio = s.size / c.size
+    if (d > 3.35 || d < 0.69 * c.size || ratio < 0.82 || ratio > 1.36) continue
+    if (s.rejected?.includes(c.id) || (s.lastVisit?.owner === c.id && p.time - s.lastVisit.time < PERIOD)) continue
+    const attractive = Math.abs(ratio - 1.07) < 0.17 || advantage(c, worn, s) > 0.055
+    if (!trail && !attractive && !(worn.wear > 0.42 && d < 2.55)) continue
+    if (!trial && !trail && !s.washedIn && !s.offeredTo && !s.placed && worn.wear < 0.35) continue
+    if (!clearPath(p, c, s, 1.55 * c.size)) continue
+    c.goal = null
+    c.detour = false
+    c.rival = other.id
+    c.watching = s.id
+    c.watchAfter = p.time + 14
+    setState(c, 'watch', 6.3 + 2.6 * clamp(d - 1))
+    return true
+  }
+}
+
+function waitForShell(p, c, s) {
+  const other = byId(p, c.rival)
+  const claimed = byId(p, s.claimed)
+  const occupied = s.owner && (!other.target || s.owner !== other.id)
+  if (s.owner === other.id && other.state === 'exchange') c.wait = Math.max(c.wait, c.elapsed + 3.1)
+  const fit = s.size / c.size
+  const close = distance(c, s) < 1.48 * c.size
+  const poorFit = close && (fit < 0.9 || fit > 1.26)
+  if (s.rolling || occupied || c.elapsed >= c.wait || (poorFit && c.elapsed > 1.2)) {
+    c.watchAfter = p.time + 12
+    setState(c, 'rest', 1.45)
+    return
+  }
+  // Both can walk to the same shell. Only a real touch wins an open
+  // race. Braced claws and an animal still wearing it are never displaced.
+  const free = !s.owner && (!claimed || (claimed.state === 'approach' && !claimed.returning))
+  // With two sets of legs on either side there is only room to lean
+  // in and hook the rim with the large claw, not to take the last stride.
+  const stop = free
+    ? reach(c, s) + (claimed ? 0.09 * c.size : 0)
+    : Math.max(1.38 * c.size, 0.62 * (s.size + c.size))
+  c.speed = 0
+  const open = clearPath(p, c, s, stop)
+  if (!open && other.state === 'trial' && s.id === other.previousShell) {
+    // Leave room for the trial walk. If a head-on approach would cut
+    // across it, stay back until the present occupant has stepped aside.
+    faceShell(p, c, s)
+    return
+  }
+  if (!open) {
+    // Watch the opening from the side if the other animal is in the way.
+    // Test both shoulders before giving up, without nudging a third shell.
+    if (!c.goal && p.tick % 23 === c.profile) {
+      for (const offset of [0.98, -0.98]) {
+        const a = bearing(c, s) + offset
+        const point = { x: c.x + Math.sin(a) * 0.46 * c.size, z: c.z + Math.cos(a) * 0.46 * c.size }
+        if (!freeSpot(p, point, c, 0.56 * c.size) || distance(point, s) < stop) continue
+        c.goal = point
+        break
+      }
+      if (!c.goal && c.elapsed > 1.8) setState(c, 'rest', 1.6)
+    }
+    if (c.goal && advance(p, c, c.goal, 0.03, false)) c.goal = null
+    return
+  }
+  c.goal = null
+  if (!advance(p, c, s, stop, true) || !free || poorFit) return
+  if (claimed) {
+    release(p, claimed)
+    claimed.watching = s.id
+    claimed.rival = c.id
+    claimed.watchAfter = p.time + 12
+    setState(claimed, 'watch', 5.4)
+  }
+  c.watchAfter = p.time + 12
+  beginApproach(p, c, s)
+  touchShell(p, c, byId(p, c.shell), s)
+}
+
+function faceShell(p, c, s) {
+  const shell = byId(p, c.shell)
+  const turn = clamp(delta(c.yaw, bearing(c, s)), -STEP * 1.5, STEP * 1.5)
+  const rear = {
+    x: c.x - Math.sin(c.yaw + turn) * carryDistance(shell.size),
+    z: c.z - Math.cos(c.yaw + turn) * carryDistance(shell.size),
+  }
+  if (p.shells.every((o) => o === shell || distance(rear, o) > 0.39 * (o.size + shell.size)))
+    c.yaw += turn
 }
 
 function findMeal(p, c) {
@@ -950,6 +1062,13 @@ function beginApproach(p, c, s) {
   log(p, 'approach', c, s)
 }
 
+function touchShell(p, c, shell, target) {
+  if (target.burial > 0.012) {
+    c.digDepth = target.burial
+    setState(c, 'dig', 1.15 + target.burial * 4)
+  } else inspectShell(p, c, shell, target)
+}
+
 function inspectShell(p, c, shell, target) {
   setState(c, 'inspect', inspection(c, shell, target))
   c.targetYaw = target.yaw
@@ -1069,9 +1188,10 @@ function tryShell(p, c, shell) {
   }
   if (t < 1) return
   const old = byId(p, c.previousShell)
+  const wantsOld = old && (unwieldy(c, shell) || (c.comparing && cost(c, shell) > cost(c, old)))
+  c.lostOld = !!(wantsOld && (old.owner || old.claimed))
   if (
-    (unwieldy(c, shell) || (c.comparing && cost(c, shell) > cost(c, old))) &&
-    old &&
+    wantsOld &&
     !old.rolling &&
     !old.owner &&
     !old.claimed &&
@@ -1104,6 +1224,10 @@ function updateCrab(p, c) {
       break
     case 'watch': {
       const s = byId(p, c.watching)
+      if (c.rival) {
+        waitForShell(p, c, s)
+        break
+      }
       const other = byId(p, s.owner || s.claimed)
       // Finish the step to a nearby vantage point rather than braking in
       // the middle of a stride or walking into the inspecting crab.
@@ -1112,13 +1236,7 @@ function updateCrab(p, c) {
         if (c.state !== 'watch') break
       } else {
         c.speed = 0
-        const turn = clamp(delta(c.yaw, bearing(c, s)), -STEP * 1.5, STEP * 1.5)
-        const rear = {
-          x: c.x - Math.sin(c.yaw + turn) * carryDistance(shell.size),
-          z: c.z - Math.cos(c.yaw + turn) * carryDistance(shell.size),
-        }
-        if (p.shells.every((o) => o === shell || distance(rear, o) > 0.39 * (o.size + shell.size)))
-          c.yaw += turn
+        faceShell(p, c, s)
       }
       if (!other || (s.owner && !other.target) || c.elapsed >= c.wait) {
         c.watching = null
@@ -1137,6 +1255,7 @@ function updateCrab(p, c) {
       if (c.elapsed >= c.wait) setState(c, 'rest', 1.2)
       break
     case 'rest':
+      if (p.tick % 23 === c.profile && spotRival(p, c, shell)) break
       if (c.wait > 0.7 && c.elapsed >= c.wait - 0.46 && c.notice === null) {
         c.notice = findShell(p, c, true)
       }
@@ -1147,6 +1266,7 @@ function updateCrab(p, c) {
       }
       break
     case 'walk':
+      if (p.tick % 23 === c.profile && spotRival(p, c, shell)) break
       if (c.check < 0) {
         c.check = 1.5
         if (findShell(p, c) || findMeal(p, c)) break
@@ -1176,12 +1296,7 @@ function updateCrab(p, c) {
       break
     }
     case 'approach':
-      if (advance(p, c, target, reach(c, target), true)) {
-        if (target.burial > 0.012) {
-          c.digDepth = target.burial
-          setState(c, 'dig', 1.15 + target.burial * 4)
-        } else inspectShell(p, c, shell, target)
-      }
+      if (advance(p, c, target, reach(c, target), true)) touchShell(p, c, shell, target)
       break
     case 'dig':
       if (dig(p, c, target)) inspectShell(p, c, shell, target)
@@ -1226,6 +1341,7 @@ function updateCrab(p, c) {
           setState(c, 'decline', 2.4)
           break
         }
+        c.lostOld = false
         c.preference = null
         if (!c.returning && advantage(c, shell, target) > 0.057) {
           if (shell.wear - target.wear > 0.45) c.preference = 'wear'

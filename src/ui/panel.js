@@ -192,8 +192,14 @@ function actionText(pool, c) {
   if (c.alarm) return '收起触角，留意水波'
   if (c.returning && c.state !== 'exchange') return '背着太重，回头检查原壳'
   switch (c.state) {
-    case 'watch':
-      return '等在一旁，留意' + names[byId(pool, c.watching).kind]
+    case 'watch': {
+      const vacancy = byId(pool, c.watching)
+      const name = names[vacancy.kind]
+      if (c.rival && vacancy.owner && c.speed > 0.02) return '跟在后面，等它换下' + name
+      if (c.rival && !vacancy.owner && c.speed > 0.02)
+        return vacancy.claimed ? '也看中了这枚' + name : '靠近刚腾出的' + name
+      return '等在一旁，留意' + name
+    }
     case 'trial':
       return c.comparing ? '再穿上以前的壳，试走几步' : '背起新壳，试走几步'
     case 'approach': {
@@ -214,6 +220,7 @@ function actionText(pool, c) {
       if (c.elapsed < EXCHANGE * 0.68) return '转身，腹部对准壳口'
       return '倒退钻进' + names[s.kind]
     case 'settle':
+      if (c.lostOld) return '原壳被别的蟹看中，留下了新壳'
       if (c.returned) return '换回了原来的' + names[byId(pool, c.shell).kind]
       if (c.preference === 'wear') return '换下了壳沿磨薄的旧壳'
       if (c.preference === 'sand') return '换上更轻的' + names[byId(pool, c.shell).kind]

@@ -164,7 +164,8 @@ export class Lens {
     }
     if (!c) return this.home()
     const worn = byId(this.pool, c.shell)
-    const target = byId(this.pool, c.target) ?? this.pool.shells.find((s) => s.offeredTo === c.id && s.falling)
+    const target = byId(this.pool, c.target ?? c.watching) ??
+      this.pool.shells.find((s) => s.offeredTo === c.id && s.falling)
     const lift = target?.falling ? Math.max(0, target.y - bed(target.x, target.z) - 0.32 * target.size) : 0
     if (c.owner) {
       this.select(c.owner)
@@ -234,7 +235,26 @@ export class Lens {
         this.target.y = mix(this.target.y, (left.y + height + c.y + 0.13 * c.size) / 3, hold)
         this.target.y += 0.42 * lift
         this.target.z = mix(this.target.z, (left.z + right.z) * 0.5, hold)
-        if (this.scenic && c.state === 'inspect') {
+        const rival = byId(this.pool, c.rival) ??
+          this.pool.crabs.find((o) => o.rival === c.id && o.watching === target?.id)
+        if (rival && !this.manual && !c.returning && c.state !== 'exchange' && !old) {
+          // Keep both approaches visible. In portrait the two crabs read
+          // better along the long axis of the screen than side by side.
+          const back = byId(this.pool, rival.shell)
+          const line = bearing(worn, back)
+          const portrait = this.camera.aspect < 0.8
+          const axis = line + (portrait ? 0 : Math.PI / 2)
+          this.heading = axis + (Math.cos(axis - this.heading) < 0 ? Math.PI : 0)
+          this.elevation = portrait ? 1.15 : 0.94
+          this.target.set(
+            (worn.x + back.x + 0.52 * right.x) / 2.52,
+            (worn.y + back.y + right.y) / 3,
+            (worn.z + back.z + 0.52 * right.z) / 2.52,
+          )
+          const extent = distance(worn, back) + 0.6 * (worn.size + back.size)
+          span = Math.max(span, extent * (portrait ? 0.64 : 1.08), 2 * distance(this.target, right) + right.size)
+          context = 1
+        } else if (this.scenic && c.state === 'inspect') {
           const neighbour = this.pool.crabs.find((other) => {
             if (other === c || distance(other, c) > 3.7 * c.size) return false
             if (other.watching === worn.id || other.watching === target.id) return true

@@ -483,6 +483,11 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
       const chew = pluck * (1 - listen)
       palps[i].rotation.set(0.18 * chew, side * (0.16 * chew - 0.11), 0.12 * side * chew)
     }
+    // The two long flagella probe the opening in alternating sweeps.
+    // Keep their roots fixed and let the same collision pass bend the tips.
+    const waiting = c.state === 'watch' && interest
+      ? aiming * (1 - smooth(0.94, 2.66, distance(c, interest) / c.size)) * (1 - listen)
+      : 0
     for (let i = 0; i < feelers.length; i++) {
       const { mesh, flex } = feelers[i]
       const s = i < 2 ? -1 : 1
@@ -497,6 +502,12 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
       const extend = first ? 1 - smooth(1.03, 1.56, remaining) : peek
       mesh.scale.z = 1 - 0.78 * tucked * (1 - extend * 0.81) - 0.49 * listen
       mesh.rotation.y -= s * (0.36 * listen + 0.28 * extend * tucked)
+      if (waiting && i % 2) {
+        const sweep = waiting * (0.5 + 0.5 * Math.sin(3.78 * c.elapsed + s * 1.57))
+        mesh.rotation.y += sweep * (glance * 0.32 - s * 0.24)
+        mesh.rotation.x += sweep * 0.18
+        mesh.scale.z += 0.125 * sweep
+      }
       if (i === 3 && part) {
         mesh.rotation.x += (part === 'eye' ? 0.34 : 0.18) * clean
         mesh.rotation.y -= 0.23 * clean

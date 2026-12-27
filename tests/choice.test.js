@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { createPool, byId, act, step, advanceSteps, PERIOD, STEP, tideHeight } from '../src/sim/pool.js'
 import { exchanges } from '../src/sim/replay.js'
 import { inspection } from '../src/sim/choice.js'
+import { bed } from '../src/sim/habitat.js'
+import { distance } from '../src/sim/math.js'
 
 test('noticing a shell does not reserve it, and familiarity and a close choice change the rhythm', () => {
   const p = advanceSteps(createPool(), 70)
@@ -211,4 +213,87 @@ test('a different crab keeps the thick shell and a disturbed trial cannot steal 
   assert.equal(c.shell, s.id)
   assert.equal(old.owner, null)
   assert.equal(c.target, null)
+})
+
+// Same sand patch and shells, with only the initial approach changed.
+function meeting(a, b, size = 0.9) {
+  const p = createPool()
+  const [first, second] = p.crabs
+  for (const [c, x] of [[first, a], [second, b]]) {
+    const yaw = -Math.sign(x) * Math.PI / 2
+    Object.assign(c, { x, z: 0, yaw, y: bed(x, 0), wait: 30 })
+    const s = byId(p, c.shell)
+    s.x = x - Math.sin(yaw) * s.size * 0.363
+    Object.assign(s, { z: 0, yaw, y: bed(s.x, 0) + 0.32 * s.size })
+  }
+  const shell = p.shells[3]
+  Object.assign(shell, {
+    x: 0, z: 0, y: bed(0, 0) + 0.32 * size, size,
+    offeredTo: first.id, kind: size > 1 ? 3 : 1,
+  })
+  first.wait = 0
+  step(p)
+  return { p, first, second, shell }
+}
+
+test('the nearer challenger can arrive first, but cannot dislodge braced claws', () => {
+  for (const late of [true, false]) {
+    const { p, first, second, shell } = late ? meeting(-1.14, 1.54) : meeting(-2.14, 1.04)
+    assert.equal(shell.claimed, first.id)
+    assert.equal(second.watching, shell.id)
+    assert.equal(second.target, null)
+    const from = distance(second, shell)
+    let waited = 0
+    for (let i = 0; i < 800; i++) {
+      step(p)
+      assert.ok(distance(first, second) > 0.98)
+      assert.equal(p.crabs.filter((c) => c.target === shell.id).length, shell.claimed ? 1 : 0)
+      if (first.state === 'inspect') {
+        assert.equal(shell.claimed, first.id)
+        assert.equal(second.state, 'watch')
+        assert.ok(distance(second, shell) < from)
+        waited++
+      }
+      if (second.state === 'settle') break
+    }
+    assert.equal(waited > 150, late)
+    const contacts = p.events.filter((e) => e.type === 'contact' && e.shell === shell.id)
+    assert.deepEqual(contacts.map((e) => e.crab), late ? [first.id, second.id] : [second.id])
+    assert.equal(shell.owner, second.id)
+    assert.equal(shell.claimed, null)
+  }
+})
+
+test('a smaller follower tests the vacated home during a trial before the first can turn back', () => {
+  const { p, first, second, shell } = meeting(-1.14, -2.68, 1.218)
+  const old = byId(p, first.shell)
+  assert.equal(second.watching, old.id)
+  assert.equal(old.claimed, null)
+  let overlap = 0
+  for (let i = 0; i < 960; i++) {
+    step(p)
+    if (old.owner === first.id) assert.equal(old.claimed, null)
+    if (first.state === 'trial' && second.state === 'inspect') {
+      assert.equal(old.owner, null)
+      assert.equal(old.claimed, second.id)
+      overlap++
+    }
+  }
+  assert.ok(overlap > 30)
+  assert.ok(first.lostOld && !first.returned)
+  assert.equal(shell.owner, first.id)
+  assert.equal(old.owner, second.id)
+  assert.equal(first.swaps, 1)
+  assert.equal(second.swaps, 1)
+})
+
+test('an interrupted watcher gives up its interest without releasing the other crab’s shell', () => {
+  const { p, first, second, shell } = meeting(-1.14, 1.54)
+  advanceSteps(p, 92)
+  act(p, { type: 'splash', x: second.x, z: second.z })
+  assert.equal(second.state, 'hide')
+  assert.equal(second.watching, null)
+  assert.equal(second.rival, null)
+  assert.equal(shell.claimed, first.id)
+  assert.equal(first.state, 'inspect')
 })

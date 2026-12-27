@@ -343,3 +343,26 @@ test('a close tap between the legs reaches sand, but a claw, shell and eye still
     assert.equal(lens.pick(892, 235, touch)?.id, 'shell-4')
   }
 })
+
+test('both crabs and the contested lip fit in a side view or a portrait frame until one backs off', () => {
+  const p = advanceSteps(createPool(51), 23741)
+  const [a, b] = p.crabs
+  assert.equal(b.rival, a.id)
+  assert.equal(a.target, b.watching)
+  const s = byId(p, a.target)
+  for (const [width, height] of [[1280, 720], [390, 844]]) {
+    for (const c of [a, b]) {
+      const lens = new Lens(p, canvas(width, height), cover)
+      lens.select(c.id)
+      lens.update(0, true)
+      for (const object of [a, b, s, byId(p, a.shell), byId(p, b.shell)]) {
+        const point = new Vector3().copy(object).project(lens.camera)
+        assert.ok(Math.abs(point.x) < 0.79 && Math.abs(point.y) < 0.66)
+      }
+    }
+  }
+  advanceSteps(p, 76)
+  assert.equal(s.claimed, b.id)
+  assert.equal(a.watching, s.id)
+  assert.equal(b.state, 'inspect')
+})
