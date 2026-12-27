@@ -1,6 +1,8 @@
 import { mix, noise, randomStream, smooth, TAU } from './math.js'
 import { swashAt } from './swash.js'
 
+export const RIPPLE_SPEED = 1.36
+
 // Sand hollows and their lowest lip. Local coordinates also delimit the
 // retained water in the renderer and the pointer hit test.
 export const basins = [

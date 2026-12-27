@@ -3,6 +3,7 @@ import { ANEMONE_BITE_INTERVAL, feedingTimeLeft, withinReach } from '../sim/food
 import { currentAt } from '../sim/current.js'
 import { surface } from '../sim/habitat.js'
 import { distance, smooth } from '../sim/math.js'
+import { crowns, mussels, stars, starPose } from '../sim/reef-life.js'
 
 const flow = {}
 
@@ -168,13 +169,21 @@ export class Observer {
           const until = groomingStart(c) - c.elapsed
           return c.id !== this.last && Number.isFinite(until) && until > 2.6 * rate && c.tuck < 0.05
         })
+        const star = starPose(stars[0], p.time)
+        const skimming = mussels.find((m) =>
+          Math.abs(m.x) < 3.9 && Math.abs(m.z) < 3.8 && m.w > 0.075 &&
+          Math.abs(m.y + m.w * 1.25 - p.level) < 0.085)
         const stills = [
           p.crabs.find((c) => c.state === 'walk'),
           p.fish[2],
           p.anemones.find((a) => a.open > 0.8),
           snail,
+          skimming,
+          star,
+          crowns.find((c) => Math.abs(c.x) > 2 && c.y > 0 && p.level > c.y + c.r),
         ].filter((o) => o && o.id !== this.last)
         if (snail && snail.id !== this.last && p.trend < 0 && p.level < 0.75) choice = snail
+        else if (star.reach > 0.82 && star.id !== this.last && p.level > star.probe.y) choice = star
         else if (resting) choice = resting
         else if (stills.length) choice = stills[this.quiet++ % stills.length]
       }

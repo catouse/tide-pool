@@ -61,3 +61,27 @@ test('flank roll follows both turns, interpolates with the tail and stays bounde
   }
   assert.ok(left < -0.1 && right > 0.1)
 })
+
+test('wide and close views preserve the same anemone tips and strike while changing detail', () => {
+  const p = advanceSteps(createPool(), 2882)
+  const animals = inhabitants(p)
+  const colony = animals.root.children.find((mesh) => mesh.geometry?.attributes.strike)
+  function pose(zoom) {
+    animals.update(p, zoom)
+    const { armTip, strike } = colony.geometry.attributes
+    const tips = new Map()
+    for (let i = 0; i < armTip.count; i++) {
+      const phase = armTip.getW(i)
+      if (phase) tips.set(phase, [armTip.getX(i), armTip.getY(i), armTip.getZ(i)])
+    }
+    const faces = animals.root.children.reduce((n, mesh) =>
+      n + (mesh.geometry ? mesh.geometry.index.count / 3 * mesh.count : 0), 0)
+    return { tips, faces, contact: strike.array.slice(0, 4) }
+  }
+  const close = pose(1), wide = pose(0)
+  assert.ok(close.tips.size > 70 && close.contact[3] > 0)
+  assert.deepEqual(wide.tips, close.tips)
+  assert.deepEqual(wide.contact, close.contact)
+  assert.ok(wide.faces < 0.65 * close.faces)
+  assert.deepEqual(pose(1), close)
+})

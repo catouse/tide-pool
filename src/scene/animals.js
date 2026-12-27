@@ -21,7 +21,7 @@ function blade() {
   return patch.geometry()
 }
 
-function minnow() {
+function minnow(close) {
   const p = new Patch()
   const rings = [
     [-0.175, 0, 0],
@@ -39,7 +39,7 @@ function minnow() {
   ]
   const scale = new Color()
   p.grid(
-    24,
+    close ? 24 : 16,
     rings.length - 1,
     (u, v, i, j) => {
       const [z, w, h] = rings[j],
@@ -55,9 +55,9 @@ function minnow() {
   p.oval(0, -0.0005, 0.172, 0.0091, 0.0012, 0.0058, 0x422933, 12, 6)
   for (const s of [-1, 1]) {
     p.oval(0.0186 * s, 0.0068, 0.152, 0.0018, 0.0022, 0.0028, 0x404045, 6, 4)
-    p.oval(0.027 * s, 0.009, 0.113, 0.009, 0.013, 0.013, 0xe6bc53, 14, 8)
-    p.oval(0.032 * s, 0.009, 0.115, 0.008, 0.009, 0.01, 0x10181b, 14, 8)
-    p.grid(12, 6, (u, v, i) => {
+    p.oval(0.027 * s, 0.009, 0.113, 0.009, 0.013, 0.013, 0xe6bc53, close ? 14 : 8, close ? 8 : 5)
+    p.oval(0.032 * s, 0.009, 0.115, 0.008, 0.009, 0.01, 0x10181b, close ? 14 : 8, close ? 8 : 5)
+    p.grid(close ? 12 : 6, close ? 6 : 3, (u, v, i) => {
       const width = 0.007 + 0.043 * v
       const tine = (0.037 + 0.039 * u ** 1.52) * v
       p.add(
@@ -70,16 +70,16 @@ function minnow() {
     })
     // Keep fin and operculum in the same draw as the body. The two UV
     // bands identify the moving parts, v measures distance from the hinge.
-    p.grid(10, 5, (u, v, i) => {
+    p.grid(close ? 10 : 6, close ? 5 : 3, (u, v, i) => {
       const fan = (0.61 + 0.35 * Math.sin(u * 2.9 + 0.41)) * v
       p.add(s * (0.038 + 0.024 * fan), -0.004 - (0.009 + 0.032 * u) * fan - 0.008 * u,
         0.048 - fan * (0.081 - 0.022 * u), i % 2 ? 0x908965 : 0xdcc279, u + 2, v)
     })
-    p.grid(12, 7, (u, v, i, j) => {
+    p.grid(close ? 12 : 6, close ? 7 : 4, (u, v) => {
       const y = (u - 0.5) * 0.064 - 0.002
       const z = 0.096 - 0.043 * v * (0.62 + 0.38 * Math.sin(Math.PI * u))
       const x = (0.034 + 0.008 * v) * Math.sqrt(1 - (y / 0.046) ** 2)
-      const tint = j === 7 ? 0x703c38 : i < 5 ? 0xf2d49a : i < 9 ? 0x9fc1c4 : 0x557a86
+      const tint = v === 1 ? 0x703c38 : u < 0.41 ? 0xf2d49a : u < 0.75 ? 0x9fc1c4 : 0x557a86
       p.add(x * s, y, z, tint, u + 4, v)
     })
   }
@@ -95,7 +95,7 @@ function minnow() {
   return p.geometry()
 }
 
-function polyp(kind, count) {
+function polyp(kind, count, close) {
   const rand = randomStream(741 + kind),
     p = new Patch()
   const [column, middle, tip, rim] = [
@@ -133,7 +133,8 @@ function polyp(kind, count) {
         j >= 6 ? tip : j === 0 ? column : tint, 0.55 + 0.57 * t, t]
     })
     const end = points.at(-1)
-    p.tube(points, 6)
+    if (close) p.tube(points, 6)
+    else p.tube(points.filter((_, j) => j % 2 === 0), 4)
     while (tips.length < (p.p.length / 3) * 4) tips.push(end[0], end[1], end[2], phase)
   }
   const geometry = p.geometry()
@@ -152,19 +153,29 @@ function tiltAt(x, z, r, out = new Quaternion()) {
 export function createAnimals(pool, mat) {
   const root = new Group()
   const snails = createSnails(mat)
-  const fish = new Instances(minnow(), mat.fish, pool.fish.length)
+  // Keep the same centres, tip locations and beat phases in the panorama.
+  // Only the number of rings and faces changes on the way into a close-up.
+  const detail = []
+  function animals(shape, material, count) {
+    const near = shape(true), far = shape(false)
+    const mesh = new Instances(near, material, count)
+    detail.push({ mesh, near, far })
+    return mesh
+  }
+  const fish = animals(minnow, mat.fish, pool.fish.length)
   const scraps = new Instances(blade(), mat.wet, pool.food.length + MAX_WRACK)
   const tilt = new Euler(0, 0, 0, 'YXZ')
   const slope = new Quaternion(),
     turn = new Quaternion()
   const colonies = [0, 1, 2].map((kind) => {
     const count = pool.anemones.filter((a) => a.kind === kind).length
-    return new Instances(polyp(kind, count), mat.anemone, count)
+    return animals((close) => polyp(kind, count, close), mat.anemone, count)
   })
   const origin = new Vector3(), inverse = new Quaternion()
   const normals = pool.anemones.map((a) => new Quaternion().setFromUnitVectors(up, normal.copy(a.axis)))
   root.add(fish, scraps, snails.root, ...colonies)
-  function update(p) {
+  function update(p, closeUp = 1) {
+    for (const { mesh, near, far } of detail) mesh.geometry = closeUp > 0.26 ? near : far
     snails.update(p)
     scraps.count = 0
     for (const f of p.food) {

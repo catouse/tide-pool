@@ -1,9 +1,12 @@
-import { Color, Group, Vector3 } from 'three'
-import { bed, surface, rocks, rockRadius, rockHeight } from '../sim/habitat.js'
+import { BufferAttribute, BufferGeometry, Float32BufferAttribute, Group, Vector3 } from 'three'
+import { surface } from '../sim/habitat.js'
 import { clamp, mix, randomStream, smooth, TAU } from '../sim/math.js'
 import { Patch } from './geometry.js'
-import { sites } from '../sim/grazing.js'
+import { aperture, barnacles, crowns, mussels, spineResponse, starPose, stars, urchins } from '../sim/reef-life.js'
 
+export { urchins }
+
+const sectors = 110, rings = 13
 const pick = (values, random) => values[Math.floor(random() * values.length)]
 
 // Sample one footprint around the route. The tube feet bridge fine cracks
@@ -22,34 +25,34 @@ function foothold(x, z) {
 
 // A sea star is a continuous five-lobed disc, draped over the local relief.
 // The arms have unequal lengths, curled tips and a line of pale ossicles.
-function seaStar(p, x, z, size, rotation, palette, random, [dx, dz, duration]) {
+function seaStar(p, site, palette, random, gait) {
+  const { x, z, r: size, rotation } = site
   const [orange, rust, cream] = palette
   const footholdAt = foothold(x, z)
   const base = footholdAt(x, z)
   const anchors = []
+  let leading
   const lobes = Array.from({ length: 5 }, () => [0.87 + random() * 0.19, random() * 0.4 - 0.2])
-  function at(u, v) {
-    const phase = u * 5,
-      k = Math.round(phase),
-      t = phase - k
+  function at(u, v, foot = false) {
+    const phase = u * 5, k = Math.round(phase), t = phase - k
     const [radius, bend] = lobes[k % 5]
     const length = 0.316 + (radius - 0.316) / (1 + Math.pow(Math.abs(t) * 5.65, 2.1))
     const d = length * size * v
     const a = u * TAU + rotation + bend * v * v * length
-    const height =
-      (0.044 + 0.154 * (1 - v ** 2.3) ** 0.67 + 0.034 * Math.cos(t * TAU) * v) *
-      (v < 0.96 ? 1 : 1 - (v - 0.96) * 32)
-    const px = x + Math.cos(a) * d,
-      pz = z + Math.sin(a) * d
+    const height = (0.047 + 0.154 * (1 - v ** 2.3) ** 0.67 + 0.034 * Math.cos(t * TAU) * v)
+      * (1 - 0.61 * smooth(0.96, 1, v))
+    const px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d
     const ground = clamp(footholdAt(px, pz), base - d * 0.57, base + d * 0.97)
-    anchors.push({ start: p.p.length, px, pz, ground, a, d, flex: v * v })
+    const probe = (1 - smooth(0.015, 0.41, Math.abs(phase - 2))) * v ** 2
+    anchors.push({ start: p.p.length, px, pz, ground, a, d, flex: v * v, probe, foot })
     return [px, ground + size * height, pz]
   }
   p.grid(
-    110,
-    13,
+    sectors,
+    rings,
     (u, v) => {
       const [px, py, pz] = at(u, v)
+      if (v === 1 && u === 2 / 5) leading = anchors.at(-1)
       p.add(px, py, pz, v > 0.86 ? rust : orange, u, v, 0.65 + 0.43 * random())
     },
     true,
@@ -62,68 +65,72 @@ function seaStar(p, x, z, size, rotation, palette, random, [dx, dz, duration]) {
           v = 0.1 + 0.81 * d
         const [px, py, pz] = at((i + row * 0.068 * (1 - d * 0.71)) / 5, v)
         const w = size * (0.012 + random() * 0.014) * (row === 0 ? 1.3 : 0.87)
-        p.oval(px, py, pz, w, w * 0.76, w, j % 3 === 0 || row === 0 ? cream : orange, 5, 3)
+        p.oval(px, py, pz, w, w * 0.65, w, j % 3 === 0 || row === 0 ? cream : orange, 6, 4)
+      }
+    }
+  }
+  // Two ranks of tube feet on each ray. Give each sucker its own
+  // attachment to the rock, below the moving line of marginal plates.
+  for (let arm = 0; arm < 5; arm++) {
+    for (const side of [-1, 1]) {
+      for (let j = 0; j < 8; j++) {
+        const u = (arm + side * (0.26 - j * 0.031)) / 5
+        const [px, py, pz] = at(u, 0.944, true)
+        const { ground, a } = anchors.at(-1)
+        const dx = size * Math.cos(a) * 0.044, dz = size * Math.sin(a) * 0.044
+        p.tube([
+          [px, py - size * 0.044, pz, size * 0.019, rust],
+          [px + dx * 0.86, ground + size * 0.051, pz + dz * 0.86, size * 0.012, 0xbd5e28],
+          [px + dx, ground + size * 0.022, pz + dz, size * 0.015, 0xe89c61],
+          [px + dx, ground + size * 0.013, pz + dz, size * 0.019, 0xd6935a],
+          [px + dx, ground + size * 0.006, pz + dz, size * 0.01, rust],
+        ], 4)
       }
     }
   }
   const end = p.p.length
-  // Bend the rays against the relief. Each plate rides its own patch of
-  // skin, including when a replay seeks backwards through a tide.
+  for (let i = 0; i < anchors.length; i++) {
+    const { start, a, flex, foot, probe } = anchors[i]
+    const stop = anchors[i + 1]?.start ?? end
+    for (let j = start / 3; j < stop / 3; j++)
+      gait.push(a, flex, size * (site === stars[0] ? 1 - 0.94 * probe : 1), foot ? p.uv[2 * j + 1] : 0)
+  }
+  // Bend each ray against the relief, carrying the attached feet and
+  // plates with it. Only the leading ray turns to investigate a mussel.
   return (time, rest, out) => {
-    const phase = (Math.PI * time) / duration
-    const travel = (1 - Math.cos(phase)) * 0.5
-    const side = 0.22 * Math.sin(phase)
-    const cx = x + dx * travel - dz * side,
-      cz = z + dz * travel + dx * side
+    const { x: cx, z: cz, phase, travel, probe, reach } = starPose(site, time)
     const h = footholdAt(cx, cz)
+    const twist = (a, flex) => travel * (0.23 + 0.16 * flex * Math.sin(3 * phase + 2 * a))
+    const direction = leading.a + twist(leading.a, 1)
+    const dx = probe ? probe.x - cx - leading.d * Math.cos(direction) : 0
+    const dz = probe ? probe.z - cz - leading.d * Math.sin(direction) : 0
     for (let i = 0; i < anchors.length; i++) {
-      const { start, px, pz, ground, a, d, flex } = anchors[i]
-      const bend = travel * (0.23 + 0.16 * flex * Math.sin(3 * phase + 2 * a))
-      const qx = cx + d * Math.cos(a + bend),
-        qz = cz + d * Math.sin(a + bend)
-      const lift = clamp(footholdAt(qx, qz), h - d * 0.57, h + d * 0.97) - ground
+      const { start, px, pz, ground, a, d, flex, probe: weight } = anchors[i]
+      const bend = twist(a, flex)
+      const qx = cx + d * Math.cos(a + bend) + dx * weight * reach
+      const qz = cz + d * Math.sin(a + bend) + dz * weight * reach
+      let level = clamp(footholdAt(qx, qz), h - d * 0.57, h + d * 0.97)
+      if (probe && weight > 0) {
+        const gap = Math.hypot(qx - probe.x, qz - probe.z)
+        level += 0.56 * probe.w * (1 - smooth(0, 1.65 * probe.w, gap))
+      }
       const stop = anchors[i + 1]?.start ?? end
       for (let j = start; j < stop; j += 3) {
         out[j] = rest[j] + (qx - px)
-        out[j + 1] = rest[j + 1] + lift
+        out[j + 1] = rest[j + 1] + (level - ground)
         out[j + 2] = rest[j + 2] + (qz - pz)
       }
     }
   }
 }
 
-export const urchins = [
-  [-3.5, -1.28, 0.34],
-  [-3.41, -0.97, 0.24],
-  [-1.93, -2.95, 0.22],
-  [1.71, -1.86, 0.31],
-  [2.24, -1.36, 0.21],
-  [-2.98, 1.83, 0.35],
-  [-3.63, 0.53, 0.29],
-  [3.18, -0.86, 0.25],
-  [3.74, 2.04, 0.22],
-].map(([x, z, r]) => [x, surface(x, z) + r * 0.16, z, r])
-
-// Project a passing shoal onto the crowns using the light that renders the
-// shadows. A glancing shadow only recruits the spines on that side.
 export function shadeSpines(p, sun, shade) {
-  shade.fill(0)
-  if (!p.day) return
-  for (let i = 0; i < urchins.length; i++) {
-    const [x, y, z, r] = urchins[i]
-    for (const f of p.fish) {
-      const height = f.y - y - r * 0.5
-      if (height <= 0) continue
-      const dx = f.x - x - (sun.x / sun.y) * height
-      const dz = f.z - z - (sun.z / sun.y) * height
-      const reach = r + f.size * 0.21
-      const d2 = dx * dx + dz * dz
-      if (d2 >= reach * reach) continue
-      const strength = p.day * smooth(0, 0.2, height) * (1 - smooth(0, reach * reach, d2))
-      shade[i * 3] += (dx / reach) * strength
-      shade[i * 3 + 1] += (dz / reach) * strength
-      shade[i * 3 + 2] += strength
-    }
+  const response = {}
+  for (const c of crowns) {
+    const { x, z, shade: shadow, alarm } = spineResponse(p, c, sun, response)
+    shade[c.index * 3] = x
+    shade[c.index * 3 + 1] = z
+    shade[c.index * 3 + 2] = shadow + 1.42 * alarm
   }
 }
 
@@ -153,96 +160,91 @@ function urchin(p, index, random) {
   for (let k = first; k < p.uv.length; k += 2) p.uv[k] = index + 1
 }
 
-function shellBed(p, random) {
-  const colors = [0xb4a68e, 0xd5c9ae, 0xb9b09b, 0xc2b495, 0xa59b87, 0xc8c3a9]
-  const up = new Vector3(),
-    tangent = new Vector3(),
-    across = new Vector3()
-  for (const rock of rocks.slice(0, 32)) {
-    if (rock.h < 0.7) continue
-    for (let k = 0; k < 4; k++) {
-      const a = TAU * random(),
-        frac = 0.45 + 0.49 * random()
-      const count = 4 + Math.floor(random() * 22)
-      const radius = rockRadius(rock, a) * frac
-      const x = rock.x + rock.w * radius * Math.cos(a),
-        z = rock.z + rock.d * radius * Math.sin(a)
-      const hasMussels = k === 2 && rock.h > 1
-      for (let j = 0; j < count; j++) {
-        const spread = 0.41 * Math.sqrt(random())
-        const px = x + spread * Math.cos(j * 2.4),
-          pz = z + spread * Math.sin(j * 2.4)
-        const y = surface(px, pz)
-        if (y < bed(px, pz) + 0.13 || y > 2.23) continue
-        const w = (0.027 + 0.058 * random()) * (hasMussels ? 1.3 : 0.68)
-        const tint = pick(colors, random)
-        // Sample before thinning so mussels, urchins and kelp stay in place.
-        const h = hasMussels ? 0 : w * (0.55 + random() * 0.38)
-        const grazed = sites.some((site) => Math.hypot(site.x - px, site.z - pz) < 0.43 + w)
-        if (grazed && !hasMussels) continue
-        if (!hasMussels && (k !== 0 || j >= 2 || y > 1.75)) continue
-        const dx = surface(px - w * 0.6, pz) - surface(px + w * 0.6, pz)
-        const dz = surface(px, pz - w * 0.6) - surface(px, pz + w * 0.6)
-        up.set(dx, w * 1.2, dz).normalize()
-        tangent.set(-up.z, 0, up.x).normalize()
-        if (!tangent.lengthSq()) tangent.set(1, 0, 0)
-        across.crossVectors(tangent, up)
-        if (hasMussels) {
-          const hue = new Color(pick([0x14212d, 0x212133, 0x332a29, 0x262739, 0x24283c], random))
-          const yaw = random() * 1.2 - 0.6
-          if (grazed) continue
-          const axis = across.clone().applyAxisAngle(up, yaw)
-          const side = tangent.clone().applyAxisAngle(up, yaw)
-          // The hinge is narrow and anchored against the stone. Both valves
-          // broaden towards the free end, following the local slope.
-          p.grid(9, 7, (u, v) => {
-            const a = u * TAU
-            const width = w * Math.sin(v * Math.PI) ** 0.55 * (0.38 + 0.64 * v)
-            const along = (v - 0.5) * w * 3.35
-            const span = width * (Math.sin(a) + 0.28 * v)
-            const lift = width * Math.cos(a) * 0.83 + (v - 0.15) * w * 0.57
-            const bands = 0.93 + 0.19 * Math.sin(37 * v + 0.7 * Math.cos(a)) + 0.22 * Math.cos(a)
-            p.add(
-              px + axis.x * along + side.x * span + up.x * lift,
-              y + axis.y * along + side.y * span + up.y * lift,
-              pz + axis.z * along + side.z * span + up.z * lift,
-              v > 0.96 ? 0x685c50 : hue, u, v, bands,
-            )
-          }, true, true)
-        } else {
-          // Low shells with pale, closed plates instead of deep round openings.
-          const layers = [
-            [-0.65, 1.02, 0x776e5a],
-            [0.25, 0.88, tint],
-            [1, 0.53, tint],
-            [0.88, 0.34, 0xb6ad95],
-            [0.79, 0, 0x928973],
-          ]
-          p.grid(
-            8,
-            4,
-            (u, v, i, l) => {
-              const [f, r, c] = layers[l]
-              const a = u * TAU,
-                a1 = w * r * Math.cos(a),
-                a2 = w * r * Math.sin(a)
-              const lift = h * (f + r * (i % 2 ? 0.06 : -0.08))
-              p.add(
-                px + tangent.x * a1 + across.x * a2 + up.x * lift,
-                y + tangent.y * a1 + across.y * a2 + up.y * lift,
-                pz + tangent.z * a1 + across.z * a2 + up.z * lift,
-                c,
-                u,
-                v,
-                i % 2 ? 0.8 : 1.06,
-              )
-            },
-            true,
-          )
-        }
+function shellBed(mat) {
+  const plates = new Patch(), shells = new Patch(), motion = []
+  const up = new Vector3(), tangent = new Vector3(), across = new Vector3()
+  for (const item of [...barnacles, ...mussels]) {
+    const { x: px, y, z: pz, w, h, tint } = item
+    const dx = surface(px - w * 0.6, pz) - surface(px + w * 0.6, pz)
+    const dz = surface(px, pz - w * 0.6) - surface(px, pz + w * 0.6)
+    up.set(dx, w * 1.2, dz).normalize()
+    tangent.set(-up.z, 0, up.x).normalize()
+    if (!tangent.lengthSq()) tangent.set(1, 0, 0)
+    across.crossVectors(tangent, up)
+    if (item.species === 'mussel') {
+      const axis = across.clone().applyAxisAngle(up, item.twist)
+      const side = tangent.clone().applyAxisAngle(up, item.twist)
+      // A shared hinge and two independently shaded halves. Stretch the
+      // orange mantle between the lips as they separate at the free end.
+      function point(u, v, sign) {
+        const a = u * Math.PI
+        const width = w * Math.sin(v * Math.PI) ** 0.55 * (0.38 + 0.64 * v)
+        const along = (v - 0.5) * w * 3.35
+        const span = width * ((sign ? sign * Math.sin(a) : 0) + 0.28 * v)
+        const curve = sign ? Math.cos(a) : 1 - 0.16 * Math.sin(a)
+        const lift = width * curve * 0.83 + (v - 0.15) * w * 0.57
+        const bands = 0.91 + 0.17 * Math.sin(37 * v + 0.7 * curve) + 0.26 * curve
+        const hue = sign ? (u === 0 || v > 0.96 ? 0x554a42 : item.hue) : u === 0.5 ? 0x260d0b : 0xf6a45b
+        shells.add(
+          px + axis.x * along + side.x * span + up.x * lift,
+          y + axis.y * along + side.y * span + up.y * lift,
+          pz + axis.z * along + side.z * span + up.z * lift,
+          hue, sign ? u : 2 + u, v, bands,
+        )
+        const gap = 0.75 * w * v ** 1.44 * Math.sin(v * Math.PI) ** 0.3 * (sign ? sign * (1 - u) : 2 * u - 1)
+        motion.push(side.x * gap, side.y * gap, side.z * gap, item.index)
       }
+      for (const sign of [-1, 1]) shells.grid(5, 8, (u, v) => point(u, v, sign))
+      shells.grid(2, 8, (u, v) => point(u, v, 0))
+      continue
     }
+    // Low shells with pale, closed plates instead of deep round openings.
+    const layers = [
+      [-0.65, 1.02, 0x776e5a],
+      [0.25, 0.88, tint],
+      [1, 0.53, tint],
+      [0.88, 0.34, 0xb6ad95],
+      [0.79, 0, 0x928973],
+    ]
+    plates.grid(
+      8,
+      4,
+      (u, v, i, l) => {
+        const [f, r, c] = layers[l]
+        const a = u * TAU,
+          a1 = w * r * Math.cos(a),
+          a2 = w * r * Math.sin(a)
+        const lift = h * (f + r * (i % 2 ? 0.06 : -0.08))
+        plates.add(
+          px + tangent.x * a1 + across.x * a2 + up.x * lift,
+          y + tangent.y * a1 + across.y * a2 + up.y * lift,
+          pz + tangent.z * a1 + across.z * a2 + up.z * lift,
+          c,
+          u,
+          v,
+          i % 2 ? 0.8 : 1.06,
+        )
+      },
+      true,
+    )
   }
+  const valves = shells.mesh(mat.mussel)
+  valves.geometry.setAttribute('valve', new Float32BufferAttribute(motion, 4))
+  valves.userData.excursion = new Vector3(0.062, 0.062, 0.062)
+  return { valves, barnacles: plates.mesh(mat.wet) }
+}
+
+// Keep the centreline of each blade outside the grazed ring around a
+// crown. The edges can still brush the moving spines as the tide turns.
+const stations = [0.12, 0.32, 0.51, 0.72, 0.9, 1]
+function grazed(x, y, z) {
+  for (const c of crowns) {
+    const dy = (y - c.y) / c.r
+    if (dy < -0.25 || dy > 2.92) continue
+    const radius = c.r * (1.02 - 0.14 * smooth(0.52, 2.8, dy))
+    if ((x - c.x) ** 2 + (z - c.z) ** 2 < radius * radius) return true
+  }
+  return false
 }
 
 function lettuce(p, x, z, scale, random, colors) {
@@ -255,6 +257,11 @@ function lettuce(p, x, z, scale, random, colors) {
     const w = (0.07 + 0.103 * random()) * scale
     const curl = random() * 0.68
     const c = pick(colors, random)
+    const rise = (v) => L * (v * (1.53 - spread) - v ** 3 * (0.16 + spread * 0.45))
+    if (stations.some((v) => {
+      const rad = v * L * spread, yaw = a + v * curl
+      return grazed(x + Math.sin(yaw) * rad, y + rise(v), z + Math.cos(yaw) * rad)
+    })) continue
     p.grid(6, 10, (u, v, i, k) => {
       const rad = v * L * spread,
         yaw = a + v * curl
@@ -264,7 +271,7 @@ function lettuce(p, x, z, scale, random, colors) {
       const across = b * w * Math.pow(Math.sin(v * Math.PI * 0.98), 0.53) *
         (0.77 + v * 0.57 + folds) * (torn ? 0.71 : 1)
       const height =
-        L * (v * (1.53 - spread) - v * v * v * (0.16 + spread * 0.45)) +
+        rise(v) +
         w * (Math.sin(b * 4 + v * 7 + a) * 0.33 + 0.57 * folds * Math.abs(b) + 0.45 * b * b) * v
       p.add(
         x + Math.sin(yaw) * rad + Math.cos(yaw) * across,
@@ -287,14 +294,19 @@ function rockweed(p, x, z, h, random) {
     const bend = (0.42 + random() * 0.83) * h,
       len = (0.47 + random() * 0.67) * h,
       curl = random() * 0.68
+    const length = (v) => bend * v ** 1.55 + 0.05 * Math.sin(v * 7)
+    const rise = (v) => y - 0.038 + len * Math.sin(v * 1.85) * 0.77 + 0.11 * Math.cos(v * 8.1 + a) * v
+    if (stations.some((v) => {
+      const rad = length(v), yaw = a + v * curl
+      return grazed(x + Math.sin(yaw) * rad, rise(v), z + Math.cos(yaw) * rad)
+    })) continue
     p.grid(4, 13, (u, v, i, k) => {
       const b = u * 2 - 1,
         yaw = a + curl * v
       const torn = i === (j % 2 ? 0 : 4) && k === 6 + j % 6 && curl > 0.48
       const w = (torn ? 0.033 : 0.058) * len * (0.105 + Math.sin(Math.PI * v * 0.985) * 0.99) *
         (1 + 0.19 * Math.sin(33 * v + u * 2 + a))
-      const reach = bend * v ** 1.55 + 0.05 * Math.sin(v * 7)
-      const py = y - 0.038 + len * Math.sin(v * 1.85) * 0.77 + 0.11 * Math.cos(v * 8.1 + a) * v
+      const reach = length(v), py = rise(v)
       p.add(
         x + Math.sin(yaw) * reach + Math.cos(yaw) * b * w,
         py + b * b * w * 0.3 + (i === 2 ? 0.09 * w : 0),
@@ -379,36 +391,45 @@ function wrack(mat, random) {
 }
 
 export function createReef(mat) {
-  const root = new Group(),
-    random = randomStream(7393)
-  const stars = new Patch(),
-    armour = new Patch(),
-    spines = new Patch()
-  const creep = [
-    seaStar(stars, -2.94, 1.15, 0.615, 0.21, [0xea5615, 0xb5360e, 0xffb659], random, [-0.24, -0.065, 1380]),
-    seaStar(stars, 2.49, -0.48, 0.49, 0.58, [0xf68934, 0xb74616, 0xffdab1], random, [-0.38, 0.14, 1010]),
-    seaStar(stars, 3.45, 2.36, 0.44, -0.26, [0xae444b, 0x791e39, 0xff9b7e], random, [-0.46, -0.21, 1750]),
-    seaStar(stars, -2.36, -2.64, 0.46, -0.14, [0xee6734, 0xb93c22, 0xffae55], random, [0.31, 0.26, 1190]),
+  const root = new Group(), raysPatch = new Patch(), spines = new Patch()
+  const starRandom = randomStream(7393)
+  const colors = [
+    [0xea5615, 0xb5360e, 0xffb659],
+    [0xf68934, 0xb74616, 0xffdab1],
+    [0xae444b, 0x791e39, 0xff9b7e],
+    [0xee6734, 0xb93c22, 0xffae55],
   ]
-  shellBed(armour, random)
+  const gait = []
+  const creep = stars.map((s, i) => seaStar(raysPatch, s, colors[i], starRandom, gait))
+  const bed = shellBed(mat)
+  // Preserve the surveyed crowns and kelp independently of surface detail.
+  const random = randomStream(-1061002634)
   for (let i = 0; i < urchins.length; i++) urchin(spines, i, random)
   const weeds = wrack(mat, random)
-  const rays = stars.mesh(mat.wet)
-  rays.userData.excursion = new Vector3(0.68, 0.6, 0.55)
+  const rays = raysPatch.mesh(mat.star)
+  rays.geometry.setAttribute('gait', new Float32BufferAttribute(gait, 4))
+  rays.userData.excursion = new Vector3(0.68, 0.66, 0.55)
   const urchinBed = spines.mesh(mat.spines)
   urchinBed.userData.excursion = new Vector3(0.11, 0.11, 0.11)
-  root.add(rays, armour.mesh(mat.wet), urchinBed, weeds)
+  root.add(rays, bed.barnacles, urchinBed, weeds, bed.valves)
   const points = rays.geometry.attributes.position
   const rest = points.array.slice()
   let last = 0
   function update(p) {
+    if (mat.mussel) {
+      const gaps = mat.mussel.uniforms.gaps.value
+      const west = starPose(stars[0], p.time)
+      for (const m of mussels) gaps[m.index] = aperture(p, m, west)
+    }
     // A half-second of travel is under a tenth of a millimetre.
     const time = Math.floor(p.time * 2) / 2
     if (time === last) return
     last = time
     for (const move of creep) move(time, rest, points.array)
     points.needsUpdate = true
-    rays.geometry.computeVertexNormals()
+    // Feet and plates translate as rigid pieces. Only the disc bends.
+    for (const disc of discs) disc.computeVertexNormals()
+    rays.geometry.attributes.normal.needsUpdate = true
   }
 
   // A small height map of the actual fronds avoids raycasting the entire
@@ -425,5 +446,43 @@ export function createReef(mat) {
     if (Math.abs(x) >= 8 || Math.abs(z) >= 8) return y
     return Math.max(y, canopy[cell(x, z)])
   }
-  return { root, cover, update }
+  // Keep one local index pattern per shape before the coast is partitioned.
+  // Only test the candidate's skin. Plates, feet and spines need no mesh scan.
+  function pattern(mesh, count, length = mesh.geometry.index.count / count) {
+    const position = mesh.geometry.attributes.position
+    return { position, stride: position.count / count, indices: mesh.geometry.index.array.slice(0, length) }
+  }
+  const skin = pattern(rays, stars.length, sectors * rings * 6)
+  const shell = pattern(bed.valves, mussels.length)
+  const discs = stars.map(({ index }) => {
+    const disc = new BufferGeometry()
+    const start = index * skin.stride * 3
+    for (const key of ['position', 'normal']) {
+      const data = rays.geometry.attributes[key].array.subarray(start, start + 3 * sectors * (rings + 1))
+      disc.setAttribute(key, new BufferAttribute(data, 3))
+    }
+    disc.setIndex(new BufferAttribute(skin.indices, 1))
+    return disc
+  })
+  const vertex = new Vector3()
+  const a = new Vector3(), b = new Vector3(), c = new Vector3(), point = new Vector3()
+  function pick(ray, subject) {
+    const isStar = subject.species === 'star'
+    const { position, stride, indices } = isStar ? skin : shell
+    const offset = subject.index * stride
+    const gap = !isStar && mat.mussel?.uniforms.gaps.value[subject.index]
+    function at(target, i) {
+      target.fromBufferAttribute(position, offset + i)
+      if (gap) target.addScaledVector(vertex.fromBufferAttribute(bed.valves.geometry.attributes.valve, offset + i), gap)
+    }
+    let nearest = Infinity
+    for (let i = 0; i < indices.length; i += 3) {
+      at(a, indices[i])
+      at(b, indices[i + 1])
+      at(c, indices[i + 2])
+      if (ray.intersectTriangle(a, b, c, false, point)) nearest = Math.min(nearest, ray.origin.distanceTo(point))
+    }
+    return nearest
+  }
+  return { root, cover, update, pick }
 }

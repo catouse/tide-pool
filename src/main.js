@@ -129,7 +129,8 @@ async function start() {
     shells.update(view, lens.camera)
     crabs.update(view, shells.models)
     lens.pickable = pickable
-    animals.update(view)
+    lens.reefPick = reef.pick
+    animals.update(view, lens.closeUp)
     reef.update(view)
     grounding.update(view, shells.models)
     ocean.draw(view, lens.camera, lens.autofocus(crabs, shells.models), lens.closeUp, still, player.press)

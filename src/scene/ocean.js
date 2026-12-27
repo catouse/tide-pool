@@ -26,7 +26,8 @@ import { WIDTH, HEIGHT, writeCurrent } from '../sim/current.js'
 import { basins, waterAt } from '../sim/habitat.js'
 import { localWater } from './materials.js'
 import { RIPPLE_SPEED } from '../sim/pool.js'
-import { shadeSpines, urchins } from './reef.js'
+import { shadeSpines } from './reef.js'
+import { sunlight, urchins } from '../sim/reef-life.js'
 
 function waves() {
   const n = 256,
@@ -368,14 +369,8 @@ function target(size) {
   return t
 }
 
-// A low grazing angle at first light lets the actual ridge cast a long
-// shadow. Keep the higher fill angle through the rest of the night.
 export function sunDirection(hour, sun) {
-  const arc = ((hour - 12) * Math.PI) / 12
-  const height = Math.cos(arc) ** 2
-  const low = smooth(3.65, 5.11, hour) * (1 - smooth(7.8, 8.65, hour))
-  const rise = 0.135 + 0.57 * smooth(5.55, 8.45, hour)
-  return sun.set(0.86 * Math.sin(arc), mix(0.59 + 0.45 * height, rise, low), -0.38 - 0.1 * height).normalize()
+  return sun.copy(sunlight(hour)).normalize()
 }
 
 export function createOcean(canvas) {

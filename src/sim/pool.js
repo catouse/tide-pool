@@ -1,5 +1,6 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
-import { basins, bed, clearOfRocks, surface, waterAt } from './habitat.js'
+import { basins, bed, clearOfRocks, surface, waterAt, RIPPLE_SPEED } from './habitat.js'
+import { reefSubject } from './reef-life.js'
 import { ledges, runoff } from './runoff.js'
 import { offerings, assess, cost, load, unwieldy, weather, advantage, inspection } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
@@ -168,7 +169,7 @@ export function byId(pool, id) {
   if (id.startsWith('fish-')) return pool.fish.find((f) => f.id === id)
   if (id.startsWith('snail-')) return pool.snails.find((s) => s.id === id)
   if (id.startsWith('anemone-')) return pool.anemones.find((s) => s.id === id)
-  return pool.crabs.find((c) => c.id === id) ?? pool.shells.find((s) => s.id === id)
+  return pool.crabs.find((c) => c.id === id) ?? pool.shells.find((s) => s.id === id) ?? reefSubject(id, pool.time)
 }
 
 function log(p, type, c, s) {
@@ -209,9 +210,10 @@ function ripple(p, x, z, strength, kind = 'splash') {
   return hit
 }
 
+export { RIPPLE_SPEED }
+
 // The front reaches the near legs before the centre of the carapace.
 // Each animal senses a given crest at most once, including on a rewind.
-export const RIPPLE_SPEED = 1.36
 function sense(p, c, hit) {
   const bit = 1 << c.profile
   if (hit.heard & bit) return

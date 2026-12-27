@@ -2,7 +2,9 @@ import { DoubleSide, RepeatWrapping, ShaderMaterial, TextureLoader } from 'three
 import { WIDTH, HEIGHT } from '../sim/current.js'
 import { basins, highestLip } from '../sim/habitat.js'
 import { sites, SPAN } from '../sim/grazing.js'
-import { urchins } from './reef.js'
+import { mussels, urchins } from '../sim/reef-life.js'
+
+const valveSlots = Math.ceil(mussels.length / 4)
 
 export const localWater = /* glsl */ `
   uniform vec4 basins[${basins.length}];
@@ -46,6 +48,13 @@ const vertex = /* glsl */ `
     uniform vec4 crowns[${urchins.length}];
     uniform vec3 spineShade[${urchins.length}];
   #endif
+  #ifdef STAR
+    attribute vec4 gait;
+  #endif
+  #ifdef MUSSEL
+    attribute vec4 valve;
+    uniform vec4 gaps[${valveSlots}];
+  #endif
   #ifdef FRONDS
     uniform vec4 walkers[3];
   #endif
@@ -55,6 +64,21 @@ const vertex = /* glsl */ `
   void main() {
     vec3 p = position;
     vec3 n = normal;
+    #ifdef MUSSEL
+      int slot = int(valve.w);
+      p += valve.xyz * gaps[slot / 4][slot % 4];
+    #endif
+    #ifdef STAR
+      // A travelling arch lifts the tip. Suckers stay planted through
+      // the power stroke, then tuck up and reach ahead in sequence.
+      float wet = smoothstep(-.04,.24,water-position.y);
+      float wave = .83*time + 4.*gait.x + 7.*gait.y;
+      float rise = smoothstep(-.1,.97,sin(wave));
+      float stepUp = smoothstep(.01,.93,sin(2.*wave));
+      float lift = mix(.073*rise*gait.y,.061*stepUp,gait.w);
+      p.y += gait.z * wet * lift;
+      p.xz += vec2(cos(gait.x),sin(gait.x)) * gait.z * wet * gait.w * .045 * stepUp * cos(2.*wave);
+    #endif
     #ifdef SHOAL
       float beat = beats[gl_InstanceID], bank = banks[gl_InstanceID];
       float side = sign(p.x), id = float(gl_InstanceID);
@@ -140,7 +164,8 @@ const vertex = /* glsl */ `
         vec3 axis = normalize(stem);
         float alert = clamp(shade.z + 1.4 * dot(axis.xz, shade.xy), 0., 1.);
         vec2 push = current * .087 * smoothstep(-.06, .06, water - P.y);
-        vec3 lean = vec3(push.x, .23 * alert, push.y);
+        float flex = .024 * sin(1.3*time + 7.*axis.x - 4.*axis.z);
+        vec3 lean = vec3(push.x + flex * axis.z, .32 * alert, push.y - flex * axis.x);
         vec3 tilt = normalize(axis + lean) - axis;
         P += tilt * max(0., length(stem) - .34 * crown.w);
         N = normalize(N - axis * dot(tilt, N));
@@ -367,11 +392,30 @@ const solid = /* glsl */ `
     if(dot(n, cameraPosition-P) < 0.) n = -n;
     vec3 base = C;
     float ao = 1.;
+    #ifdef MUSSEL
+      float ridge = 170.*UV.y+1.6*cos(3.14*UV.x);
+      float growth = cos(ridge)*(1.-smoothstep(1.,3.2,fwidth(ridge)));
+      float graze = pow(1.-abs(dot(n,normalize(cameraPosition-P))),2.);
+      if (UV.x <= 1.) {
+        base *= .97 + .21*growth;
+        base += vec3(.025,.052,.081)*(.14+.86*graze)*(.7+.3*sin(27.*UV.y));
+      } else {
+        base *= .62+.16*growth;
+      }
+    #endif
     #ifdef MOTTLE
       vec2 p = local.xz * 6. + local.y * vec2(2.34,4.3);
       vec3 noise = texture2D(grain,p).rgb;
       n = normalize(n + (noise-.5)*.21);
       base *= .65+noise.g*.61;
+    #endif
+    #ifdef STAR
+      vec2 skin = local.xz*1.7 + local.y*vec2(.67,-1.74);
+      vec3 pores = texture2D(grain,skin*12.).rgb;
+      float grains = smoothstep(.37,.81,pores.b);
+      base *= .89 + .32*grains;
+      base += vec3(.09,.053,.02)*smoothstep(.68,.86,pores.g);
+      n = normalize(n + (pores-.5)*.32);
     #endif
     #ifdef FRONDS
       float ridge = abs(UV.x-.5);
@@ -453,7 +497,7 @@ const solid = /* glsl */ `
 export function material(shared, body, extra = {}, defines = {}) {
   return new ShaderMaterial({
     // Deforming geometry uses the same vertex program for its silhouette.
-    allowOverride: !(defines.FRONDS || defines.SHOAL || defines.ANEMONE || defines.SPINES),
+    allowOverride: !(defines.FRONDS || defines.SHOAL || defines.ANEMONE || defines.SPINES || defines.STAR || defines.MUSSEL),
     vertexShader: vertex,
     fragmentShader: common + body,
     side: DoubleSide,
@@ -490,6 +534,8 @@ export async function materials(shared) {
     }, { SHOAL: 1 }),
     anemone: material(shared, solid, { gloss: 63, spec: 0.29 }, { ANEMONE: 1 }),
     spines: material(shared, solid, { gloss: 30, spec: 0.08, crowns: urchins.flat() }, { SPINES: 1 }),
+    star: material(shared, solid, { gloss: 63, spec: 0.19 }, { STAR: 1, MOTTLE: 1 }),
+    mussel: material(shared, solid, { gloss: 96, spec: 0.39, gaps: new Float32Array(valveSlots * 4) }, { MUSSEL: 1 }),
     soft: material(shared, solid, { gloss: 30, spec: 0.08 }),
   }
 }

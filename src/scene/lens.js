@@ -3,6 +3,7 @@ import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
 import { byId, EXCHANGE, groomingStart } from '../sim/pool.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
 import { ledges } from '../sim/runoff.js'
+import { crowns, mussels, starPose, stars } from '../sim/reef-life.js'
 
 const origin = new Vector3(0, 0.34, 0)
 const world = new Vector3()
@@ -70,6 +71,8 @@ export class Lens {
     this.exchange = null
     this.factor = 1
     this.elevation = obj.species === 'fish' ? 0.65 : obj.species ? 0.94 : 0.71
+    if (obj.species === 'star') this.elevation = 1.05
+    if (obj.species === 'mussel') this.elevation = 0.77
     this.heading = obj.species === 'kelp' ? this.yaw : this.clearAngle(obj.yaw, obj)
   }
 
@@ -116,6 +119,10 @@ export class Lens {
           ? [-1.09, 1.09, -0.52, 0.52, 0]
           : [-0.41, 0.41, 0]
     const points = [{ x: c.x, y: c.y + (c.shell ? 0.22 * c.size : 0), z: c.z }]
+    if (c.species === 'mussel' || c.species === 'urchin') {
+      offsets.reverse()
+      offsets.push(-0.96, 0.96, -1.4, 1.4)
+    }
     // A gap down the centre alone can still hide the head and tail.
     if (c.species === 'fish') {
       offsets.unshift(-1.36, 1.36, -2.25, 2.25)
@@ -188,8 +195,9 @@ export class Lens {
     let span = (minnow ? 0.84 : 1.77) * c.size,
       context = 0
     if (!worn) {
-      const raised = c.species === 'snail' || c.species === 'anemone'
-      this.target.set(c.x, c.y + (raised ? 0.238 * c.size : 0), c.z)
+      const raised = c.species === 'snail' || c.species === 'anemone' || c.species === 'urchin'
+      this.target.set(c.x, c.y + (raised ? 0.238 * c.size : c.w ? 0.64 * c.w : 0), c.z)
+      if (c.species === 'star' && c.probe) this.target.lerp(c.probe, 0.18 * c.reach)
       if (this.scenic && c.species === 'snail') {
         // The camera rests on a patch of reef. Let the snail wander within
         // it and leave the neighbouring ledge and its drips in the shot.
@@ -549,10 +557,13 @@ export class Lens {
         if (obj) detail = { id: obj.userData.id, distance: hit.distance }
       }
     }
-    const check = (id, px, py, pz, size, solid = false) => {
+    let reefDepth = Infinity
+    const check = (id, px, py, pz, size, solid = false, resident = null) => {
       eye.set(px, py, pz)
       const d = eye.distanceTo(cam.position)
-      const radius = Math.max(touch ? 23 : 13, (size * b.height * cam.projectionMatrix.elements[5]) / (d * 2))
+      const projected = (size * b.height * cam.projectionMatrix.elements[5]) / (d * 2)
+      const minimum = resident?.species === 'mussel' ? (touch ? 15 : 7) : (touch ? 23 : 13)
+      const radius = Math.max(minimum, projected)
       front.copy(eye).project(cam)
       if (front.z < 0 || front.z > 1) return
       const atX = b.left + (front.x + 1) * b.width * 0.5,
@@ -560,12 +571,22 @@ export class Lens {
       const exact = solid && this.pickable && this.closeUp > 0.5 && radius > (touch ? 55 : 32)
       if (exact && detail?.id !== id) return
       if (!solid && detail && d - size > detail.distance) return
-      const score = exact ? 0.96 : Math.hypot(x - atX, y - atY) / radius
-      if (score > closest) return
+      let score = exact ? 0.96 : Math.hypot(x - atX, y - atY) / radius
+      let depth = Infinity
+      if (resident && score < 1.34 && projected > minimum && this.reefPick) {
+        ray.setFromCamera({ x: 2 * (x - b.left) / b.width - 1, y: 1 - 2 * (y - b.top) / b.height }, cam)
+        depth = this.reefPick(ray.ray, resident)
+        if (depth < Infinity) {
+          if (depth >= reefDepth) return
+          score = Math.min(0.88, score * 0.73)
+        } else if (resident.species === 'star' || !touch || score > 0.72) return
+      }
+      if (score > closest && !(depth < reefDepth && reefDepth < Infinity)) return
       for (let i = 0.1; i < d - 0.1; i += 0.12) {
         world.lerpVectors(eye, cam.position, i / d)
         if (surface(world.x, world.z) > world.y + 0.03) return
       }
+      reefDepth = depth
       closest = score
       chosen = { id, x: atX, y: atY, radius }
     }
@@ -578,6 +599,12 @@ export class Lens {
     for (const f of this.pool.food) {
       if (f.bites) check(f.id, f.x, f.y, f.z, 0.068 + 0.028 * f.bites)
     }
+    for (const site of stars) {
+      const s = starPose(site, this.pool.time)
+      check(s.id, s.x, s.y, s.z, s.r, false, s)
+    }
+    for (const c of crowns) check(c.id, c.x, c.y + c.r * 0.24, c.z, c.r)
+    for (const m of mussels) check(m.id, m.x, m.y + m.w * 0.67, m.z, m.w * 1.56, false, m)
     return chosen
   }
 }

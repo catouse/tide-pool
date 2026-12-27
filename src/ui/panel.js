@@ -2,6 +2,7 @@ import { byId, tideHeight, tideLabel, act, dropSize, EXCHANGE, STEP, HIGH, LOW, 
 import { names } from '../scene/shells.js'
 import { offerings } from '../sim/choice.js'
 import { waterAt } from '../sim/habitat.js'
+import { aperture, disturbance, spineResponse } from '../sim/reef-life.js'
 import { icon, shellIcon } from './icons.js'
 import { Soundscape } from './sound.js'
 
@@ -161,6 +162,23 @@ function markup() {
 }
 
 function actionText(pool, c) {
+  if (c.species === 'star') {
+    if (c.reach > 0.97) return '海星的腕尖贴上了贻贝'
+    if (c.reach > 0.2) return Math.sin(c.phase) > 0 ? '海星正向贻贝伸出腕足' : '海星缓缓离开贻贝'
+    return waterAt(pool, c.x, c.z) < c.y ? '海星紧贴露出的岩面' : '海星用管足沿岩面爬行'
+  }
+  if (c.species === 'urchin') {
+    const { shade, alarm } = spineResponse(pool, c)
+    if (alarm > 0.15) return '波纹传来，海胆竖起棘刺'
+    if (shade > 0.13) return '阴影掠过，海胆一侧的棘刺立起'
+    return waterAt(pool, c.x, c.z) < c.y ? '海胆伏在露出的岩面上' : '海胆的棘刺随水流微微摆动'
+  }
+  if (c.species === 'mussel') {
+    const open = aperture(pool, c)
+    if (waterAt(pool, c.x, c.z) <= c.y + c.w * 0.64) return '贻贝合紧双壳，等待涨潮'
+    if (disturbance(pool, c) > 0.15) return '波纹传来，贻贝迅速合壳'
+    return open > 0.6 ? '贻贝张开一道缝，滤食水中的颗粒' : open > 0 ? '贻贝微微张开双壳' : '海星的腕尖碰到了贻贝'
+  }
   if (c.species === 'kelp') {
     if (c.heldBy?.startsWith('anemone-')) return '海葵卷住了藻片'
     if (c.heldBy) return '寄居蟹夹起了藻片'
@@ -774,7 +792,10 @@ export function createPanel(player) {
       hint.hidden = true
       return
     }
-    const name = { snail: '小螺', anemone: '海葵', fish: '小鱼', kelp: '跟拍藻片' }[obj.species]
+    const name = {
+      snail: '小螺', anemone: '海葵', fish: '小鱼', kelp: '跟拍藻片',
+      star: '海星', mussel: '贻贝', urchin: '海胆',
+    }[obj.species]
     write(hint, name ?? (obj.shell ? '寄居蟹 ' + pad(pool.crabs.indexOf(obj) + 1) : names[obj.kind] + ' · 空壳'))
     hint.hidden = false
     hint.style.transform =
