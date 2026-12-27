@@ -219,13 +219,14 @@ export class Observer {
         (subject.state === 'settle' && subject.elapsed < 1.6) ||
         (subject.meal && subject.species === 'anemone' && !shell) ||
         (seen && !shell && (eating || searching || retreat)))
-    // While pulling out to open water we can glide on to a new subject
-    // without waiting for an empty establishing shot to finish.
-    const redirect =
-      !subject &&
-      !this.reduced &&
-      (brief ||
-        ['forage', 'feed', 'dig', 'inspect', 'exchange', 'trial'].includes(choice?.state))
+    // At fast tide a shoal can finish a strip before the next shot even
+    // lands. Bend the first half of a scenic glide towards the action,
+    // retaining the current camera pose and every crab's approach.
+    const early = rate > 1 && !subject?.shell && lens.flight?.progress < 0.5
+    const redirect = !this.reduced && (
+      (brief && (!subject || early)) ||
+      (!subject && ['forage', 'feed', 'dig', 'inspect', 'exchange', 'trial'].includes(choice?.state))
+    )
     const advanced = p.time - this.since > this.age + 0.6
     const hold = this.reduced ? 8 : brief && advanced ? 2.12 : best >= 72 ? 3.6 : best > 67 ? 4.12 : 5.6
     // Wait for the current glide rather than speeding up the camera. A
@@ -237,7 +238,7 @@ export class Observer {
       if (ready && choice === shrimp) this.visitor = shrimp.visits
       const school = ready && choice.species === 'fish'
       if (school) this.nextSchool = p.time + 23
-      this.slowUntil = Math.max(this.slowUntil, p.time + (school ? 3.45 : 0.36))
+      this.slowUntil = Math.max(this.slowUntil, p.time + (school ? 4 : 0.36))
     }
     if (!ready || choice === subject) return
     if (subject?.groom && best < 72) return

@@ -227,13 +227,25 @@ test('a first school gets one close look, then the same fish cannot keep slowing
   assert.equal(watch.pace(10), 10)
 })
 
-test('at tenfold speed the camera settles before the crown closes and restores the requested rate', () => {
+test('at tenfold speed the feeding fish and their food stay in shot before the crown closes', () => {
   const { p, watch, lens, frame } = setup()
-  let fish = 0, steady = 0, feeding = 0
+  lens.cover = createReef({}).cover
+  const visible = (o) => {
+    const v = new Vector3().copy(o).project(lens.camera)
+    return Math.abs(v.x) < 0.86 && v.y < 0.75 && v.y > -0.56 && Math.abs(v.z) < 1
+  }
+  let pecks = 0, steady = 0, feeding = 0
   while (p.tick < 3100) {
     const speed = watch.pace(10)
+    const bites = p.food.map((f) => f.bites)
     frame(speed)
-    if (lens.follow?.startsWith('fish-') && !lens.flight && speed === 1) fish++
+    if (lens.follow?.startsWith('fish-') && !lens.flight) {
+      for (const [i, strip] of p.food.entries()) {
+        if (strip.bites >= bites[i] || !strip.nibbledBy?.startsWith('fish-')) continue
+        if (visible(strip) && visible(p.fish.find((f) => f.id === strip.nibbledBy))) pecks++
+      }
+    }
+    if (pecks && !feeding) assert.equal(speed, 1, 'no burst of fast time between shots')
     const crown = p.anemones[0]
     if (crown.meal) {
       if (!feeding) assert.ok(steady > 0)
@@ -243,7 +255,8 @@ test('at tenfold speed the camera settles before the crown closes and restores t
       feeding++
     } else steady = lens.follow === crown.id && !lens.flight ? steady + 1 : 0
   }
-  assert.ok(fish > 30 && feeding > 100)
+  assert.ok(pecks >= 2, 'at least two pecks visible, got ' + pecks)
+  assert.ok(feeding > 100)
   assert.equal(watch.pace(10), 10)
 })
 
