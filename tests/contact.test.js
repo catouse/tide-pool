@@ -94,6 +94,21 @@ test('a splash interrupts grooming and the free claw folds back into the shell',
   assert.ok(c.tuck > 0.95)
 })
 
+test('a retry can replace the same shell ID with a different size, glaze and clean surface', () => {
+  const models = createShells({})
+  for (const style of ['chipped', 'heavy', 'roomy']) {
+    const p = createPool()
+    const s = act(p, { type: 'offer', id: 'crab-1', style })
+    if (style === 'chipped') s.rasp = { x: 0.1, y: 0, z: 0, amount: 0.7 }
+    models.update(p)
+    const mesh = models.models.get('shell-7')
+    assert.equal(mesh.scale.x, s.size)
+    assert.equal(mesh.material.uniforms.type.value, s.kind)
+    assert.equal(mesh.material.uniforms.rasp.value.w, s.rasp?.amount ?? 0)
+    assert.equal(models.root.children.length, p.shells.length)
+  }
+})
+
 test('same-species shells keep their own glaze and physical notch through a detail change', () => {
   const p = createPool(),
     models = createShells({})

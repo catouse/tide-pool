@@ -1,5 +1,6 @@
 import { rocks, surface, waterAt } from './habitat.js'
-import { clamp, noise, smooth } from './math.js'
+import { bearing, clamp, delta, distance, noise, smooth } from './math.js'
+import { onShell, whorl } from './whorl.js'
 
 // One small texture tile per grazed rock. The same depletion field drives
 // the walkers' grazing rate and the amount of algae left on the stone.
@@ -47,12 +48,100 @@ export function grazing() {
       angle: i ? 2.91 : 0.15,
       active: 0,
       retreat: 0,
+      reach: 0,
+      trip: null,
+      nextTrip: 0,
       size: i ? 0.36 : 0.41,
     }
     pose(s, i)
     return s
   })
   return { snails, grazed: new Uint8Array(width * TILE) }
+}
+
+// Cache lower growth rings on the visible outer turn. Use the same
+// vertices as the near mesh, so even a narrow rib can be grazed.
+const patches = []
+function feedingSpot(s, shell) {
+  const ring = (patches[shell.kind] ??= Array.from({ length: 12 * 24 }, (_, i) => {
+    const v = (22 + 4 * Math.floor(i / 12)) / 212
+    return whorl(shell.kind, (42 + 2 * (i % 12)) % 60 / 60, 0.9 * v + 3.9 * v ** 3.7)
+  }))
+  const a = bearing(shell, s), dx = Math.sin(a), dz = Math.cos(a)
+  let best = 0, spot
+  for (const local of ring) {
+    const mouth = onShell(shell, local)
+    const out = (mouth.x - shell.x) * dx + (mouth.z - shell.z) * dz
+    if (out < best || out < 0.23 * shell.size) continue
+    const x = mouth.x + 0.35 * s.size * dx, z = mouth.z + 0.35 * s.size * dz
+    const h = (mouth.y - surface(x, z)) / s.size
+    if (h < 0.052 || h > 0.429 || surface(mouth.x, mouth.z) > mouth.y - 0.014) continue
+    const score = out - 0.12 * Math.abs(h - 0.395)
+    if (score < best) continue
+    spot = { x, z, mouth, local, shell: shell.id }
+    best = score
+  }
+  return spot
+}
+
+function vacant(shell) {
+  return shell && !shell.owner && !shell.claimed && !shell.rolling && !shell.falling && !shell.outgoing
+}
+
+function visit(p, s) {
+  let near = 2.12, target
+  for (const shell of p.shells) {
+    if (!vacant(shell) || shell.rock || shell.film < 0.45 || shell.rasp || shell.burial > 0.04) continue
+    if (Math.abs(shell.y - s.y) > 0.45 || p.snails.some((other) => other.trip?.shell === shell.id)) continue
+    const d = distance(s, shell)
+    if (d < near) {
+      near = d
+      target = shell
+    }
+  }
+  if (!target) return
+  const spot = feedingSpot(s, target)
+  if (spot) s.trip = { ...spot, start: spot.mouth, home: { x: s.x, z: s.z, yaw: s.yaw }, since: p.time, feeding: false }
+}
+
+function excursion(p, s, dt) {
+  const t = s.trip
+  const shell = p.shells.find((item) => item.id === t.shell)
+  if (!t.returning) {
+    const tip = vacant(shell) && !shell.rock && onShell(shell, t.local)
+    if (!tip || distance(tip, t.start) > 0.018 || Math.abs(tip.y - t.start.y) > 0.01 || p.time - t.since > 105) {
+      t.returning = true
+    } else t.mouth = tip
+  }
+  const goal = t.returning ? t.home : t
+  const d = distance(s, goal)
+  const heading = d > 0.002 ? bearing(s, goal) : t.returning ? goal.yaw : bearing(s, t.mouth)
+  const turn = delta(s.yaw, heading)
+  s.yaw += clamp(turn, -dt * 1.24, dt * 1.24) * s.active
+  const feeding = !t.returning && !s.retreat && d <= 0.002 && Math.abs(turn) < 0.05 && s.active > 0.85
+  s.reach = clamp(s.reach + dt * (feeding ? 1.36 : -3.2))
+  t.feeding = feeding && s.reach === 1
+  if (t.feeding) {
+    const mark = (shell.rasp ??= { ...t.local, amount: 0 })
+    mark.amount = Math.min(1, mark.amount + dt * (0.16 + 0.11 * Math.sin(5.4 * p.time)))
+    if (mark.amount === 1) t.returning = true
+  }
+  if (s.reach || Math.abs(turn) > 0.42) return
+  if (d <= 0.002) {
+    if (t.returning && Math.abs(turn) < 0.04) {
+      s.trip = null
+      s.nextTrip = p.time + 115
+    }
+    return
+  }
+  let advance = Math.min(1, (dt * 0.038 * s.active) / d)
+  const dx = goal.x - s.x, dz = goal.z - s.z
+  // Take shorter steps down the steep rim of the rock.
+  const rise = surface(s.x + dx * advance, s.z + dz * advance) - s.y
+  advance *= Math.min(1, (dt * 0.05) / Math.hypot(rise, d * advance))
+  s.x += dx * advance
+  s.z += dz * advance
+  s.y = surface(s.x, s.z)
 }
 
 function rasp(map, x, z, yaw) {
@@ -89,6 +178,11 @@ export function graze(p, dt) {
     const wet = Math.max(waterAt(p, s.x, s.z), p.wet)
     const active = s.retreat ? 0 : smooth(-0.06, 0.08, wet - s.y)
     s.active += (active - s.active) * (active > s.active ? 0.021 : 0.21)
+    if (!s.trip && s.active > 0.8 && p.level > s.y + 0.1 && p.time > s.nextTrip && p.tick % 60 === 0) visit(p, s)
+    if (s.trip) {
+      excursion(p, s, dt)
+      continue
+    }
     if (s.active < 0.005) continue
     const x = u(i, s.x + Math.sin(s.yaw) * s.size * 0.28),
       z = v(i, s.z + Math.cos(s.yaw) * s.size * 0.28)

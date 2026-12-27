@@ -1,7 +1,7 @@
 import { DataTexture, Group, LinearFilter, Quaternion, RedFormat, Vector3 } from 'three'
 import { sites, TILE } from '../sim/grazing.js'
 import { surface } from '../sim/habitat.js'
-import { noise, smooth, TAU } from '../sim/math.js'
+import { mix, noise, smooth, TAU } from '../sim/math.js'
 import { Instances, Patch } from './geometry.js'
 
 function topShell() {
@@ -102,8 +102,11 @@ export function createSnails(mat) {
   root.add(shells, bodies, antennae)
   const up = new Vector3(0, 1, 0),
     normal = new Vector3(),
-    base = new Vector3()
+    base = new Vector3(),
+    toward = new Vector3(),
+    tip = new Vector3()
   const pose = new Quaternion(),
+    tilt = new Quaternion(),
     rotation = new Quaternion()
   let stamp
   function update(p) {
@@ -122,12 +125,21 @@ export function createSnails(mat) {
         .set(surface(s.x - d, s.z) - surface(s.x + d, s.z), 2 * d, surface(s.x, s.z - d) - surface(s.x, s.z + d))
         .normalize()
       pose.setFromUnitVectors(up, normal).multiply(rotation.setFromAxisAngle(up, s.yaw))
-      const stretch = 0.5 + s.active * (0.48 + 0.052 * Math.sin(p.time * 3.4 + i))
+      let stretch = 0.5 + s.active * (0.48 + 0.052 * Math.sin(p.time * 3.4 + i))
       shells.place(s.x, s.y - 0.012 * (1 - s.active), s.z, r, r, r, pose, i ? 0xc2d3e8 : 0xffffff)
+      if (s.reach && s.trip) {
+        // Keep the shell on the slope. Only the head lifts to the rib.
+        toward.copy(s.trip.mouth).sub(s)
+        tip.set(0, 0.034, 0.405).applyQuaternion(pose)
+        const length = toward.length() / (tip.length() * r)
+        tilt.setFromUnitVectors(tip.normalize(), toward.normalize()).multiply(pose)
+        pose.slerp(tilt, s.reach)
+        stretch = mix(stretch, length + 0.008 * Math.sin(5.4 * p.time), s.reach)
+      }
       bodies.place(s.x, s.y, s.z, r, r * stretch, r * stretch, pose, 0xffffff)
       for (const side of [-1, 1]) {
         base.set(r * side * 0.06, r * stretch * 0.101, r * stretch * 0.292).applyQuaternion(pose)
-        const yaw = side * (0.61 + 0.29 * Math.sin(p.time * 1.85 + i + side))
+        const yaw = side * (0.61 + 0.51 * s.reach + 0.29 * Math.sin(p.time * 1.85 + i + side))
         rotation.setFromAxisAngle(up, yaw).premultiply(pose)
         antennae.place(s.x + base.x, s.y + base.y, s.z + base.z, r, r, r * stretch, rotation, 0xffffff)
       }

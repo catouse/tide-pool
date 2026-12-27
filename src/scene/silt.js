@@ -17,7 +17,7 @@ export function suspendedSand(shared) {
       z = (rng() - 0.5) * 5.8
     return { x, z, y: bed(x, z), phase: rng() * 6.28, size: 0.004 + rng() * 0.009 }
   })
-  const total = flecks.length * 2 + MAX_PLUMES * (31 + 4) + 6 * 16 + 8 * WAKE_SAMPLES + MAX_TRACKS * 12
+  const total = flecks.length * 2 + MAX_PLUMES * (31 + 4) + 6 * 16 + 8 * WAKE_SAMPLES + MAX_TRACKS * 12 + 2 * 5
   const geo = new BufferGeometry()
   const pos = new BufferAttribute(new Float32Array(total * 3), 3)
   const style = new BufferAttribute(new Float32Array(total * 3), 3)
@@ -51,7 +51,7 @@ export function suspendedSand(shared) {
           gl_FragColor=vec4(light,pigment.x*(.36*weight*weight+.64*core));
           return;
         }
-        vec3 c=mix(vec3(.84,.73,.51),vec3(.98,1.,.91),pigment.y);
+        vec3 c=pigment.y>1. ? vec3(.38,.54,.11) : mix(vec3(.84,.73,.51),vec3(.98,1.,.91),pigment.y);
         gl_FragColor=vec4(c*(.54+.46*day),pigment.x*weight*weight);
       }`,
     }),
@@ -88,6 +88,20 @@ export function suspendedSand(shared) {
             0.78 * pulse(age),
           )
         }
+      }
+    }
+    // Loose pieces lift from either side of the mouth on a rasping stroke.
+    for (const s of p.snails) {
+      if (!s.trip?.feeding) continue
+      const { x, y, z } = s.trip.mouth
+      const sn = Math.sin(s.yaw), cs = Math.cos(s.yaw)
+      for (let i = 0; i < 5; i++) {
+        const t = (p.time * 5.4 / (Math.PI * 2) + 0.19 * i) % 1
+        const drift = (i % 2 ? -1 : 1) * t * (0.055 + i * 0.032)
+        const depth = Math.min(p.level - 0.015, y + 0.077 * t + 0.058 * Math.sin(t * Math.PI))
+        if (depth < y) continue
+        pos.setXYZ(n, x + cs * drift - 0.09 * t * sn, depth, z - sn * drift - 0.09 * t * cs)
+        style.setXYZ(n++, 0.008 + 0.002 * i, 0.84 * Math.sin(t * Math.PI), 2)
       }
     }
     // A claw on exposed sand throws grains, but no suspended cloud.

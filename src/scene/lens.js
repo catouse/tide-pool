@@ -96,7 +96,7 @@ export class Lens {
       this.scenic = true
       this.factor = 1.12
       const subject = byId(this.pool, id)
-      if (subject?.species === 'snail') {
+      if (subject?.species === 'snail' && !subject.trip) {
         const edge = ledges.find((r) => distance(r, subject) < 1.68)
         if (edge) {
           // Look across the ridge from the open side. Looking along it
@@ -126,9 +126,11 @@ export class Lens {
     const start = groomingStart(c)
     const side = c.groom || (Number.isFinite(start) && c.elapsed < start) ? 1 : -1
     const offsets = shell
-      ? shell.burial > 0.012
-        ? [1.55, 1.87, 1.27, -1.69, -1.38, -1.91] // Keep the raking claw on the near side.
-        : [-1.69, -1.38, -1.91, 1.55, 1.87, 1.27]
+      ? c.species === 'snail'
+        ? [2.35, -2.35, 2.16, -2.16]
+        : shell.burial > 0.012
+          ? [1.55, 1.87, 1.27, -1.69, -1.38, -1.91] // Keep the raking claw on the near side.
+          : [-1.69, -1.38, -1.91, 1.55, 1.87, 1.27]
       : c.shell
         ? [side * 0.72, -side * 0.72, 0, side * 1.38, -side * 1.38]
         : c.species === 'snail'
@@ -266,7 +268,19 @@ export class Lens {
         }
         this.target.lerp(c.probe, 0.18 * c.reach)
       }
-      if (this.scenic && c.species === 'snail') {
+      if (c.species === 'snail' && c.trip) {
+        const shell = byId(this.pool, c.trip.shell)
+        const near = 1 - smooth(0.14, 0.6, distance(c, c.trip))
+        if (near && shell && !shell.owner && distance(c.trip, shell) < 0.7) {
+          if (!this.manual && this.probe !== shell.id) {
+            this.probe = shell.id
+            this.heading = this.clearAngle(bearing(c.trip, c.trip.mouth), c, shell)
+            this.elevation = 0.5
+          }
+          this.target.lerp(shell, 0.39 * near)
+          span = Math.max(span, near * (distance(c, shell) + 0.56 * (c.size + shell.size)))
+        }
+      } else if (this.scenic && c.species === 'snail') {
         // The camera rests on a patch of reef. Let the snail wander within
         // it and leave the neighbouring ledge and its drips in the shot.
         const edge = ledges.find((r) => distance(r, c) < 1.68)
@@ -377,7 +391,7 @@ export class Lens {
     this.target.z += Math.cos(this.heading) * lead
     this.target.y -= (0.023 + 0.047 * this.compact) * c.size
     const tangent = Math.tan((this.camera.fov * Math.PI) / 360)
-    const ridge = this.scenic && c.species === 'snail' ? 1.69 : 0
+    const ridge = this.scenic && c.species === 'snail' && !c.trip ? 1.69 : 0
     const height = ((minnow ? 1.37 : 2.84) + ridge + 0.24 * turn + 0.79 * context + 1.04 * this.compact) * c.size + lift
     let framing = Math.max(height, span / (1.7 * tangent * this.camera.aspect) + 0.74 * lift, span * 0.85)
     if (lift) {
@@ -524,6 +538,10 @@ export class Lens {
     if (!object || this.closeUp < 0.01 || this.flight) return this.focus.set(this.radius, 0.42, 1.36)
     const view = this.camera.matrixWorldInverse
     const size = object.size
+    if (object.species === 'snail' && object.reach) {
+      const tip = -eye.copy(object.trip.mouth).applyMatrix4(view).z
+      return this.focus.set(mix(this.radius, tip, object.reach), 0.32 * size, 1.28 * size)
+    }
     if (this.scenic && object.species === 'snail') {
       eye.copy(object).y += 0.23 * size
       return this.focus.set(-eye.applyMatrix4(view).z, 0.39 * size, 1.58 * size)

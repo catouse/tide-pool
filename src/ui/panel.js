@@ -203,7 +203,13 @@ function actionText(pool, c) {
     return pool.trend > 0 ? '小鱼随潮水游动' : '小鱼在水中结群'
   }
   if (c.species === 'snail') {
-    if (c.retreat > 0) return '小螺收回触角，紧贴岩面'
+    if (c.retreat > 0) return '小螺受惊，收回触角'
+    if (c.trip) {
+      if (c.active < 0.5) return '小螺停下来等潮水'
+      if (c.trip.feeding) return '小螺刮食空壳上的藻膜'
+      if (c.trip.returning) return '小螺正往岩面爬'
+      return '小螺沿着湿沙爬向空壳'
+    }
     return c.active > 0.5 ? '小螺正在刮食岩上的藻膜' : '小螺停在岩面上'
   }
   if (c.species === 'anemone') {
@@ -212,6 +218,8 @@ function actionText(pool, c) {
     return c.open > 0.9 ? '海葵随水流舒展' : '海葵慢慢展开触手'
   }
   if (c.outgoing) return names[c.kind] + ' · 随回流滚向深水沟'
+  if (c.rasp && pool.snails.some((s) => s.trip?.feeding && s.trip.shell === c.id))
+    return names[c.kind] + ' · 小螺正在刮食藻膜'
   if (c.wear > 0.6 && !c.chipped && !c.nicked && !c.owner) return names[c.kind] + ' · 壳沿已磨薄'
   if (c.owner !== undefined)
     return (
@@ -280,7 +288,7 @@ function actionText(pool, c) {
       if (c.claw.weight > 0.18) return '用小螯翻找沙里的食物'
       if (c.groom?.part === 'eye') return '低下眼柄，用小螯轻轻擦拭'
       if (c.groom?.part === 'antenna') return '用小螯梳理触角'
-      if (c.groom?.part === 'rim') return '回身清理壳口'
+      if (c.groom?.part === 'rim') return '回身清理壳口的藻膜'
       return '停在' + (c.y > waterAt(pool, c.x, c.z) ? '湿沙上' : '浅水中') + '休息'
   }
 }

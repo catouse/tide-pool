@@ -162,6 +162,9 @@ export class Observer {
       const fresh = food && p.time - food.born < 3.5
       prefer(f, fresh ? 69 : 61)
     }
+    for (const s of p.snails) {
+      if (s.trip && !s.trip.returning && s.active > 0.7 && distance(s, s.trip) < 0.24) prefer(s, 67)
+    }
     const locked =
       subject &&
       (['dig', 'inspect', 'exchange', 'trial', 'feed'].includes(subject.state) ||

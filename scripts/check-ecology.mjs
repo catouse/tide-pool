@@ -64,6 +64,10 @@ function check(seed, mode) {
     for (const s of p.snails) {
       position(s)
       if (s.y !== surface(s.x, s.z) || !(s.active >= 0 && s.active <= 1)) fail('snail detached', s)
+      if (s.trip?.feeding) {
+        const shell = byId(p, s.trip.shell)
+        if (!shell?.rasp || shell.owner || shell.claimed || s.reach !== 1) fail('missed grazing contact', s)
+      }
     }
     if (p.shells.length + p.departures !== start + received + p.arrivals || p.shells.length > MAX_SHELLS)
       fail('shell balance')
@@ -99,6 +103,7 @@ function check(seed, mode) {
     for (const s of p.shells) {
       position(s)
       if (!(s.wear >= 0 && s.wear <= 1) || (s.outgoing && (s.owner || s.claimed))) fail('invalid vacancy', s)
+      if (!(s.film >= 0 && s.film <= 1 && s.brushed >= 0 && s.brushed <= 1)) fail('shell film', s)
       if (s.owner && (s.claimed || byId(p, s.owner)?.shell !== s.id)) fail('invalid owner', s)
       if (s.claimed && (s.falling || byId(p, s.claimed)?.target !== s.id)) fail('invalid claim', s)
       if (s.y < surface(s.x, s.z)) fail('shell buried', s)

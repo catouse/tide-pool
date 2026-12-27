@@ -12,6 +12,7 @@ import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
 import { polyp, pulse } from './anemone.js'
 import { graze, grazing } from './grazing.js'
+import { growFilm } from './whorl.js'
 import { driftFood, dropMeal, feed, feedingReach, gather, smells, sweptFromGrip, washFood, withinReach, wrack } from './food.js'
 
 export const STEP = 1 / 60
@@ -55,6 +56,9 @@ function addShell(pool, x, z, yaw, size, kind, owner = null) {
   const shell = {
     id: 'shell-' + (pool.shells.length + pool.departures + 1),
     wear: 0,
+    film: pool.time ? 0.025 : 0.065 + 0.025 * kind,
+    brushed: 0,
+    rasp: null,
     burial: 0,
     born: pool.time,
     x,
@@ -719,6 +723,7 @@ function looseShells(p) {
     const s = p.shells[i]
     const water = waterAt(p, s.x, s.z)
     if (water > s.y + 0.06 * s.size) s.rinsed = p.time
+    if (p.tick % 30 === 0 && !s.falling) growFilm(s, p.day, Math.max(p.wet, water), 30 * STEP)
     if (!mobile(p, s)) continue
     if (s.outgoing) {
       recede(p, s)
@@ -1558,6 +1563,13 @@ function groom(p, c) {
   const quiet = !c.alarm && c.state === 'rest' && c.tuck < 0.05 && !c.claw.weight && !c.notice
   if (c.groom) {
     if (!quiet) c.groom.until = Math.min(c.groom.until, p.time + 0.2)
+    if (quiet && c.groom.part === 'rim') {
+      const age = p.time - c.groom.start
+      if (age >= 0.5 && age <= 1.5) {
+        const s = byId(p, c.shell)
+        s.brushed = Math.max(s.brushed, 0.5 - 0.5 * Math.cos(TAU * (age - 0.5)))
+      }
+    }
     if (p.time >= c.groom.until) c.groom = null
   } else if (quiet) {
     const start = groomingStart(c)
@@ -1700,10 +1712,10 @@ export function step(p) {
   environment(p)
   creep(p, STEP)
   driftFood(p, STEP)
-  graze(p, STEP)
   for (const a of p.anemones) pulse(p, a, STEP)
   for (const c of p.crabs) updateCrab(p, c)
   looseShells(p)
+  graze(p, STEP)
   // Allow a short swimming distance to reach the gully during a rapid ebb.
   const d = p.change
   const shallows = d

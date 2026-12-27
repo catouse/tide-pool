@@ -1,23 +1,26 @@
-import { Color, Group, Mesh, Vector3 } from 'three'
+import { Color, Group, Mesh, Vector3, Vector4 } from 'three'
 import { clamp, mix, smooth, TAU } from '../sim/math.js'
+import { brushAt, forms, whorl } from '../sim/whorl.js'
 import { Patch } from './geometry.js'
 import { material } from './materials.js'
 
 // The shell grows out of a continuous spiral. The inner return at the aperture
 // has its own shading and remains visible when the animal vacates the shell.
 export const names = ['栗纹螺', '象牙螺', '青斑螺', '赤塔螺', '绿纹螺']
-const forms = [
-  // shell, markings, peristome, growth rate, spire, angle, ribs
-  [0xffcb7f, 0x6f2a1c, 0xffcc90, 0.85, 0.421, 0.56, 16],
-  [0xfbe1ba, 0x963b18, 0xffb886, 0.775, 0.638, 0.63, 12],
-  [0xd1c69d, 0x203144, 0xffe7c0, 0.957, 0.4, 0.47, 17],
-  [0xfac285, 0x8a3623, 0xffd69c, 0.72, 0.71, 0.74, 10],
-  [0xd5e4bf, 0x3c716a, 0xfce5c7, 0.94, 0.43, 0.48, 20],
+const palettes = [
+  // Base colour, markings and lip.
+  [0xffcb7f, 0x6f2a1c, 0xffcc90],
+  [0xfbe1ba, 0x963b18, 0xffb886],
+  [0xd1c69d, 0x203144, 0xffe7c0],
+  [0xfac285, 0x8a3623, 0xffd69c],
+  [0xd5e4bf, 0x3c716a, 0xfce5c7],
 ]
 
 const glaze = /* glsl */ `
   uniform vec3 ivory, ink, lip;
   uniform float type, ridges, phase, patina, wetness, sandLine;
+  uniform float film, brushed;
+  uniform vec4 rasp;
   void main() {
     vec3 n = normalize(N);
     vec3 view = normalize(cameraPosition-P);
@@ -58,9 +61,18 @@ const glaze = /* glsl */ `
     float scrape = smoothstep(.74,.96,sin(turn*2.+phase+marbling))*scars;
     float wear = min(.76, patina*(.53*scars+.47*scrape+.32*seam*detail));
     enamel = mix(enamel,vec3(.79,.65,.47),wear);
-    float algae = smoothstep(.61,.78,.52*marbling+.36*etch.b+.22*fine+.08*(grit-.5))
-      * smoothstep(.19,.97,t)*patina;
-    enamel = mix(enamel,vec3(.115,.168,.069)*(.55+.79*fine),.78*algae);
+    // Both clearings are on the shell, independent of camera and owner.
+    float wipe = abs(UV.x-clamp(UV.x,${brushAt(0)},brushed));
+    float clean = (1.-smoothstep(.006,.028,wipe))*(1.-smoothstep(.038,.094,t))*
+      smoothstep(${brushAt(0)},${brushAt(0.2)},brushed);
+    float tooth = distance(local,rasp.xyz) + .022*(fine-.5) + .008*sin(a*84.);
+    clean = max(clean,(1.-smoothstep(.035,.104,tooth))*rasp.w);
+    float flecks = .52*marbling+.36*etch.b+.22*fine+.08*(grit-.5);
+    float shelter = .58+.32*smoothstep(.09,.67,t)+.17*seam*detail;
+    float algae = smoothstep(.55,.81,flecks+.35*film) * shelter * (.16+.84*film)
+      * smoothstep(.002,.028,t) * (1.-clean);
+    enamel = mix(enamel,vec3(.091,.159,.044)*(.67+.79*fine),.73*algae);
+    enamel = mix(enamel,ivory,clean*film*(.37+.28*edge));
     float crust = smoothstep(.56,.79,etch.r*.63+grit*.37)*algae*detail;
     enamel = mix(enamel,vec3(.63,.575,.434)*(.66+.51*grit),crust);
     float rim = 1.-smoothstep(.003,.034,t);
@@ -97,47 +109,15 @@ const glaze = /* glsl */ `
 `
 
 function whorls(kind, close, damage) {
-  const [, , , rate, height, lean, ribs] = forms[kind]
+  const { axis, r, conical } = forms[kind]
   const geo = new Patch()
-  const axis = new Vector3(lean, Math.sqrt(1 - lean * lean), -0.23).normalize()
-  const r = new Vector3(axis.y, -axis.x, 0).normalize()
-  const f = new Vector3().crossVectors(r, axis).normalize()
   const ao = new Color()
-  const conical = kind === 1 || kind === 3
   const columns = close ? 60 : 32,
     rows = close ? 212 : 108
   geo.grid(columns, rows, (u, v) => {
     const t = 0.9 * v + 3.9 * v ** 3.7
-    const s = Math.exp(-t * rate) * (1 + 0.31 * Math.sin(Math.PI * smooth(0, 0.86, t)))
-    const a = 0.18 - TAU * t
-    const b = u * TAU
-    const mouth = 1 - smooth(0, 0.32, t)
-    const flute = Math.max(0, Math.sin((t * ribs + 0.11) * TAU + 0.6 * Math.sin(2 * b)))
-    const ridge = Math.exp(-Math.pow((Math.sin(b) - 0.68) * 4.6, 2)) * smooth(0.0, 0.56, Math.cos(b))
-    const knob = (conical ? 0.035 : 0.014) * flute ** 4 * ridge
-    const lip = (0.019 + 0.005 * Math.cos(b + kind)) * Math.exp(-Math.pow(t * 109, 2))
-    const thick =
-      0.284 +
-      lip +
-      knob +
-      (conical ? 0.017 : 0.009) * flute ** 3 +
-      0.0032 * Math.sin(32 * b) +
-      0.0028 * Math.sin(t * ribs * TAU * 3)
-    const radius = (0.167 + Math.cos(b) * thick) * s
-    const elev = -0.031 + height * (1 - Math.exp(-t * rate * 0.91)) + Math.sin(b) * s * thick * 0.987
-    const across = radius * Math.cos(a) - 0.091 * mouth
-    const along = radius * Math.sin(a)
-    const x = axis.x * elev + r.x * across + f.x * along
-    const y = axis.y * elev + r.y * across + f.y * along + 0.004
-    const z = mix(
-      axis.z * elev + f.z * along,
-      0.277 + Math.cos(b) * 0.016 + Math.sin(b) * 0.126 - t * 1.64,
-      mouth * 0.99,
-    )
-    const light = 0.35 + 0.65 * smooth(-0.48, 0.66, Math.cos(b)) - 0.15 * (1 - s)
-    const chip = damage * (1 - smooth(0, 0.054, Math.abs(u - 0.23))) * (1 - smooth(0, 0.085, t))
-    const scallop = 0.005 * Math.max(0, Math.sin(8 * b + kind)) ** 6 * (1 - smooth(0, 0.029, t))
-    geo.add(x, y, z - chip - scallop, ao.setRGB(light, 1, 1), u, t)
+    const { x, y, z, light } = whorl(kind, u, t, damage)
+    geo.add(x, y, z, ao.setRGB(light, 1, 1), u, t)
   })
 
   // Turn the lip inwards into a closed, shaded cavity. The deeper whorls
@@ -239,11 +219,17 @@ export function createShells(shared) {
     const key = (close ? 'near' : 'far') + damage
     const geometry = (type[key] ??= whorls(s.kind, close, damage))
     const mesh = models.get(s.id)
-    if (mesh) {
+    // A retry can drop a different shell into the same serial slot.
+    if (mesh && mesh.material.uniforms.type.value === s.kind && mesh.scale.x === s.size && mesh.userData.chipped === s.chipped) {
       mesh.geometry = geometry
       return mesh
     }
-    const [base, pattern, lip, , , , ridges] = forms[s.kind]
+    if (mesh) {
+      root.remove(mesh)
+      mesh.material.dispose()
+    }
+    const [base, pattern, lip] = palettes[s.kind]
+    const { ribs: ridges } = forms[s.kind]
     const number = Number(s.id.split('-')[1])
     const created = new Mesh(
       geometry,
@@ -255,11 +241,15 @@ export function createShells(shared) {
         ridges,
         phase: (number * 2.39996) % TAU,
         patina: 0,
+        film: 0,
+        brushed: 0,
+        rasp: new Vector4(),
         wetness: 0,
         sandLine: -10,
       }),
     )
     created.scale.setScalar(s.size)
+    created.userData.chipped = s.chipped
     created.userData.patina = s.chipped ? 1 : 0.47 + 0.34 * Math.sin(number * 5.2)
     created.name = s.id
     models.set(s.id, created)
@@ -274,6 +264,11 @@ export function createShells(shared) {
       mesh.visible = true
       const u = mesh.material.uniforms
       u.patina.value = mesh.userData.patina + s.wear * 0.61
+      u.film.value = s.film
+      u.brushed.value = brushAt(s.brushed)
+      const mark = s.rasp
+      if (mark) u.rasp.value.set(mark.x, mark.y, mark.z, mark.amount)
+      else u.rasp.value.w = 0
       u.wetness.value = s.rinsed == null ? 0 : 1 - smooth(0, 18, pool.time - s.rinsed)
       u.sandLine.value = s.burial ? s.y - (0.31 - s.burial * 1.4) * s.size : -10
       mesh.position.set(s.x, s.y - (s.dive ?? 0) * s.size, s.z)

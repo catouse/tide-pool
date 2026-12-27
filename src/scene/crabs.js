@@ -6,6 +6,7 @@ import { liftEffort, transferProgress } from '../sim/choice.js'
 import { Instances, Patch } from './geometry.js'
 import { localWater, material } from './materials.js'
 import { onRim, shellContact } from './shells.js'
+import { brushAt } from '../sim/whorl.js'
 import { antenna } from './antenna.js'
 
 const palette = [
@@ -627,7 +628,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
       if (k && clean) {
         // Guide the fixed fingertip along the moving stalk, the bent
         // filament or the actual lip of the shell currently being worn.
-        if (part === 'rim') onRim(shell, relative, 0.149 + 0.084 * wipe, brush)
+        if (part === 'rim') onRim(shell, relative, brushAt(wipe), brush)
         const yaw = part === 'rim' ? -2.28 : part === 'eye' ? -1.25 : -0.53
         const pitch = part === 'eye' ? -0.67 : part === 'rim' ? -0.28 : -0.17
         hand.rotation.y = mix(hand.rotation.y, yaw, clean)
