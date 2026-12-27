@@ -1,6 +1,6 @@
-import { byId, tideHeight, tideLabel, act, dropSize, EXCHANGE, STEP, HIGH, LOW, MAX_SHELLS } from '../sim/pool.js'
+import { byId, tideHeight, tideLabel, act, dropSize, STEP, HIGH, LOW, MAX_SHELLS } from '../sim/pool.js'
 import { names } from '../scene/shells.js'
-import { offerings } from '../sim/choice.js'
+import { familiar, liftEffort, offerings, transferProgress } from '../sim/choice.js'
 import { waterAt } from '../sim/habitat.js'
 import { aperture, disturbance, spineResponse } from '../sim/reef-life.js'
 import { icon, shellIcon } from './icons.js'
@@ -217,6 +217,7 @@ function actionText(pool, c) {
   const s = byId(pool, c.target)
   if (c.alarm) return '收起触角，留意水波'
   if (c.returning && c.state !== 'exchange') return '背着太重，回头检查原壳'
+  if (c.guard > 0.52 && (c.state === 'watch' || c.state === 'approach')) return '抢上前，伸出大螯护住壳口'
   switch (c.state) {
     case 'watch': {
       const vacancy = byId(pool, c.watching)
@@ -237,17 +238,23 @@ function actionText(pool, c) {
     case 'dig':
       return '用小螯拨开壳口的沙'
     case 'inspect':
+      if (liftEffort(c, s) > 0.46) return '放低重壳，撑住前足再抬一次'
+      if (familiar(c, s) && c.elapsed < c.wait * 0.44) return '认出了试过的' + names[s.kind]
       if (Math.cos(s.yaw - c.yaw) > -0.45) return '把壳口转向自己'
       if ((s.nicked || s.chipped) && c.elapsed > c.wait * 0.59) return '沿着缺口再探一次'
       if (c.wait > 3.85 && c.elapsed > c.wait * 0.45) return '掂量新壳，再看看原壳'
       return '用螯足试探壳口'
-    case 'exchange':
-      if (c.elapsed < EXCHANGE * 0.28) return '从旧壳中探出身体'
-      if (c.elapsed < EXCHANGE * 0.68) return '转身，腹部对准壳口'
+    case 'exchange': {
+      const progress = transferProgress(c)
+      if (progress < 0.28) return '从旧壳中探出身体'
+      if (progress < 0.68) return '转身，腹部对准壳口'
       return '倒退钻进' + names[s.kind]
+    }
     case 'settle':
       if (c.lostOld) return '原壳被别的蟹看中，留下了新壳'
       if (c.returned) return '换回了原来的' + names[byId(pool, c.shell).kind]
+      if (c.profile === 0 && c.elapsed > 0.36 && c.elapsed < 1.45 && byId(pool, c.previousShell))
+        return '探出头，再看一眼刚腾出的旧壳'
       if (c.preference === 'wear') return '换下了壳沿磨薄的旧壳'
       if (c.preference === 'sand') return '换上更轻的' + names[byId(pool, c.shell).kind]
       if (c.preference === 'surf') return '换好新壳，在水流中站稳'

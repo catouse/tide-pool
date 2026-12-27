@@ -2,7 +2,10 @@ import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU 
 import { basins, bed, clearOfRocks, surface, waterAt, RIPPLE_SPEED } from './habitat.js'
 import { reefSubject } from './reef-life.js'
 import { ledges, runoff } from './runoff.js'
-import { offerings, assess, cost, load, leverage, unwieldy, weather, advantage, inspection } from './choice.js'
+import {
+  offerings, assess, cost, load, leverage, unwieldy, weather, advantage, inspection,
+  EXCHANGE, transferTime, transferProgress, liftEffort,
+} from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { swashAt } from './swash.js'
 import { scour, settle } from './silt.js'
@@ -15,8 +18,7 @@ export const STEP = 1 / 60
 export const PERIOD = 144
 export const LOW = 0.045,
   HIGH = 1.59
-export { INSPECT } from './choice.js'
-export const EXCHANGE = 2.45
+export { INSPECT, EXCHANGE } from './choice.js'
 export const MAX_SHELLS = 20
 export const MAX_TRACKS = 48
 export const tideHeight = (phase) => mix(LOW, HIGH, 0.5 - 0.5 * Math.cos(phase * TAU))
@@ -110,6 +112,9 @@ export function createPool(seed = 27) {
       size,
       profile: pool.crabs.length,
       haul: 0,
+      fatigue: 0,
+      guard: 0,
+      fright: null,
       surge: 0,
       x,
       z,
@@ -243,6 +248,11 @@ function sense(p, c, hit) {
     return
   }
   if (c.state !== 'hide') log(p, 'startle', c, byId(p, c.target))
+  const touched = c.state === 'inspect' || c.state === 'dig'
+  c.fright = {
+    x: hit.x, z: hit.z, shell: touched ? c.target : c.fright?.shell,
+    until: p.time + 26 + 18 * c.vigilance,
+  }
   release(p, c)
   c.alarm = null
   setState(c, 'hide', 1.38 + 1.28 * alarm + 0.95 * c.vigilance + [0, -0.28, 0.47][c.profile])
@@ -1110,7 +1120,11 @@ function advance(p, c, to, stop, seeking) {
   if (d < stop + 0.013 && Math.abs(turn) < 0.065) return true
   const flow = currentAt(p, c.x, c.z, drift)
   const against = clamp(-flow.x * Math.sin(c.yaw) - flow.z * Math.cos(c.yaw), 0, 1)
-  const speed = (seeking ? 0.31 : 0.2) * c.size * (0.8 + p.day * 0.2) * (1 - 0.47 * smooth(0.15, 1, against))
+  const wary = c.fright && distance(to, c.fright) < distance(c, c.fright)
+    ? (1 - smooth(0.3, 1.7, distance(c, c.fright))) * smooth(0, 12, c.fright.until - p.time)
+    : 0
+  const urgency = 1 + 0.21 * c.guard - (c.profile === 2 ? 0.33 : 0.16) * wary - 0.18 * smooth(0.67, 1, c.fatigue)
+  const speed = (seeking ? 0.31 : 0.2) * c.size * (0.8 + p.day * 0.2) * (1 - 0.47 * smooth(0.15, 1, against)) * urgency
   const stride = Math.min(
     Math.max(0, d - stop),
     speed * STEP * (sidestep ? 0.8 : 1 - smooth(0.04, 0.38, Math.abs(turn))),
@@ -1215,7 +1229,7 @@ function dig(p, c, s) {
 }
 
 function transfer(p, c, current, next) {
-  const t = clamp(c.elapsed / EXCHANGE)
+  const t = transferProgress(c)
   // Brace between the two lips, pivot quickly while exposed, then pull
   // the last segment of abdomen inside before lifting the new shell.
   const turn = 0.11 * smooth(0.07, 0.35, t) + 0.89 * smooth(0.31, 0.755, t),
@@ -1235,6 +1249,8 @@ function transfer(p, c, current, next) {
     smooth(0.72, 1, t),
   )
   if (t >= 1) {
+    // A hurried transfer leaves the animal adjusting the fit for longer.
+    c.recovery = Math.max(0, EXCHANGE - c.wait)
     current.owner = null
     current.lastVisit = { x: current.x, z: current.z, time: p.time, owner: c.id }
     c.previousShell = current.id
@@ -1257,7 +1273,7 @@ function transfer(p, c, current, next) {
       return
     }
     log(p, returning ? 'return' : 'swap', c, next)
-    setState(c, 'settle', 3.3)
+    setState(c, 'settle', 3.3 + c.recovery)
   }
 }
 
@@ -1318,16 +1334,25 @@ function tryShell(p, c, shell) {
     beginApproach(p, c, old)
   } else {
     log(p, 'swap', c, shell)
-    setState(c, 'settle', 3.3)
+    setState(c, 'settle', 3.3 + c.recovery)
   }
 }
 
 function updateCrab(p, c) {
   c.vigilance = Math.max(0, c.vigilance - STEP * 0.036)
+  if (c.fright && p.time >= c.fright.until) c.fright = null
   for (const hit of p.ripples) if (hit.heard != null) sense(p, c, hit)
   if (c.alarm && c.alarm.until <= p.time) c.alarm = null
   const shell = byId(p, c.shell),
     target = byId(p, c.target)
+  if (c.profile === 1) {
+    const prize = target || byId(p, c.watching)
+    const challenged = prize && !prize.owner && !c.returning && c.state !== 'exchange' &&
+      (c.rival || p.crabs.some((o) => o.rival === c.id && o.watching === prize.id))
+    const guard = challenged ? 1 - smooth(1.31, 2.82, distance(c, prize) / c.size) : 0
+    c.guard += 0.16 * (guard - c.guard)
+    if (c.guard < 0.001) c.guard = 0
+  }
   // A zero elapsed time marks an entry in the replay recorder only once.
   if (!c.alarm || c.elapsed === 0) c.elapsed += STEP
   c.check -= STEP
@@ -1421,11 +1446,15 @@ function updateCrab(p, c) {
       const progress = clamp(c.elapsed / c.wait)
       const secondLook = target.nicked || target.chipped || c.wait > 3.85
       const hesitate = secondLook ? Math.sin(Math.PI * smooth(0.52, 0.95, progress)) : 0
+      const compare = c.profile === 0 && !c.returning && !target.chipped && !target.nicked
+        ? Math.sin(Math.PI * smooth(0.38, 0.67, progress)) : 0
+      const effort = liftEffort(c, target)
       target.yaw =
         angle(c.targetYaw, c.yaw - Math.PI, smooth(0.12, secondLook ? 0.55 : 0.78, progress)) +
-        hesitate * 0.14
+        hesitate * 0.14 - compare * 0.19
       // Lever the lip off the sand before turning over the shell.
-      const lift = Math.sin(Math.PI * smooth(0.15, 0.94, progress)) * (1 - 0.46 * hesitate)
+      const lift = Math.sin(Math.PI * smooth(0.15, 0.94, progress)) *
+        (1 - 0.46 * hesitate) * (1 - 0.87 * effort - 0.62 * compare)
       target.burial = Math.max(0, target.burial - STEP * 0.32)
       target.y =
         bed(target.x, target.z) +
@@ -1433,6 +1462,7 @@ function updateCrab(p, c) {
         (0.067 * c.size * lift) / Math.max(1, load(c, target))
       steadyShell(target, c.elapsed)
       target.pitch += 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU) + 0.11 * hesitate
+      if (progress > 0.28) target.roll = 0.13 * compare - 0.17 * effort
       if (progress >= 1) {
         const reason = c.returning ? null : assess(c, shell, target)
         // A familiar, intact shell is worth trying again under water.
@@ -1474,7 +1504,7 @@ function updateCrab(p, c) {
         c.startZ = c.z
         c.oldY = shell.y
         c.nextY = target.y
-        setState(c, 'exchange')
+        setState(c, 'exchange', transferTime(c, target))
         log(p, 'turn', c, target)
       }
       break
@@ -1595,6 +1625,7 @@ function feet(pool, c, travelled, shell, target) {
   const sn = Math.sin(c.yaw),
     cs = Math.cos(c.yaw)
   const turning = c.state === 'exchange'
+  const effort = liftEffort(c, target)
   for (let i = 0; i < 4; i++) {
     const side = i % 2 ? 1 : -1,
       front = i < 2
@@ -1631,7 +1662,7 @@ function feet(pool, c, travelled, shell, target) {
       const soft = f.y <= bed(f.x, f.z) + 0.002
       const pressure = soft
         ? (clamp(load(c, shell), 0.74, 1.85) + (c.trialSide * side > 0 ? c.strain : 0) +
-          c.brace + 0.52 * side * c.lean) * c.size * 0.012
+          c.brace + 0.52 * side * c.lean + (front ? effort : 0)) * c.size * 0.012
         : 0
       f.sink += 0.29 * (pressure - f.sink)
       continue

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPool, byId, act, step, advanceSteps, PERIOD, STEP, tideHeight } from '../src/sim/pool.js'
 import { exchanges } from '../src/sim/replay.js'
-import { inspection } from '../src/sim/choice.js'
+import { cost, inspection, liftEffort, transferProgress, transferTime, weather } from '../src/sim/choice.js'
 import { bed } from '../src/sim/habitat.js'
 import { distance } from '../src/sim/math.js'
 
@@ -31,6 +31,78 @@ function offer(style, index = 0) {
   for (let i = 0; i < 1200 && !['decline', 'settle'].includes(c.state); i++) step(p)
   return { p, c, s, old }
 }
+
+test('the cautious crab weighs twice, the quick one guards a contested lip and the smallest braces to lift', () => {
+  const a = advanceSteps(createPool(), 403)
+  const ivory = byId(a, a.crabs[0].target)
+  const first = ivory.y
+  advanceSteps(a, 31)
+  const lowered = ivory.y
+  assert.ok(ivory.roll > 0.11)
+  advanceSteps(a, 31)
+  assert.ok(lowered < first - 0.006 && ivory.y > lowered + 0.015)
+
+  const b = createPool()
+  const contested = act(b, { type: 'place', x: -1.46, z: -0.72, style: 'roomy' })
+  advanceSteps(b, 130)
+  assert.ok(b.crabs[1].guard > 0.8)
+  assert.equal(b.crabs[0].guard, 0)
+  assert.equal(contested.claimed, 'crab-1')
+  assert.equal(contested.owner, null)
+  advanceSteps(b, 35)
+  assert.equal(contested.claimed, 'crab-2')
+  assert.equal(contested.owner, null)
+
+  const p = createPool(), c = p.crabs[2]
+  const tower = act(p, { type: 'offer', id: c.id, style: 'heavy' })
+  advanceSteps(p, 310)
+  assert.ok(liftEffort(c, tower) > 0.95 && tower.roll < -0.15)
+  const low = tower.y
+  advanceSteps(p, 62)
+  assert.ok(tower.y > low + 0.003)
+  advanceSteps(p, 100)
+  assert.equal(c.reason, 'heavy')
+  assert.equal(tower.owner, null)
+})
+
+test('transfer timing varies without reversing the pivot or leaving a half-complete turn', () => {
+  const p = createPool()
+  const durations = p.crabs.map((c) => {
+    const candidate = { kind: 3, size: 1.16 * c.size }
+    c.wait = transferTime(c, candidate)
+    let last = 0
+    for (let i = 0; i <= 180; i++) {
+      c.elapsed = i * STEP
+      const t = transferProgress(c)
+      assert.ok(t >= last && t <= 1)
+      last = t
+    }
+    assert.equal(last, 1)
+    return c.wait
+  })
+  assert.ok(durations[1] < durations[0] && durations[0] < durations[2])
+})
+
+test('a remembered fright belongs to the touched shell and sustained load fades at rest', () => {
+  const p = advanceSteps(createPool(), 400)
+  const c = p.crabs[0], s = byId(p, c.target), old = byId(p, c.shell)
+  const first = c.wait
+  act(p, { type: 'splash', x: c.x, z: c.z })
+  assert.equal(c.fright.shell, s.id)
+  assert.ok(inspection(c, old, s) < first)
+  assert.equal(inspection(c, old, { ...s, id: 'other' }), first)
+  advanceSteps(p, 2900)
+  assert.equal(c.fright, null)
+
+  const heavy = { size: c.size * 1.19, kind: 3, wear: 0 }
+  const light = { size: c.size, kind: 4, wear: 0 }
+  for (let i = 0; i < 1200; i++) weather(c, heavy, 1, 0, 0.012, STEP)
+  const rested = { ...c, fatigue: 0 }
+  assert.ok(cost(c, heavy) > cost(rested, heavy) + 0.08)
+  assert.equal(cost(c, light), cost(rested, light))
+  for (let i = 0; i < 2400; i++) weather(c, heavy, 1, 0, 0, STEP)
+  assert.equal(c.fatigue, 0)
+})
 
 test('a chipped lip is inspected before rejection, leaving the shell for others', () => {
   const { p, c, s, old } = offer('chipped')

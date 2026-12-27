@@ -403,11 +403,20 @@ test('both crabs and the contested lip fit in a side view or a portrait frame un
   assert.equal(b.rival, a.id)
   assert.equal(a.target, b.watching)
   const s = byId(p, a.target)
+  const shells = createShells({}), basic = new MeshBasicMaterial()
+  const crabs = createCrabs(p, { matte: basic, gloss: basic, soft: basic, wet: basic }, {})
+  shells.update(p)
+  crabs.update(p, shells.models)
   for (const [width, height] of [[1280, 720], [390, 844]]) {
     for (const c of [a, b]) {
       const lens = new Lens(p, canvas(width, height), cover)
       lens.select(c.id)
       lens.update(0, true)
+      const { x: focus, y: band } = lens.autofocus(crabs, shells.models)
+      for (const i of [0, 1]) for (const side of [-1, 1]) {
+        const eye = crabs.eyePoint(i, side, new Vector3()).applyMatrix4(lens.camera.matrixWorldInverse)
+        assert.ok(Math.abs(eye.z + focus) <= band)
+      }
       for (const object of [a, b, s, byId(p, a.shell), byId(p, b.shell)]) {
         const point = new Vector3().copy(object).project(lens.camera)
         assert.ok(Math.abs(point.x) < 0.79 && Math.abs(point.y) < 0.66)

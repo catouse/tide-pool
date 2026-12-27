@@ -1,7 +1,8 @@
 import { Color, Group, Matrix4, Quaternion, Vector3 } from 'three'
 import { randomStream, TAU, smooth, mix, clamp, bearing, delta, distance } from '../sim/math.js'
 import { bed } from '../sim/habitat.js'
-import { EXCHANGE, byId } from '../sim/pool.js'
+import { byId } from '../sim/pool.js'
+import { liftEffort, transferProgress } from '../sim/choice.js'
 import { Instances, Patch } from './geometry.js'
 import { localWater, material } from './materials.js'
 import { onRim, shellContact } from './shells.js'
@@ -404,12 +405,18 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     const peek = 1 - smooth(0.64, 1.13, remaining)
     const progress = c.state === 'inspect' ? clamp(c.elapsed / c.wait) : 0
     const target = byId(pool, c.target)
+    const effort = liftEffort(c, target)
+    const guard = c.guard * (1 - tucked)
+    const tired = c.fatigue * c.speed
+    const lookBack = c.profile === 0 && c.state === 'settle' && !c.returned && byId(pool, c.previousShell)
+    const check = lookBack ? smooth(0.18, 0.68, c.elapsed) * (1 - smooth(1.12, 1.65, c.elapsed)) : 0
+    const turnBack = check ? check * clamp(delta(c.yaw, bearing(c, lookBack)), -0.5, 0.5) : 0
     const chip = progress && (target.chipped || target.nicked)
     const probe = chip ? smooth(0.43, 0.65, progress) * (1 - smooth(0.84, 0.985, progress)) : 0
     const flinch = chip ? Math.sin(Math.PI * smooth(0.65, 0.802, progress)) : 0
     const weigh = c.wait > 3.85 ? Math.sin(Math.PI * smooth(0.46, 0.82, progress)) : 0
     const inspect = Math.sin(Math.PI * progress) ** 0.56
-    const grip = smooth(0, 0.112, progress) * (1 - smooth(0.88, 1, progress))
+    const grip = smooth(0, 0.112 - 0.035 * guard, progress) * (1 - smooth(0.88, 1, progress))
     const part = c.groom?.part
     const age = part ? time - c.groom.start : 0
     const clean = part
@@ -417,11 +424,12 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
       : 0
     const wipe = part ? 0.5 - 0.5 * Math.cos(TAU * (age - 0.5)) : 0
     const shell = shells.get(grip ? c.target : c.shell)
-    const exposed = c.state === 'exchange' ? Math.sin(Math.PI * smooth(0.1, 0.88, c.elapsed / EXCHANGE)) : 0
+    const exposed = c.state === 'exchange' ? Math.sin(Math.PI * smooth(0.1, 0.88, transferProgress(c))) : 0
     const pulse = time * [2.73, 3.23, 3.75][index] + index
     const bob = 0.012 * c.speed * Math.sin(c.gait * 2) + 0.0035 * Math.sin(pulse)
-    const y = 0.211 + bob - tucked * 0.026 + exposed * 0.032 - 0.058 * c.strain - 0.054 * c.brace
-    const nose = -0.015 - 0.148 * tucked + 0.036 * inspect - 0.04 * flinch
+    const y = 0.211 + bob - tucked * 0.026 + exposed * 0.032 - 0.058 * c.strain -
+      0.054 * c.brace - 0.051 * effort - 0.03 * tired
+    const nose = -0.015 - 0.148 * tucked + 0.036 * inspect - 0.04 * flinch + 0.04 * check + 0.026 * guard
     root.position.set(c.x, c.y, c.z)
     root.rotation.y = c.yaw
     root.scale.setScalar(c.size)
@@ -433,9 +441,10 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     }
     face.position.set(0, y, nose)
     face.rotation.set(
-      0.24 * inspect + 0.22 * tucked - 0.24 * probe,
-      0.058 * Math.sin(pulse) - probe * 0.21 + weigh * 0.25 + (part === 'rim' ? 0.26 * clean : 0),
-      0.046 * Math.sin(c.gait) * c.speed - Math.sign(c.trialSide || 1) * c.strain * 0.14 + 0.15 * c.lean,
+      0.24 * inspect + 0.22 * tucked - 0.24 * probe + 0.21 * check + 0.23 * effort,
+      0.058 * Math.sin(pulse) - probe * 0.21 + weigh * 0.25 + (part === 'rim' ? 0.26 * clean : 0) -
+        0.14 * guard + turnBack,
+      0.046 * Math.sin(c.gait) * c.speed - Math.sign(c.trialSide || 1) * c.strain * 0.14 + 0.15 * c.lean - 0.18 * effort,
     )
     if (part) face.updateMatrix()
     tail.position.set(0, y, nose)
@@ -444,8 +453,9 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     tail.rotation.x = 0.065 * Math.sin(pulse * 2.12) * exposed
     const disturbance = pool.ripples.at(-1)
     const nearby = disturbance && disturbance.heard == null && time - disturbance.time < 1.5 && distance(c, disturbance) < 2.1
+    const wary = c.fright && (peek || c.state === 'rest') && distance(c, c.fright) < 1.65
     const interest =
-      c.alarm ||
+      c.alarm || (check && lookBack) || (wary && c.fright) ||
       byId(pool, c.target || c.watching || c.notice || c.meal || (c.state === 'trial' && c.previousShell)) ||
       (c.claw.weight > 0.2 ? c.claw : nearby ? disturbance : null)
     const glanceAt = c.notice ? c.elapsed - c.wait + 0.46 : c.elapsed
@@ -463,7 +473,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         (0.21 + 0.79 * pause) *
         (1 - 0.61 * aiming)
       stalks[i].rotation.set(
-        0.16 * inspect + scan * 0.64 - tucked * (0.81 - 0.92 * peek) + 0.047 * pause - 0.4 * probe - 0.22 * flinch,
+        0.16 * inspect + scan * 0.64 - tucked * (0.81 - 0.92 * peek) + 0.047 * pause -
+          0.4 * probe - 0.22 * flinch + 0.24 * check,
         scan + glance * 0.63,
         side * (0.16 * inspect - scan * 0.4) - glance * 0.23,
       )
@@ -562,7 +573,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
       const pick = 0.5 + 0.5 * Math.sin((5.9 + index * 0.86) * time + k * 2.63),
         reach = 1 - tucked * 0.57
       const pinch = k === 1 && !grip ? c.claw.weight * (1 - tucked) : 0
-      const open = grip * (0.13 + 0.74 * pick) + pinch * c.claw.open
+      const shield = k === 0 ? guard * (1 - grip) : 0
+      const open = grip * (0.13 + 0.74 * pick) + pinch * c.claw.open + 0.58 * shield
       const z = (k ? 0.295 : 0.312) + 0.027 * Math.sin(c.gait + k) * c.speed - 0.047 * exposed
       const across = s * (0.233 + Math.sin(pulse * 0.84 + k) * 0.022 - 0.034 * exposed) * reach
       const base =
@@ -570,6 +582,13 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
       const h = Math.max(0.128 + base, y - 0.07 + 0.02 * pick)
       hand.position.set(across, h, z * reach + nose)
       hand.rotation.set(0.19, -s * 0.28, -0.42 * s, 'YXZ')
+      if (shield) {
+        hand.position.x += 0.094 * shield
+        hand.position.y += 0.108 * shield
+        hand.position.z += 0.07 * shield
+        hand.rotation.y += 0.39 * shield
+        hand.rotation.z += 0.32 * shield
+      }
       if (c.strain && k === 0) {
         hand.rotation.x += 0.32 * c.strain
         hand.position.z += 0.045 * c.strain

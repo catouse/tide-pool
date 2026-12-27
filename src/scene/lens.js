@@ -1,6 +1,7 @@
 import { Euler, PerspectiveCamera, Ray, Raycaster, Vector3 } from 'three'
 import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
-import { byId, EXCHANGE, groomingStart } from '../sim/pool.js'
+import { byId, groomingStart } from '../sim/pool.js'
+import { transferProgress } from '../sim/choice.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
 import { ledges } from '../sim/runoff.js'
 import { crowns, mussels, starPose, stars } from '../sim/reef-life.js'
@@ -15,6 +16,11 @@ const sight = new Ray()
 const shellRotation = new Euler()
 const tail = new Vector3()
 const nose = new Vector3()
+
+function rivalAt(pool, crab, shell) {
+  if (!shell || crab.returning || crab.state === 'exchange') return
+  return byId(pool, crab.rival) ?? pool.crabs.find((o) => o.rival === crab.id && o.watching === shell.id)
+}
 
 export class Lens {
   camera = new PerspectiveCamera(43, 1, 0.035, 54)
@@ -305,9 +311,8 @@ export class Lens {
         this.target.y = mix(this.target.y, (left.y + height + c.y + 0.13 * c.size) / 3, hold)
         this.target.y += 0.42 * lift
         this.target.z = mix(this.target.z, (left.z + right.z) * 0.5, hold)
-        const rival = byId(this.pool, c.rival) ??
-          this.pool.crabs.find((o) => o.rival === c.id && o.watching === target?.id)
-        if (rival && !this.manual && !c.returning && c.state !== 'exchange' && !old) {
+        const rival = !this.manual && rivalAt(this.pool, c, target)
+        if (rival) {
           // Keep both approaches visible. In portrait the two crabs read
           // better along the long axis of the screen than side by side.
           const back = byId(this.pool, rival.shell)
@@ -322,7 +327,7 @@ export class Lens {
             (worn.z + back.z + 0.52 * right.z) / 2.52,
           )
           const extent = distance(worn, back) + 0.6 * (worn.size + back.size)
-          span = Math.max(span, extent * (portrait ? 0.64 : 1.08), 2 * distance(this.target, right) + right.size)
+          span = Math.max(span, extent * (portrait ? 0.69 : 1.08), 2 * distance(this.target, right) + right.size)
           context = 1
         } else if (this.scenic && c.state === 'inspect') {
           const neighbour = this.pool.crabs.find((other) => {
@@ -349,7 +354,7 @@ export class Lens {
         }
       }
     }
-    const turn = c.state === 'exchange' ? Math.sin(Math.PI * clamp(c.elapsed / EXCHANGE)) : 0
+    const turn = c.state === 'exchange' ? Math.sin(Math.PI * transferProgress(c)) : 0
     // Leave room below the feet for the observation toolbar. As the
     // animal comes clear of its shell, its claws reach towards the camera.
     const lead = (0.077 + 0.154 * turn + 0.076 * this.compact) * c.size
@@ -520,13 +525,25 @@ export class Lens {
     const left = -crabs.eyePoint(index, -1, eye).applyMatrix4(view).z
     const right = -crabs.eyePoint(index, 1, eye).applyMatrix4(view).z
     const eyes = (left + right) * 0.5
+    const prize = byId(this.pool, object.target || object.watching)
+    const rival = !this.manual && rivalAt(this.pool, object, prize)
+    if (rival) {
+      // In a portrait shot the animals often stand at opposite depths.
+      // Include both sets of eyes and the contested opening in the sharp band.
+      const other = this.pool.crabs.indexOf(rival)
+      const a = -crabs.eyePoint(other, -1, eye).applyMatrix4(view).z
+      const b = -crabs.eyePoint(other, 1, eye).applyMatrix4(view).z
+      const lip = aperture(prize.id)
+      const near = Math.min(left, right, a, b, lip), far = Math.max(left, right, a, b, lip)
+      return this.focus.set((near + far) / 2, (far - near) / 2 + 0.21 * size, 1.04 * size)
+    }
     let weight = 0,
       target = eyes
     if (object.state === 'inspect' || object.state === 'exchange') {
       weight =
         object.state === 'inspect'
           ? smooth(0.045, 0.65, object.elapsed / object.wait)
-          : 1 - smooth(0.31, 1, object.elapsed / EXCHANGE)
+          : 1 - smooth(0.31, 1, transferProgress(object))
       target = aperture(object.target)
     } else if (object.state === 'decline' && object.elapsed < 0.67 && object.declined) {
       weight = 1 - smooth(0, 0.67, object.elapsed)

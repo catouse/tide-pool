@@ -32,6 +32,10 @@ export const unwieldy = (c, s) => load(c, s) * balance[c.profile].load > 1.3
 export function weather(c, s, depth, speed, distance, dt) {
   const dry = 1 - smooth(0.01, 0.24, depth / c.size)
   c.haul = clamp(c.haul + distance * dry * 0.21 - dt * (1 - dry) * 0.021)
+  // A heavy spire costs effort even under water. A stationary animal
+  // recovers, while each stride with an awkward load adds to the next.
+  const heavy = smooth(1.24, 1.91, load(c, s))
+  c.fatigue = clamp((c.fatigue ?? 0) + distance * heavy * (0.086 + dry * 0.079) - dt * (distance ? 0.005 : 0.027))
   c.surge = clamp(c.surge + dt * (Math.max(0, speed - 0.18) * 0.68 - 0.0031))
   s.wear = clamp(s.wear + (distance * (0.64 + dry) + dt * Math.max(0, speed - 0.22)) * 0.0084)
 }
@@ -40,7 +44,8 @@ function exposure(c, s) {
   const drag = leverage(s) * c.size
   const surf = smooth(0.42, 1, c.surge ?? 0) * drag * 0.19
   const sand = smooth(0.35, 0.97, c.haul ?? 0) * load(c, s) * 0.25
-  return surf + sand + 0.18 * smooth(0.27, 1, s.wear ?? 0)
+  const fatigue = 0.13 * smooth(0.64, 1, c.fatigue ?? 0) * smooth(1.32, 1.91, load(c, s))
+  return surf + sand + fatigue + 0.18 * smooth(0.27, 1, s.wear ?? 0)
 }
 
 export function advantage(c, old, next) {
@@ -67,14 +72,44 @@ export function assess(c, old, shell) {
 }
 
 export const INSPECT = 3.6
+export const EXCHANGE = 2.45
+
+export function familiar(c, s) {
+  return c.previousShell === s.id || s.rejected?.includes(c.id) || c.fright?.shell === s.id
+}
+
+// The decision to commit is final. From then on the crab can hurry,
+// hesitate or brace, but neither a wave nor a bystander can restart it.
+export function transferTime(c, s) {
+  const heft = smooth(1.57, 1.96, load(c, s))
+  const hurry = c.profile === 1 && !s.nicked && !c.comparing ? 0.25 + 0.09 * c.guard : 0
+  const caution = c.profile === 2 ? 0.41 * heft : 0.11 * heft
+  return EXCHANGE + caution + 0.18 * c.vigilance - hurry - (c.returning ? 0.22 : 0)
+}
+
+export function transferProgress(c) {
+  const t = clamp(c.elapsed / (c.wait || EXCHANGE))
+  if (c.profile === 0) return t
+  // A quick pivot with a longer last pull, or a short pause to plant
+  // the back feet. Both curves are monotone with fixed endpoints.
+  if (c.profile === 1) return t + 0.071 * Math.sin(Math.PI * t)
+  return t - 0.083 * smooth(0.13, 0.3, t) + 0.083 * smooth(0.37, 0.79, t)
+}
+
+// The smallest animal sets a heavy shell down once to find a better
+// purchase. This single effort drives the lip, feet, shoulders and gaze.
+export function liftEffort(c, s) {
+  if (!s || c.profile !== 2 || c.state !== 'inspect') return 0
+  const t = c.elapsed / c.wait
+  return smooth(1.04, 1.73, load(c, s)) * smooth(0.29, 0.45, t) * (1 - smooth(0.53, 0.72, t))
+}
 
 // Set the inspection rhythm once at contact. The verdict still depends
 // on the circumstances at release, even if the tide turned in between.
 export function inspection(c, old, s) {
   if (c.returning) return 1.84
-  const familiar = c.previousShell === s.id || s.rejected?.includes(c.id)
   const pace = [1, 0.89, 1.07][c.profile]
-  if (familiar) return pace * (s.chipped ? 2.41 : 2.63)
+  if (familiar(c, s)) return pace * (s.chipped ? 2.41 : 2.63)
   if (s.chipped) return pace * INSPECT
   // With a cramped home the first usable opening gets a full, direct
   // inspection. A marginal improvement calls for more comparison.
