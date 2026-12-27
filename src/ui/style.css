@@ -421,9 +421,9 @@ header {
 #review {
   display: flex;
   align-items: center;
-  width: min(395px, 100vw - 32px);
-  padding: 6px 6px 6px 18px;
-  gap: 14px;
+  width: min(430px, 100vw - 24px);
+  padding: 6px;
+  gap: 10px;
   white-space: nowrap;
   font-size: 13px;
   font-weight: 500;
@@ -445,6 +445,33 @@ header {
   background: #f9f9eb;
   color: #133a3a;
   border-radius: 22px;
+}
+/* Swapping the title for the retry button must not move a slider
+   underneath a finger when scrubbing pauses the replay. */
+#review-title,
+#review [data-action='retry'] {
+  width: 87px;
+  text-align: center;
+}
+#review [data-action='retry'] {
+  color: var(--mint);
+  background: #aff9e51c;
+}
+[data-action='original'] {
+  padding: 0 13px 0 8px;
+  gap: 3px;
+  height: 40px;
+  font-size: 14px;
+}
+@media (max-width: 415px) {
+  #review [data-action='resume'] span {
+    display: none;
+  }
+  [data-action='original'] {
+    padding: 0 9px 0 5px;
+    gap: 0;
+    font-size: 13px;
+  }
 }
 .edge {
   right: var(--pad-x);
@@ -860,6 +887,16 @@ dd {
   }
 }
 @media (max-width: 365px) {
+  [data-action='original'] {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  [data-action='original'] svg {
+    display: none;
+  }
+  [data-action='original']:not([hidden]) ~ .transport {
+    gap: 3px;
+  }
   #dock [data-action='offer'] span {
     display: none;
   }

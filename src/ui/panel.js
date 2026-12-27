@@ -51,6 +51,7 @@ function markup() {
         <img alt="" width="47" height="47" src="${import.meta.env.BASE_URL}mark.svg">
         <span><b>潮池</b><small>TIDE POOL</small></span>
       </button>
+      ${button('original', 'left', '结束重试，回到原现场（Esc）', '回到原现场', 'glass')}
       <div class="transport">
         <span id="clock"></span>
         <div class="glass playback">
@@ -102,6 +103,7 @@ function markup() {
       </div>
       <nav id="review" class="glass" hidden aria-labelledby="review-title">
         <span id="review-title">换壳回放</span>
+        ${button('retry', null, '从这里重试，保留原现场', '从这里重试')}
         <input type="range" min="0" value="0" aria-label="回放进度">
         ${button('resume', 'close', '返回现场（Esc）', '返回现场')}
       </nav>
@@ -284,7 +286,7 @@ function actionText(pool, c) {
 }
 
 export function createPanel(player) {
-  const { pool, lens } = player
+  let { pool, lens } = player
   const ui = document.createElement('div')
   ui.id = 'ui'
   ui.innerHTML = markup()
@@ -497,7 +499,7 @@ export function createPanel(player) {
     if (cmd === 'copy' || cmd === 'share') return copyMoment()
     if (player.replay) {
       if (cmd === 'home' || cmd === 'title') cmd = 'resume'
-      if (!['play', 'speed', 'audio', 'full', 'plus', 'minus', 'hide', 'resume', 'also'].includes(cmd)) return
+      if (!['play', 'speed', 'audio', 'full', 'plus', 'minus', 'hide', 'resume', 'also', 'retry'].includes(cmd)) return
     }
     if (['review', 'incident', 'relay', 'offer', 'choose', 'feed', 'plus', 'minus'].includes(cmd)) player.observer.stop()
     if (!['feed', 'plus', 'minus', 'play', 'speed', 'audio', 'full'].includes(cmd)) feeding = false
@@ -557,11 +559,16 @@ export function createPanel(player) {
         case 'incident':
         case 'relay':
         case 'review':
+        case 'retry':
+        case 'original':
         case 'resume':
           notice = ''
           hint.hidden = true
-          if (cmd === 'resume') player.resume()
-          else if (cmd === 'incident') player.review(incident.id)
+          if (cmd === 'resume' || cmd === 'original') player.resume()
+          else if (cmd === 'retry') {
+            player.retry()
+            inform('试试点水或投壳，再继续播放')
+          } else if (cmd === 'incident') player.review(incident.id)
           else player.review(cmd === 'relay' ? lens.follow : reviewId, cmd === 'relay')
           playAudio()
           break
@@ -569,7 +576,7 @@ export function createPanel(player) {
           togglePlay()
           break
         case 'speed': {
-          const rates = player.replay ? { 1: 0.5, 0.5: 2, 2: 1 } : { 1: 2, 2: 5, 5: 10, 10: 1 }
+          const rates = player.replay ? { 1: 0.5, 0.5: 2, 2: 1 } : { 0.5: 1, 1: 2, 2: 5, 5: 10, 10: 1 }
           player.rate = rates[player.rate]
           break
         }
@@ -704,10 +711,14 @@ export function createPanel(player) {
     if (el.textContent !== text) el.textContent = text
   }
   function sync() {
-    const { pool, lens, replay } = player
+    const { replay, history, retrying } = player
+    pool = player.pool
+    lens = player.lens
     const c = byId(pool, lens.follow)
     $('#dock').hidden = $('#tides').hidden = control('help').hidden = !!replay
     $('#review').hidden = !replay
+    control('original').hidden = !retrying || !!replay
+    control('title').hidden = !control('original').hidden
     control('title').setAttribute(
       'aria-label',
       replay ? '潮池 · Tide Pool，返回现场' : '潮池 · Tide Pool，回到全景',
@@ -722,9 +733,9 @@ export function createPanel(player) {
       !notice &&
       !c?.target &&
       c?.state !== 'trial'
-    const ready = available && player.hasReplay(reviewId)
-    incident = available && c?.shell && player.incident(c.id)
-    const chain = ready && c.shell && player.relay(c.id).length > 1
+    const ready = available && history.has(reviewId)
+    incident = available && c?.shell && history.incident(c.id)
+    const chain = ready && c.shell && history.relay(c.id).length > 1
     if (incident) {
       const label = incident.kind === 'alarm' ? '回看受惊' : '回看争壳'
       write(control('incident').querySelector('span'), label)
@@ -733,10 +744,10 @@ export function createPanel(player) {
     }
     control('incident').hidden = !incident
     if (ready) {
-      const kind = player.kind(reviewId)
+      const kind = history.kind(reviewId)
       const label = reviewId.startsWith('shell-')
         ? '回看试壳'
-        : player.sequence(reviewId).length > 1
+        : history.sequence(reviewId).length > 1
           ? '回看选壳'
           : kind === 'return' ? '回看试穿' : kind === 'contest' && !incident ? '回看争壳' : '回看换壳'
       control('review').title = label
@@ -756,6 +767,13 @@ export function createPanel(player) {
       also.setAttribute('aria-label', also.title)
     }
     if (replay) {
+      const retry = player.paused && !retrying
+      control('retry').hidden = !retry
+      $('#review-title').hidden = retry
+      const resume = control('resume'), back = retrying ? '返回重试' : '返回现场'
+      write(resume.querySelector('span'), back)
+      resume.title = back + '（Esc）'
+      resume.setAttribute('aria-label', resume.title)
       write(
         $('#review > span'),
         replay.ids.length > 1

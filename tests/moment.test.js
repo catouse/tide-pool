@@ -115,6 +115,29 @@ test('sharing a rewound contest includes only played inputs and refits the pair 
   assert.equal(replay.consumed, 1)
 })
 
+test('retry links include the consumed prefix exactly once and replace unplayed same-tick actions', async () => {
+  const pool = createPool(), history = exchanges(pool)
+  act(pool, { type: 'place', x: -1.46, z: -0.72, style: 'roomy' })
+  while (pool.tick < 185) history.advance()
+  act(pool, { type: 'feed', x: 0.16, z: -0.8, sunk: true })
+  while (pool.tick < 970) history.advance()
+  const viewer = history.open('crab-2', false, null, {})
+  viewer.seek(Infinity)
+  viewer.seek(185 - viewer.start)
+  const branch = viewer.pool, retry = viewer.takeOver()
+  assert.deepEqual(branch.inputs, pool.inputs.slice(0, 1))
+  assert.notEqual(branch.inputs[0], pool.inputs[0])
+  const c = branch.crabs[1]
+  act(branch, { type: 'splash', x: c.x, z: c.z })
+  act(branch, { type: 'wave' })
+  while (branch.tick < 490) retry.advance()
+  const frame = createFrame(branch), lens = camera(frame, viewer.subject)
+  const restored = await openLink(momentLink(base, { pool: branch, frame, lens }, branch.inputs))
+  assert.deepEqual(restored.pool.inputs.map((e) => e.type), ['place', 'splash', 'wave'])
+  assert.deepEqual(state(restored.pool), state(branch))
+  assert.deepEqual(pool.inputs.map((e) => e.type), ['place', 'feed'])
+})
+
 test('invalid, reordered, oversized and impossible actions never masquerade as a restored moment', async () => {
   const pool = createPool(), frame = createFrame(pool), lens = camera(frame)
   const encode = (rows, view = lens.snapshot()) => '#t1.' + btoa(JSON.stringify([1, view, rows]))

@@ -62,7 +62,11 @@ async function start() {
     lens.update(0, true)
     return { pool: source, frame, lens, paused, debt: 0, rate: 1 }
   }
-  const live = scene(pool, params.get('follow'), params.has('pause') || !!moment, result.frame)
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  let live = scene(pool, params.get('follow'), params.has('pause') || !!moment, result.frame)
+  live.history = history
+  live.observer = new Observer(live.lens, reduced)
+  let original = null
   if (moment?.view && !result.invalid) {
     live.lens.restore(moment.view)
     if (result.frame) live.debt = moment.fraction * STEP
@@ -80,7 +84,6 @@ async function start() {
 
   const player = {
     ...live,
-    observer: new Observer(live.lens, matchMedia('(prefers-reduced-motion: reduce)').matches),
     link() {
       return momentLink(location.href, this, live.pool.inputs)
     },
@@ -90,19 +93,16 @@ async function start() {
     },
     reset: true,
     replay: null,
-    hasReplay: history.has,
-    kind: history.kind,
-    incident: history.incident,
-    relay: history.relay,
-    sequence: history.sequence,
+    get retrying() { return !!original },
     review(id, chain = false) {
+      const { history } = this
       if (!history.has(id)) return
       Object.assign(live, { debt: this.debt, rate: this.rate, paused: this.paused })
       this.startClip(chain ? history.relay(id) : history.sequence(id), 0, chain)
     },
     startClip(ids, index, relay) {
       const id = ids[index]
-      const replay = history.open(id, relay, ids[index + 1], { previous: ids[index - 1] })
+      const replay = this.history.open(id, relay, ids[index + 1], { previous: ids[index - 1] })
       replay.ids = ids
       replay.index = index
       const rate = this.replay ? this.rate : 1
@@ -123,7 +123,21 @@ async function start() {
       this.debt = 0
       this.reset = redraw = true
     },
+    retry() {
+      if (!this.replay || !this.paused || original) return
+      original = live
+      this.history = this.replay.takeOver()
+      this.replay = null
+      this.observer = new Observer(this.lens, reduced)
+      const { pool, frame, lens, history, observer } = this
+      live = { pool, frame, lens, history, observer }
+      this.reset = redraw = true
+    },
     resume() {
+      if (!this.replay && original) {
+        live = original
+        original = null
+      }
       Object.assign(this, live)
       this.replay = null
       this.lens.resize()
@@ -182,7 +196,7 @@ async function start() {
       while (player.debt >= STEP) {
         if (player.debt < STEP * 2) frame.capture()
         if (replay) replay.next()
-        else history.advance()
+        else player.history.advance()
         player.debt -= STEP
         if (replay && pool.tick === replay.end) {
           if (replay.index + 1 < replay.ids.length) {

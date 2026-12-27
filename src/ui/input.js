@@ -198,7 +198,8 @@ export function bindInput(player, ui) {
     }[e.key.toLowerCase()]
     if (e.key === 'Escape') {
       if (ui.close() || ui.restore()) return
-      cmd = ui.placing ? 'cancel-drop' : ui.feeding ? 'feed' : player.observer.enabled ? 'observe' : 'home'
+      cmd = ui.placing ? 'cancel-drop' : ui.feeding ? 'feed' : player.observer.enabled ? 'observe' :
+        player.retrying && !player.replay ? 'original' : 'home'
     }
     if (cmd) {
       e.preventDefault()

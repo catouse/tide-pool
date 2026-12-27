@@ -7,14 +7,15 @@ function copy({ random, inputs, ...state }) {
 
 // Archive decisions by actor and vacancy. Two rolling checkpoints give each
 // approach a short lead-in without retaining the whole tide.
-export function exchanges(live) {
+export function exchanges(live, past) {
   const pending = new Map()
-  const saved = new Map()
+  const completed = (records) => new Map(records && [...records].filter(([, clip]) => clip.end <= live.tick))
+  const saved = completed(past?.saved)
   const vacancies = new Map()
-  const trails = new Map(), incidents = new Map()
+  const trails = new Map(), incidents = completed(past?.incidents)
   const lookup = (id) => saved.get(id) ?? incidents.get(id)
   const snapshot = () => ({ start: copy(live), index: live.inputs.length })
-  let recent = snapshot(), previous = recent
+  let recent = snapshot(), previous = past?.lead ?? recent
   let chain = new Map()
 
   // A later exchange can replace the most recent individual clip without
@@ -29,7 +30,8 @@ export function exchanges(live) {
   }
 
   function remember(c) {
-    const id = c.target ?? (c.rival && c.watching)
+    const trying = c.returning || c.state === 'trial'
+    const id = trying ? c.shell : c.target ?? (c.rival && c.watching)
     let trail = trails.get(c.id)
     if (!trail || trail.shell !== id) {
       trail = { shell: id, lead: previous, noticed: live.tick }
@@ -50,7 +52,20 @@ export function exchanges(live) {
         trail.noticed = other.noticed
       }
     }
-    if (c.state === 'inspect') pending.set(c.id, { ...trail, ...snapshot() })
+    if (trying || c.state === 'inspect' || c.state === 'exchange')
+      pending.set(c.id, { ...trail, ...snapshot() })
+  }
+
+  if (past) {
+    // Clip snapshots are immutable. Rebuild the vacancy chain only from
+    // completed decisions and seed any inspection already in progress.
+    const earlier = new Set([...completed(past.chain).values(), ...saved.values()])
+    for (const clip of [...earlier].sort((a, b) => a.end - b.end)) {
+      if (clip.freed) link(clip.subject, clip)
+    }
+    for (const c of live.crabs) {
+      if (c.target || c.state === 'trial' || (c.state === 'watch' && c.rival)) remember(c)
+    }
   }
 
   function advance() {
@@ -186,6 +201,13 @@ export function exchanges(live) {
     const replay = {
       pool, next, seek, start: first, end, relay, also: alternate, subject: clip.subject,
       get consumed() { return cursor },
+      takeOver() {
+        // The viewer already owns a separate world, random stream and
+        // interpolated poses. Keep those, retiring this viewer. An action
+        // at the selected tick may still be ahead of the playhead.
+        pool.inputs = live.inputs.slice(0, cursor).map((input) => ({ ...input }))
+        return exchanges(pool, { lead, saved, incidents, chain })
+      },
       kind: clip.kind, declined: clip.kind === 'decline', contest: !!clip.contender,
       switchView() {
         if (!this.also) return this.subject
