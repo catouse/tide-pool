@@ -353,6 +353,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     [red, orange, deep, rust, cream] = colors
   const rng = randomStream(1326 + index)
   const root = new Group()
+  root.userData.id = c.id
   const { face, stalks, palps } = carapace(mat, skin, colors, rng)
   const tail = abdomen(mat, colors)
   const limbs = new Instances(geo, skin, 30)
@@ -397,6 +398,9 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     const sn = Math.sin(c.yaw),
       cs = Math.cos(c.yaw)
     const tucked = c.tuck
+    const listen = c.alarm ? smooth(0, 0.1, time - c.alarm.time) * smooth(0, 0.2, c.alarm.until - time) : 0
+    const remaining = c.state === 'hide' ? c.wait - c.elapsed : Infinity
+    const peek = 1 - smooth(0.64, 1.13, remaining)
     const progress = c.state === 'inspect' ? clamp(c.elapsed / c.wait) : 0
     const target = byId(pool, c.target)
     const chip = progress && (target.chipped || target.nicked)
@@ -438,8 +442,9 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     tail.rotation.y = exposed * 0.31
     tail.rotation.x = 0.065 * Math.sin(pulse * 2.12) * exposed
     const disturbance = pool.ripples.at(-1)
-    const nearby = disturbance && time - disturbance.time < 1.5 && distance(c, disturbance) < 2.1
+    const nearby = disturbance && disturbance.heard == null && time - disturbance.time < 1.5 && distance(c, disturbance) < 2.1
     const interest =
+      c.alarm ||
       byId(pool, c.target || c.watching || c.notice || c.meal || (c.state === 'trial' && c.previousShell)) ||
       (c.claw.weight > 0.2 ? c.claw : nearby ? disturbance : null)
     const glanceAt = c.notice ? c.elapsed - c.wait + 0.46 : c.elapsed
@@ -457,7 +462,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         (0.21 + 0.79 * pause) *
         (1 - 0.61 * aiming)
       stalks[i].rotation.set(
-        0.16 * inspect + scan * 0.64 - tucked * 0.81 + 0.047 * pause - 0.4 * probe - 0.22 * flinch,
+        0.16 * inspect + scan * 0.64 - tucked * (0.81 - 0.92 * peek) + 0.047 * pause - 0.4 * probe - 0.22 * flinch,
         scan + glance * 0.63,
         side * (0.16 * inspect - scan * 0.4) - glance * 0.23,
       )
@@ -475,7 +480,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         c.state === 'feed' && c.elapsed > 1.32
           ? 1.42 * Math.sin(((c.elapsed - 1.71) * TAU * 3) / 0.68 + side * 0.62)
           : Math.sin(time * 16.8 + side * 1.26 + 2.3 * Math.sin(pulse)) * (0.54 + 0.46 * pause)
-      palps[i].rotation.set(0.18 * pluck, side * (0.16 * pluck - 0.11), 0.12 * side * pluck)
+      const chew = pluck * (1 - listen)
+      palps[i].rotation.set(0.18 * chew, side * (0.16 * chew - 0.11), 0.12 * side * chew)
     }
     for (let i = 0; i < feelers.length; i++) {
       const { mesh, flex } = feelers[i]
@@ -487,7 +493,10 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         -0.16 * s,
         'YXZ',
       )
-      mesh.scale.z = 1 - 0.78 * tucked
+      const first = i === (index === 1 ? 3 : 1)
+      const extend = first ? 1 - smooth(1.03, 1.56, remaining) : peek
+      mesh.scale.z = 1 - 0.78 * tucked * (1 - extend * 0.81) - 0.49 * listen
+      mesh.rotation.y -= s * (0.36 * listen + 0.28 * extend * tucked)
       if (i === 3 && part) {
         mesh.rotation.x += (part === 'eye' ? 0.34 : 0.18) * clean
         mesh.rotation.y -= 0.23 * clean

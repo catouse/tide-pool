@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Vector3 } from 'three'
+import { PerspectiveCamera, Raycaster, Vector3 } from 'three'
 import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
 import { byId, EXCHANGE, groomingStart } from '../sim/pool.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
@@ -9,6 +9,7 @@ const world = new Vector3()
 const eye = new Vector3()
 const aim = new Vector3()
 const front = new Vector3()
+const ray = new Raycaster()
 
 export class Lens {
   camera = new PerspectiveCamera(43, 1, 0.035, 54)
@@ -499,7 +500,20 @@ export class Lens {
       cam = this.camera
     let closest = 1.01,
       chosen = null
-    const check = (id, px, py, pz, size) => {
+    // The space between two legs is water, even inside the picking disc.
+    // Raycast only close subjects on pointer input. Keep distant animals
+    // and small shells easy to tap, especially on narrow screens.
+    let detail = null
+    if (this.pickable && this.closeUp > 0.5) {
+      ray.setFromCamera({ x: 2 * (x - b.left) / b.width - 1, y: 1 - 2 * (y - b.top) / b.height }, cam)
+      const hit = ray.intersectObjects(this.pickable, true).find((h) => h.object.visible)
+      if (hit) {
+        let obj = hit.object
+        while (obj && !obj.userData.id) obj = obj.parent
+        if (obj) detail = { id: obj.userData.id, distance: hit.distance }
+      }
+    }
+    const check = (id, px, py, pz, size, solid = false) => {
       eye.set(px, py, pz)
       const d = eye.distanceTo(cam.position)
       const radius = Math.max(touch ? 23 : 13, (size * b.height * cam.projectionMatrix.elements[5]) / (d * 2))
@@ -507,7 +521,10 @@ export class Lens {
       if (front.z < 0 || front.z > 1) return
       const atX = b.left + (front.x + 1) * b.width * 0.5,
         atY = b.top + (1 - front.y) * b.height * 0.5
-      const score = Math.hypot(x - atX, y - atY) / radius
+      const exact = solid && this.pickable && this.closeUp > 0.5 && radius > (touch ? 55 : 32)
+      if (exact && detail?.id !== id) return
+      if (!solid && detail && d - size > detail.distance) return
+      const score = exact ? 0.96 : Math.hypot(x - atX, y - atY) / radius
       if (score > closest) return
       for (let i = 0.1; i < d - 0.1; i += 0.12) {
         world.lerpVectors(eye, cam.position, i / d)
@@ -516,8 +533,8 @@ export class Lens {
       closest = score
       chosen = { id, x: atX, y: atY, radius }
     }
-    for (const c of this.pool.crabs) check(c.id, c.x, c.y + 0.21 * c.size, c.z, 0.57 * c.size)
-    for (const s of this.pool.shells) check(s.owner ?? s.id, s.x, s.y, s.z, 0.48 * s.size)
+    for (const c of this.pool.crabs) check(c.id, c.x, c.y + 0.21 * c.size, c.z, 0.57 * c.size, true)
+    for (const s of this.pool.shells) check(s.owner ?? s.id, s.x, s.y, s.z, 0.48 * s.size, true)
     for (const f of this.pool.fish) check(f.id, f.x, f.y, f.z, 0.14 * f.size)
     for (const s of this.pool.snails) check(s.id, s.x, s.y + 0.21 * s.size, s.z, 0.345 * s.size)
     for (const a of this.pool.anemones)

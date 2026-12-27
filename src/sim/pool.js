@@ -125,6 +125,8 @@ export function createPool(seed = 27) {
       gait: 0,
       speed: 0,
       strain: 0,
+      vigilance: 0,
+      alarm: null,
       groom: null,
       claw: { x, y: bed(x, z), z, weight: 0, open: 0 },
       tuck: 0,
@@ -197,23 +199,50 @@ function release(p, c) {
 
 function ripple(p, x, z, strength, kind = 'splash') {
   if (p.ripples.length === 6) p.ripples.shift()
-  p.ripples.push({ x, z, strength, time: p.time, kind })
+  const hit = { x, z, strength, time: p.time, kind }
+  p.ripples.push(hit)
+  return hit
 }
 
-// A wave only disturbs animals near the point of impact. The committed turn is brief
-// and cannot be cancelled halfway, when the soft abdomen is already out of the shell.
+// The front reaches the near legs before the centre of the carapace.
+// Each animal senses a given crest at most once, including on a rewind.
+export const RIPPLE_SPEED = 1.36
+function sense(p, c, hit) {
+  const bit = 1 << c.profile
+  if (hit.heard & bit) return
+  const gap = Math.max(0, distance(c, hit) - 0.36 * c.size)
+  if (gap > (p.time - hit.time) * RIPPLE_SPEED) return
+  hit.heard |= bit
+  if (gap >= 1.48 || c.state === 'exchange') return
+  if (gap > 0) {
+    // An exposed ridge separates neighbouring pockets at low tide.
+    for (let t = 0.2; t <= 1; t += 0.2) {
+      const x = mix(hit.x, c.x, t), z = mix(hit.z, c.z, t)
+      if (surface(x, z) >= waterAt(p, x, z)) return
+    }
+  }
+  const force = 1 - smooth(0.05, 1.48, gap)
+  if (force < 0.045) return
+  const sensitivity = [0.53, 0.64, 0.39][c.profile]
+  const alarm = force + 0.36 * c.vigilance
+  c.vigilance = clamp(c.vigilance + force * 0.68)
+  if (alarm < sensitivity) {
+    if (c.state !== 'hide') c.alarm = { x: hit.x, z: hit.z, time: p.time, until: p.time + 0.25 + alarm * 0.86 }
+    return
+  }
+  if (c.state !== 'hide') log(p, 'startle', c, byId(p, c.target))
+  release(p, c)
+  c.alarm = null
+  setState(c, 'hide', 1.38 + 1.28 * alarm + 0.95 * c.vigilance + [0, -0.28, 0.47][c.profile])
+}
+
 function disturb(p, x, z) {
   const pt = { x, z }
-  if (surface(x, z) < waterAt(p, x, z)) {
-    ripple(p, x, z, 1)
-    scour(p, x, z, 0.62)
-  }
-  for (const c of p.crabs) {
-    if (distance(c, pt) > 1.23 || c.state === 'exchange') continue
-    log(p, 'startle', c, byId(p, c.target))
-    release(p, c)
-    setState(c, 'hide', 3.4)
-  }
+  const wet = surface(x, z) < waterAt(p, x, z)
+  const hit = wet ? ripple(p, x, z, 1) : { x, z, time: p.time }
+  if (wet) scour(p, x, z, 0.62)
+  hit.heard = 0
+  for (const c of p.crabs) sense(p, c, hit)
   for (const animal of p.anemones) {
     if (distance(animal, pt) < 0.93) animal.retreat = 2.2
   }
@@ -1021,14 +1050,21 @@ function tryShell(p, c, shell) {
 }
 
 function updateCrab(p, c) {
+  c.vigilance = Math.max(0, c.vigilance - STEP * 0.036)
+  for (const hit of p.ripples) if (hit.heard != null) sense(p, c, hit)
+  if (c.alarm && c.alarm.until <= p.time) c.alarm = null
   const shell = byId(p, c.shell),
     target = byId(p, c.target)
-  c.elapsed += STEP
+  // A zero elapsed time marks an entry in the replay recorder only once.
+  if (!c.alarm || c.elapsed === 0) c.elapsed += STEP
   c.check -= STEP
   const wasX = c.x,
     wasZ = c.z,
     wasYaw = c.yaw
-  switch (c.state) {
+  switch (c.alarm ? 'listen' : c.state) {
+    case 'listen':
+      c.speed = 0
+      break
     case 'watch': {
       const s = byId(p, c.watching)
       const other = byId(p, s.owner || s.claimed)
@@ -1177,14 +1213,14 @@ function updateCrab(p, c) {
   if (c.state !== 'trial') c.strain = Math.max(0, c.strain - 5 * STEP)
   const brace = flow && !c.target ? flow.crest * 0.32 : 0
   const settle = c.state === 'settle' ? 0.34 * Math.sin(Math.PI * smooth(0, 1.72, c.elapsed)) : 0
-  const hidden = c.state === 'hide' ? 1 - smooth(2.1, 3.35, c.elapsed) : Math.max(brace, settle)
+  const hidden = c.state === 'hide' ? 1 - smooth(c.wait - 0.85, c.wait - 0.09, c.elapsed) : Math.max(brace, settle)
   c.tuck += (hidden - c.tuck) * 0.25
   if (c.tuck < 0.0001) c.tuck = 0
   c.y = bed(c.x, c.z)
   const travelled = Math.hypot(c.x - wasX, c.z - wasZ) / c.size + 0.31 * Math.abs(delta(wasYaw, c.yaw))
   c.gait += travelled * 15.4
   feet(p, c, travelled, shell, target)
-  if (c.state !== 'feed') sift(p, c)
+  if (c.state !== 'feed' && !c.alarm) sift(p, c)
   groom(p, c)
   if (c.state !== 'exchange') {
     const worn = byId(p, c.shell)
@@ -1204,7 +1240,7 @@ export function groomingStart(c) {
 // the last glance for noticing a shell. Reuse the individual rest duration
 // instead of advancing the random stream for a cosmetic decision.
 function groom(p, c) {
-  const quiet = c.state === 'rest' && c.tuck < 0.05 && !c.claw.weight && !c.notice
+  const quiet = !c.alarm && c.state === 'rest' && c.tuck < 0.05 && !c.claw.weight && !c.notice
   if (c.groom) {
     if (!quiet) c.groom.until = Math.min(c.groom.until, p.time + 0.2)
     if (p.time >= c.groom.until) c.groom = null

@@ -58,6 +58,7 @@ async function start() {
   const { view } = live.frame
   const shells = createShells(ocean.shared)
   const crabs = createCrabs(view, mat, ocean.shared)
+  const pickable = [crabs.root, shells.root]
   const animals = createAnimals(view, mat)
   const shore = createShore(mat)
   ocean.scene.add(animals.root, shore, reef.root, shells.root, crabs.root)
@@ -127,6 +128,7 @@ async function start() {
     const { view } = frame
     shells.update(view, lens.camera)
     crabs.update(view, shells.models)
+    lens.pickable = pickable
     animals.update(view)
     reef.update(view)
     grounding.update(view)

@@ -189,6 +189,7 @@ function actionText(pool, c) {
     )
   if (pool.shells.some((s) => s.offeredTo === c.id && s.falling)) return '等待空壳落底'
   const s = byId(pool, c.target)
+  if (c.alarm) return '收起触角，留意水波'
   if (c.returning && c.state !== 'exchange') return '背着太重，回头检查原壳'
   switch (c.state) {
     case 'watch':
@@ -219,6 +220,8 @@ function actionText(pool, c) {
     case 'decline':
       return rejections[c.reason]
     case 'hide':
+      if (c.elapsed > c.wait - 0.85) return '小心探出身子'
+      if (c.elapsed > c.wait - 1.51) return '伸出触角探了探'
       return '受到惊动，缩进壳里'
     case 'forage':
       return c.tracking ? '循着水流寻找藻片' : '发现了落在沙地上的藻片'

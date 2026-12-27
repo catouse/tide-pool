@@ -287,6 +287,8 @@ test('a tap on nearby water interrupts an approach in the actual wide camera', (
   assert.equal(lens.pick(640, 360), null)
   const hit = lens.point(640, 360)
   act(p, { type: 'splash', x: hit.x, z: hit.z })
+  assert.equal(c.state, 'approach')
+  advanceSteps(p, 26)
   assert.equal(c.state, 'hide')
   assert.equal(p.shells[3].claimed, null)
 })
@@ -320,5 +322,24 @@ test('a paused shell drop fits above its recipient, including high water on a na
         assert.ok(Math.abs(feet.x) < 0.86 && (1 + feet.y) * height / 2 > 108)
       }
     }
+  }
+})
+
+test('a close tap between the legs reaches sand, but a claw, shell and eye still select the animal', () => {
+  const p = advanceSteps(createPool(), 350)
+  const lens = new Lens(p, canvas(1280, 720), cover)
+  lens.select('crab-1')
+  lens.update(0, true)
+  const shells = createShells({}), base = new MeshBasicMaterial()
+  const crabs = createCrabs(p, { matte: base, gloss: base, soft: base }, {})
+  shells.update(p, lens.camera)
+  crabs.update(p, shells.models)
+  lens.pickable = [crabs.root, shells.root]
+  for (const model of lens.pickable) model.updateMatrixWorld(true)
+  for (const touch of [false, true]) {
+    assert.equal(lens.pick(675, 476, touch), null)
+    assert.equal(lens.pick(602, 481, touch), null)
+    for (const [x, y] of [[615, 376], [711, 411], [443, 336]]) assert.equal(lens.pick(x, y, touch)?.id, 'crab-1')
+    assert.equal(lens.pick(892, 235, touch)?.id, 'shell-4')
   }
 })

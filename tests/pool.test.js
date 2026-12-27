@@ -69,6 +69,8 @@ test('a splash during inspection releases the claim, tucks the crab in, then per
     next = byId(p, c.target)
   const input = { type: 'splash', x: c.x + 0.57, z: c.z }
   act(p, input)
+  assert.equal(c.state, 'inspect')
+  advanceSteps(p, 10)
   assert.equal(c.state, 'hide')
   assert.equal(c.target, null)
   assert.equal(next.claimed, null)
@@ -312,4 +314,41 @@ test('a foot leaves one print on landing, and water washes it out faster than ai
   }
   assert.equal(peak, MAX_TRACKS)
   assert.ok(!p.tracks.includes(dry))
+})
+
+test('ripples travel, hesitation preserves a claim, and repeated taps raise vigilance until the pool quiets', () => {
+  const p = advanceSteps(createPool(), 350)
+  const c = p.crabs[0], s = byId(p, c.target)
+  const tap = { type: 'splash', x: c.x, z: c.z + 1.2 }
+  act(p, tap)
+  advanceSteps(p, 35)
+  assert.equal(c.alarm, null)
+  advanceSteps(p, 3)
+  assert.ok(c.alarm)
+  const held = c.elapsed
+  assert.equal(s.claimed, c.id)
+  advanceSteps(p, 21)
+  assert.equal(c.elapsed, held)
+  act(p, tap)
+  advanceSteps(p, 40)
+  assert.equal(c.state, 'hide')
+  assert.equal(s.claimed, null)
+  assert.equal(p.events.filter((e) => e.type === 'startle').length, 1)
+  const wait = c.wait
+  act(p, { type: 'splash', x: c.x, z: c.z })
+  assert.ok(c.wait > wait)
+  advanceSteps(p, 1800)
+  assert.equal(c.vigilance, 0)
+})
+
+test('crabs emerge at different rates and water cannot carry a ripple across exposed sand', () => {
+  const p = createPool()
+  for (const c of p.crabs) act(p, { type: 'splash', x: c.x, z: c.z })
+  const [a, b, c] = p.crabs
+  assert.ok(b.wait < a.wait && a.wait < c.wait)
+  const low = advanceSteps(createPool(), 6670)
+  const dry = low.crabs[1]
+  act(low, { type: 'splash', x: dry.x + 0.77, z: dry.z })
+  advanceSteps(low, 50)
+  assert.equal(dry.vigilance, 0)
 })

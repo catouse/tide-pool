@@ -25,6 +25,7 @@ import { clamp, ease, mix, randomStream, smooth } from '../sim/math.js'
 import { WIDTH, HEIGHT, writeCurrent } from '../sim/current.js'
 import { basins, waterAt } from '../sim/habitat.js'
 import { localWater } from './materials.js'
+import { RIPPLE_SPEED } from '../sim/pool.js'
 import { shadeSpines, urchins } from './reef.js'
 
 function waves() {
@@ -216,7 +217,7 @@ const ocean = /* glsl */ `
       vec4 hit = rings[i];
       vec2 dir = p - hit.xy;
       float r = max(.0001,length(dir));
-      float x = r - hit.z * 1.36 + min(hit.z,.5)*(.079*a.z+.045*b.z);
+      float x = r - hit.z * ${RIPPLE_SPEED} + min(hit.z,.5)*(.079*a.z+.045*b.z);
       float f = exp(-x*x*15.) * hit.w * (1.-smoothstep(.02,2.4,hit.z))/(1.+r*.86);
       float phase = x*28.-hit.z*4.+x*x*13.;
       float slope = cos(phase);
