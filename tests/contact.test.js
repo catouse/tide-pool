@@ -7,6 +7,53 @@ import { createPool, step, byId, act } from '../src/sim/pool.js'
 import { delta } from '../src/sim/math.js'
 import { surface } from '../src/sim/habitat.js'
 import { exchanges } from '../src/sim/replay.js'
+import { transferProgress } from '../src/sim/choice.js'
+
+test('the pivot keeps a diagonal planted, braces on the rolled lip and threads the tail through the opening', () => {
+  const p = createPool(), shells = createShells({}), basic = new MeshBasicMaterial()
+  const crabs = createCrabs(p, { matte: basic, soft: basic, wet: basic, gloss: basic }, {})
+  const checked = new Set()
+  let previous
+  for (let i = 0; i < 2000; i++) {
+    step(p)
+    const c = p.crabs.find((c) => c.state === 'exchange')
+    if (!c) {
+      previous = null
+      continue
+    }
+    const t = transferProgress(c)
+    const [a, b, d, e] = c.feet
+    assert.ok((!a.phase && !e.phase) || (!b.phase && !d.phase), 'unbraced at ' + p.tick)
+    if (previous) c.feet.forEach((f, k) => {
+      assert.ok(Math.hypot(f.x - previous[k].x, f.z - previous[k].z) < 0.15 * c.size, 'skipped at ' + p.tick)
+    })
+    previous = c.feet.map(({ x, z }) => ({ x, z }))
+    shells.update(p)
+    crabs.update(p, shells.models)
+    const crab = crabs.root.children[c.profile], next = shells.models.get(c.target)
+    const { rim, columns, mouth } = next.geometry.userData
+    if ((t > 0.09 && t < 0.21) || (t > 0.27 && t < 0.38)) {
+      const major = t < 0.21
+      const hand = crab.getObjectByName(major ? 'major' : 'minor')
+      const tip = next.worldToLocal(hand.localToWorld(new Vector3(major ? 0.078 : -0.078, -0.005, 0.227)))
+      const v = new Vector3()
+      let gap = Infinity
+      for (let j = rim; j < rim + columns; j++)
+        gap = Math.min(gap, tip.distanceTo(v.fromBufferAttribute(next.geometry.attributes.position, j)))
+      assert.ok(gap < 0.021)
+      checked.add(hand)
+    }
+    if (t > 0.59 && t < 0.71) {
+      const tail = crab.getObjectByName('abdomen'), tip = new Vector3(), v = new Vector3()
+      for (let j = 36 * 18; j < 37 * 18; j++) tip.add(v.fromBufferAttribute(tail.geometry.attributes.position, j))
+      next.worldToLocal(tail.localToWorld(tip.divideScalar(18))).sub(mouth)
+      assert.ok(Math.hypot(tip.x, tip.y) < 0.09)
+      if (tip.z > 0.02) checked.add('outside-' + c.id)
+      if (tip.z < -0.08) checked.add('inside-' + c.id)
+    }
+  }
+  assert.equal(checked.size, 8)
+})
 
 test('the rendered tip of the small claw remains on the food all the way to the mouth', () => {
   const p = createPool(),

@@ -2,7 +2,7 @@ import { Color, Group, Matrix4, Quaternion, Vector3 } from 'three'
 import { randomStream, TAU, smooth, mix, clamp, bearing, delta, distance } from '../sim/math.js'
 import { bed } from '../sim/habitat.js'
 import { byId } from '../sim/pool.js'
-import { liftEffort, transferProgress } from '../sim/choice.js'
+import { liftEffort, transferProgress, seating } from '../sim/choice.js'
 import { raiseAt } from '../sim/shell-fill.js'
 import { Instances, Patch } from './geometry.js'
 import { localWater, material } from './materials.js'
@@ -153,7 +153,8 @@ function abdomen(mat, colors) {
       0.66 + 0.29 * ridge,
     ])
   }
-  patch.tube(curve, 18)
+  const sides = 18
+  patch.tube(curve, sides)
   for (const s of [-1, 1]) {
     patch.tube([
       [0.133, 0.143, -0.287, 0.023, rust],
@@ -161,7 +162,51 @@ function abdomen(mat, colors) {
       [0.165 + s * 0.02, 0.136, -0.222, 0.002, cream],
     ])
   }
-  return patch.mesh(mat.matte)
+  // Keep every ring round as the soft tip uncoils, probes the moving
+  // opening, then hooks back inside. Always sample from the resting mesh
+  // so a seek, a reverse scrub and a live turn agree exactly.
+  const mesh = patch.mesh(mat.matte)
+  mesh.name = 'abdomen'
+  const geometry = mesh.geometry
+  const position = geometry.attributes.position
+  const rest = position.clone()
+  const base = curve.map(([x, y, z]) => new Vector3(x, y, z))
+  const path = base.map((v) => v.clone())
+  const tip = new Vector3(), v = new Vector3(), from = new Vector3(), to = new Vector3()
+  const rotation = new Quaternion()
+  let bent = false
+  function flex(t, shell, relative) {
+    const reach = smooth(0.46, 0.604, t) * (1 - smooth(0.69, 0.88, t))
+    if (!reach && !bent) return
+    bent = !!reach
+    if (!reach) position.copyArray(rest.array)
+    else {
+      tip.copy(shell.geometry.userData.mouth)
+      tip.z += 0.048 - 0.21 * smooth(0.57, 0.76, t)
+      tip.y -= 0.047
+      tip.applyMatrix4(relative).sub(mesh.position).sub(base[0]).clampLength(0, 0.43)
+      for (let j = 0; j < path.length; j++) {
+        const u = j / (path.length - 1)
+        v.copy(base[0]).addScaledVector(tip, u)
+        v.y += 0.046 * Math.sin(Math.PI * u)
+        path[j].lerpVectors(base[j], v, reach * (0.7 + 0.3 * u))
+      }
+      for (let j = 0; j < path.length; j++) {
+        const a = Math.max(0, j - 1), b = Math.min(path.length - 1, j + 1)
+        rotation.setFromUnitVectors(from.subVectors(base[b], base[a]).normalize(),
+          to.subVectors(path[b], path[a]).normalize())
+        const end = j === path.length - 1 ? position.count : (j + 1) * sides
+        for (let i = j * sides; i < end; i++) {
+          v.fromBufferAttribute(rest, i).sub(base[j]).applyQuaternion(rotation).add(path[j])
+          position.setXYZ(i, v.x, v.y, v.z)
+        }
+      }
+    }
+    position.needsUpdate = true
+    geometry.computeVertexNormals()
+    geometry.computeBoundingSphere()
+  }
+  return { mesh, flex }
 }
 
 function feeler(side, mat, color, small) {
@@ -360,7 +405,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
   const root = new Group()
   root.userData.id = c.id
   const { face, stalks, palps } = carapace(mat, skin, colors, rng)
-  const tail = abdomen(mat, colors)
+  const { mesh: tail, flex: bendTail } = abdomen(mat, colors)
   const limbs = new Instances(geo, skin, 30)
   const joints = new Instances(hinge.shape, hinge.mat, 16)
   const tips = new Instances(geo, mat.matte, 10)
@@ -420,41 +465,41 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     const flinch = chip ? Math.sin(Math.PI * smooth(0.65, 0.802, progress)) : 0
     const weigh = c.wait > 3.85 ? Math.sin(Math.PI * smooth(0.46, 0.82, progress)) : 0
     const inspect = Math.sin(Math.PI * progress) ** 0.56
-    const grip = smooth(0, 0.112 - 0.035 * guard, progress) * (1 - smooth(0.88, 1, progress))
+    const inspectGrip = smooth(0, 0.112 - 0.035 * guard, progress) * (1 - smooth(0.88, 1, progress))
     const part = c.groom?.part
     const age = part ? time - c.groom.start : 0
     const clean = part
       ? smooth(0, 0.5, age) * (1 - smooth(1.5, 2, age)) * smooth(0, 0.2, c.groom.until - time) * (1 - tucked)
       : 0
     const wipe = part ? 0.5 - 0.5 * Math.cos(TAU * (age - 0.5)) : 0
-    const shell = shells.get(grip ? c.target : c.shell)
-    const exposed = c.state === 'exchange' ? Math.sin(Math.PI * smooth(0.1, 0.88, transferProgress(c))) : 0
+    const pivot = c.state === 'exchange' ? transferProgress(c) : 0
+    const shell = shells.get(inspectGrip || pivot ? c.target : c.shell)
+    const exposed = Math.sin(Math.PI * smooth(0.1, 0.88, pivot))
+    const weight = seating(c, pivot ? target : byId(pool, c.shell))
     const pulse = time * [2.73, 3.23, 3.75][index] + index
     const bob = 0.012 * c.speed * Math.sin(c.gait * 2) + 0.0035 * Math.sin(pulse)
     const y = 0.211 + bob - tucked * 0.026 + exposed * 0.032 - 0.058 * c.strain -
-      0.054 * c.brace - 0.051 * effort - 0.03 * tired
+      0.054 * c.brace - 0.051 * effort - 0.03 * tired - 0.041 * weight
     const nose = -0.015 - 0.148 * tucked + 0.036 * inspect - 0.04 * flinch + 0.04 * check + 0.026 * guard
     root.position.set(c.x, c.y, c.z)
     root.rotation.y = c.yaw
     root.scale.setScalar(c.size)
     root.translateX(0.052 * tucked * c.size)
-    if (grip || part === 'rim') {
+    if (inspectGrip || pivot || part === 'rim') {
       root.updateMatrix()
       shell.updateMatrix()
       relative.copy(root.matrix).invert().multiply(shell.matrix)
     }
     face.position.set(0, y, nose)
     face.rotation.set(
-      0.24 * inspect + 0.22 * tucked - 0.24 * probe + 0.21 * check + 0.23 * effort,
+      0.24 * inspect + 0.22 * tucked - 0.24 * probe + 0.21 * check + 0.23 * effort - 0.103 * weight,
       0.058 * Math.sin(pulse) - probe * 0.21 + weigh * 0.25 + (part === 'rim' ? 0.26 * clean : 0) -
         0.14 * guard + turnBack,
       0.046 * Math.sin(c.gait) * c.speed - Math.sign(c.trialSide || 1) * c.strain * 0.14 + 0.15 * c.lean - 0.18 * effort,
     )
     if (part) face.updateMatrix()
     tail.position.set(0, y, nose)
-    tail.scale.z = 0.79 + exposed * 0.32
-    tail.rotation.y = exposed * 0.31
-    tail.rotation.x = 0.065 * Math.sin(pulse * 2.12) * exposed
+    bendTail(pivot, shell, relative)
     const disturbance = pool.ripples.at(-1)
     const nearby = disturbance && disturbance.heard == null && time - disturbance.time < 1.5 && distance(c, disturbance) < 2.1
     const wary = c.fright && (peek || c.state === 'rest') && distance(c, c.fright) < 1.65
@@ -550,7 +595,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
       foot.set(dx * cs - dz * sn, (f.y - c.y - f.sink) / c.size + 0.007, dx * sn + dz * cs)
       // Keep the feet planted as pressure on the back drives the body
       // down between the knees. Only a retreat draws them under the lip.
-      const fold = Math.max(0, tucked - 0.32 * c.brace)
+      const fold = c.state === 'settle' ? 0 : Math.max(0, tucked - 0.32 * c.brace)
       foot.x = mix(foot.x, 0.131 * s, fold)
       foot.z = mix(foot.z, 0.016, fold)
       foot.y = mix(foot.y, 0.167, fold)
@@ -576,9 +621,14 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         { hand, finger } = hands[k]
       const pick = (0.5 + 0.5 * Math.sin((5.9 + index * 0.86) * time + k * 2.63)) * (1 - 0.76 * tipWeight),
         reach = 1 - tucked * 0.57
+      // Let go before the shoulder passes the lip. The far claw takes
+      // the last part of the pull as the body swings around the opening.
+      const pivotGrip = k ? smooth(0.18, 0.27, pivot) * (1 - smooth(0.38, 0.49, pivot)) :
+        smooth(0, 0.084, pivot) * (1 - smooth(0.21, 0.335, pivot))
+      const grip = inspectGrip + pivotGrip
       const pinch = k === 1 && !grip ? c.claw.weight * (1 - tucked) : 0
       const shield = k === 0 ? guard * (1 - grip) : 0
-      const open = grip * (0.13 + 0.74 * pick) + pinch * c.claw.open + 0.58 * shield
+      const open = inspectGrip * (0.13 + 0.74 * pick) + 0.09 * pivotGrip + pinch * c.claw.open + 0.58 * shield
       const z = (k ? 0.295 : 0.312) + 0.027 * Math.sin(c.gait + k) * c.speed - 0.047 * exposed
       const across = s * (0.233 + Math.sin(pulse * 0.84 + k) * 0.022 - 0.034 * exposed) * reach
       const base =
@@ -605,7 +655,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         hand.rotation.x = mix(0.19, k ? 0.24 : -0.13, tucked)
       }
       if (grip) {
-        shellContact(shell, relative, s, 2 * pick - 1, contact, k === 0 ? probe : 0)
+        if (pivotGrip) onRim(shell, relative, k ? 0.78 + 0.14 * smooth(0.24, 0.46, pivot) : 0.95, contact)
+        else shellContact(shell, relative, s, 2 * pick - 1, contact, k === 0 ? probe : 0)
         if (k === 0) {
           contact.z -= 0.115 * flinch
           contact.y += 0.037 * flinch

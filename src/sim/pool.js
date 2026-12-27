@@ -4,7 +4,7 @@ import { creep, reefSubject, starTracks } from './reef-life.js'
 import { ledges, runoff } from './runoff.js'
 import {
   offerings, assess, cost, load, leverage, unwieldy, weather, advantage, inspection,
-  EXCHANGE, transferTime, transferProgress, liftEffort,
+  EXCHANGE, transferTime, transferProgress, liftEffort, seating,
 } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { swashAt } from './swash.js'
@@ -861,6 +861,7 @@ function carry(c, s) {
   s.pitch = 0.24 * (1 - c.tuck) + 0.034 * c.speed * Math.sin(c.gait)
   s.roll = c.strain * 0.19 * Math.sign(c.trialSide || 1) + 0.11 * c.lean
   s.pitch -= 0.07 * c.brace
+  s.y = Math.max(bed(s.x, s.z) + shellLift(s.size), s.y - 0.037 * c.size * seating(c, s))
   if (c.state === 'trial') {
     s.pitch += 0.1 * Math.sin(c.gait) * c.speed - 0.16 * c.strain
     s.y = Math.max(bed(s.x, s.z) + shellLift(s.size), s.y - c.strain * 0.066 * c.size)
@@ -1286,7 +1287,7 @@ function transfer(p, c, current, next) {
   next.pitch = mix(-0.15, 0.24, smooth(0.72, 1, t))
   next.y = mix(
     c.nextY,
-    Math.max(c.nextY, bed(c.x, c.z) + shellLift(next.size) + 0.046 * c.size),
+    Math.max(c.nextY, bed(c.x, c.z) + shellLift(next.size) + (0.046 - 0.037 * seating(c, next)) * c.size),
     smooth(0.72, 1, t),
   )
   if (t >= 1) {
@@ -1587,7 +1588,7 @@ function updateCrab(p, c) {
   c.y = bed(c.x, c.z)
   const travelled = Math.hypot(c.x - wasX, c.z - wasZ) / c.size + 0.31 * Math.abs(delta(wasYaw, c.yaw))
   c.gait += travelled * 15.4
-  feet(p, c, travelled, shell, target)
+  feet(p, c, travelled, byId(p, c.shell), target, delta(wasYaw, c.yaw))
   if (c.state !== 'feed' && c.state !== 'dig' && !c.alarm) sift(p, c)
   groom(p, c)
   if (c.state !== 'exchange') {
@@ -1686,12 +1687,19 @@ function skirt(f, shell, crab) {
   f.z = shell.z + z * scale
 }
 
-function feet(pool, c, travelled, shell, target) {
-  // Stance is anchored in world space. Only a swinging foot can change its support.
-  const sn = Math.sin(c.yaw),
-    cs = Math.cos(c.yaw)
+const landing = {}
+function feet(pool, c, travelled, shell, target, spin = 0) {
+  // Aim a short stride ahead of the pivot. Choose the most stretched
+  // diagonal as a pair, leaving both feet of the other diagonal planted.
   const turning = c.state === 'exchange'
+  const heading = c.yaw + (turning ? 5 * spin : 0)
+  const sn = Math.sin(heading),
+    cs = Math.cos(heading)
   const effort = liftEffort(c, target)
+  const weight = seating(c, turning ? target : shell)
+  let lift = -1, farthest = 0
+  const busy = c.feet.some((f) => f.phase)
+  const rhythm = Math.sin(c.gait)
   for (let i = 0; i < 4; i++) {
     const side = i % 2 ? 1 : -1,
       front = i < 2
@@ -1704,43 +1712,64 @@ function feet(pool, c, travelled, shell, target) {
       continue
     }
     const f = c.feet[i]
-    const lift = Math.sin(c.gait + (i === 0 || i === 3 ? 0 : Math.PI))
-    if (
-      !f.phase &&
-      (Math.hypot(x - f.x, z - f.z) > 0.23 * c.size ||
-        (travelled && lift > 0.1 && Math.hypot(x - f.x, z - f.z) > 0.081 * c.size))
-    ) {
-      const landing = { x: x + sn * 0.084 * c.size, z: z + cs * 0.084 * c.size }
-      if (turning) {
-        skirt(landing, shell, c)
-        skirt(landing, target, c)
-      }
-      const stride = Math.min(1, (0.315 * c.size) / Math.max(0.001, distance(f, landing)))
+    if (busy) continue
+    const pair = i === 0 || i === 3 ? 0 : 1
+    const advance = turning ? 0 : 0.084 * c.size
+    landing.x = x + sn * advance
+    landing.z = z + cs * advance
+    if (turning) {
+      skirt(landing, shell, c)
+      skirt(landing, target, c)
+    }
+    const gap = turning ? distance(f, landing) : Math.hypot(x - f.x, z - f.z)
+    const threshold = turning ? 0.136 : travelled && (pair ? -rhythm : rhythm) > 0.1 ? 0.081 : 0.23
+    if (gap > threshold * c.size && gap > farthest) {
+      lift = pair
+      farthest = gap
+    }
+    f.tx = landing.x
+    f.tz = landing.z
+  }
+  if (!shell) return
+  for (let i = 0; i < 4; i++) {
+    const f = c.feet[i], side = i % 2 ? 1 : -1, front = i < 2
+    if (lift === (i === 0 || i === 3 ? 0 : 1) && Math.hypot(f.tx - f.x, f.tz - f.z) > 0.058 * c.size) {
+      const stride = Math.min(1, ((turning ? 0.48 : 0.315) * c.size) / Math.hypot(f.tx - f.x, f.tz - f.z))
       Object.assign(f, {
         phase: 0.001,
         x0: f.x,
         z0: f.z,
-        tx: mix(f.x, landing.x, stride),
-        tz: mix(f.z, landing.z, stride),
+        tx: mix(f.x, f.tx, stride),
+        tz: mix(f.z, f.tz, stride),
       })
     }
     if (!f.phase) {
       const soft = f.y <= bed(f.x, f.z) + 0.002
       const pressure = soft
         ? (clamp(load(c, shell), 0.74, 1.85) + (c.trialSide * side > 0 ? c.strain : 0) +
-          c.brace + 0.52 * side * c.lean + (front ? effort : 0)) * c.size * 0.012
+          c.brace + 0.52 * side * c.lean + (front ? effort : 1.18 * weight)) * c.size * 0.012
         : 0
       f.sink += 0.29 * (pressure - f.sink)
       continue
     }
     f.sink *= 0.48
-    f.phase = Math.min(1, f.phase + STEP * (turning ? 7.8 : 4.4 + 4 * c.speed))
+    f.phase = Math.min(1, f.phase + STEP * (turning ? 12 : 5.5 + 4 * c.speed))
     const t = smooth(0, 1, f.phase)
+    const lastX = f.x, lastZ = f.z
     f.x = mix(f.x0, f.tx, t)
     f.z = mix(f.z0, f.tz, t)
     if (turning) {
       skirt(f, shell, c)
       skirt(f, target, c)
+      // A chord across the whorl can project onto a much longer arc.
+      // Take a shorter step around it and replant before reaching again.
+      const span = Math.hypot(f.x - lastX, f.z - lastZ)
+      if (span > 0.137 * c.size) {
+        f.x = mix(lastX, f.x, 0.137 * c.size / span)
+        f.z = mix(lastZ, f.z, 0.137 * c.size / span)
+        skirt(f, shell, c)
+        skirt(f, target, c)
+      }
     }
     f.y = surface(f.x, f.z) + Math.sin(f.phase * Math.PI) * 0.07 * c.size
     if (f.phase === 1) {

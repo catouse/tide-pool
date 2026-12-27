@@ -109,6 +109,14 @@ export function liftEffort(c, s) {
   return smooth(1.04, 1.73, load(c, s)) * smooth(0.29, 0.45, t) * (1 - smooth(0.53, 0.72, t))
 }
 
+// The new load comes onto the legs before the old shell changes hands.
+// Keep the same compression across the exchange -> trial/settle boundary.
+export function seating(c, s) {
+  const force = c.state === 'exchange' ? smooth(0.77, 0.97, transferProgress(c)) :
+    c.state === 'trial' || c.state === 'settle' ? 1 - smooth(0.06, 0.63, c.elapsed) : 0
+  return force && force * (0.46 + 0.54 * smooth(0.78, 1.93, load(c, s)))
+}
+
 // Set the inspection rhythm once at contact. The verdict still depends
 // on the circumstances at release, even if the tide turned in between.
 export function inspection(c, old, s) {
