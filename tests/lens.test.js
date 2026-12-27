@@ -12,6 +12,28 @@ import { bite } from '../src/sim/food.js'
 const canvas = (width, height) => ({ getBoundingClientRect: () => ({ width, height, top: 0, left: 0 }) })
 const { cover } = createReef({})
 
+test('the camera keeps both candidates and the worn shell visible while walking between them', () => {
+  const pool = createPool(27)
+  act(pool, { type: 'place', id: 'crab-1', x: -0.19, z: 1.52, style: 'light' })
+  advanceSteps(pool, 382)
+  const c = pool.crabs[0]
+  const lenses = [canvas(1280, 720), canvas(390, 844)].map((screen) => new Lens(pool, screen, cover))
+  for (const lens of lenses) {
+    lens.select(c.id)
+    lens.update(0, true)
+  }
+  while (pool.tick < 780) {
+    step(pool)
+    for (const lens of lenses) {
+      lens.update(STEP)
+      for (const id of [c.target, c.shell, c.choice.id]) {
+        const at = new Vector3().copy(byId(pool, id)).project(lens.camera)
+        assert.ok(Math.abs(at.x) < 0.88 && Math.abs(at.y) < 0.74, id + ' at ' + pool.tick)
+      }
+    }
+  }
+})
+
 function unobstructed(shells, lens, point, except) {
   const from = lens.camera.position
   const to = new Vector3().copy(point)

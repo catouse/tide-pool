@@ -33,7 +33,11 @@ export function exchanges(live, past) {
     const trying = c.returning || c.state === 'trial'
     const id = trying ? c.shell : c.target ?? (c.rival && c.watching)
     let trail = trails.get(c.id)
-    if (!trail || trail.shell !== id) {
+    if (trail && c.choice) {
+      // A change of candidate continues the same decision. Keep the
+      // first inspection and both walks, including a possible return.
+      trail.shell = id
+    } else if (!trail || trail.shell !== id) {
       trail = { shell: id, lead: previous, noticed: live.tick }
       trails.set(c.id, trail)
     }
@@ -52,7 +56,8 @@ export function exchanges(live, past) {
         trail.noticed = other.noticed
       }
     }
-    if (trying || c.state === 'inspect' || c.state === 'exchange')
+    if (c.choice && pending.has(c.id)) Object.assign(pending.get(c.id), trail)
+    else if (trying || c.state === 'inspect' || c.state === 'exchange')
       pending.set(c.id, { ...trail, ...snapshot() })
   }
 
@@ -74,7 +79,7 @@ export function exchanges(live, past) {
     const marks = new Map()
     for (const e of live.events) {
       if (e.crab !== clip.subject || e.tick < clip.lead.start.tick) continue
-      if (['approach', 'contact', 'pour', 'turn', 'try', 'swap', 'return', 'decline', 'startle'].includes(e.type))
+      if (['approach', 'contact', 'pour', 'compare', 'revisit', 'turn', 'try', 'swap', 'return', 'decline', 'startle'].includes(e.type))
         marks.set(e.tick, e)
     }
     clip.marks = [...marks.values()]
@@ -260,6 +265,11 @@ export function exchanges(live, past) {
   }
   return {
     advance, open, relay, sequence, incident, has: (id) => !!lookup(id),
-    kind: (id) => lookup(id)?.contender ? 'contest' : lookup(id)?.kind,
+    kind(id) {
+      const clip = lookup(id)
+      if (clip?.contender) return 'contest'
+      if (clip?.kind === 'exchange' && clip.marks.some((e) => e.type === 'compare')) return 'compare'
+      return clip?.kind
+    },
   }
 }

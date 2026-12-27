@@ -460,6 +460,18 @@ export class Lens {
           const extent = distance(worn, back) + 0.6 * (worn.size + back.size)
           span = Math.max(span, extent * (portrait ? 0.69 : 1.08), 2 * distance(this.target, right) + right.size)
           context = 1
+        } else if (!this.manual && c.choice && c.state !== 'exchange') {
+          const first = byId(this.pool, c.choice.id === c.target ? c.choice.other : c.choice.id)
+          // Keep the shell that was set down in the same view, then
+          // close in on the working claws. Don't chase a departing rival.
+          if (first && distance(first, right) < 2.85 * c.size) {
+            context = c.state === 'inspect' ? 1 - smooth(0, 1.36, c.elapsed) : 1
+            this.target.lerp(first, 0.31 * context)
+            this.elevation += 0.33 * context
+            const extent = Math.max(distance(this.target, first) + 0.55 * first.size,
+              distance(this.target, left) + 0.55 * left.size, distance(this.target, right) + 0.55 * right.size)
+            span = mix(span, Math.max(span, 2 * extent), context)
+          }
         } else if (this.scenic && c.state === 'inspect') {
           const neighbour = this.pool.crabs.find((other) => {
             if (other === c || distance(other, c) > 3.7 * c.size) return false

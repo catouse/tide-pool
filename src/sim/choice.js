@@ -45,11 +45,11 @@ export function weather(c, s, depth, speed, distance, dt) {
   s.wear = clamp(s.wear + (distance * (0.64 + dry) + dt * Math.max(0, speed - 0.22)) * 0.0084)
 }
 
-function exposure(c, s) {
+function exposure(c, s, mass = load(c, s)) {
   const drag = leverage(s) * c.size
   const surf = smooth(0.42, 1, c.surge ?? 0) * drag * 0.19
-  const sand = smooth(0.35, 0.97, c.haul ?? 0) * load(c, s) * 0.25
-  const fatigue = 0.13 * smooth(0.64, 1, c.fatigue ?? 0) * smooth(1.32, 1.91, load(c, s))
+  const sand = smooth(0.35, 0.97, c.haul ?? 0) * mass * 0.25
+  const fatigue = 0.13 * smooth(0.64, 1, c.fatigue ?? 0) * smooth(1.32, 1.91, mass)
   return surf + sand + fatigue + 0.18 * smooth(0.27, 1, s.wear ?? 0)
 }
 
@@ -57,13 +57,21 @@ export function advantage(c, old, next) {
   return exposure(c, old) - exposure(c, next)
 }
 
-export function cost(c, s) {
+export function cost(c, s, mass = load(c, s)) {
   const { ideal, load: sensitivity } = balance[c.profile]
   const space = (cavity[s.kind] * s.size) / c.size
   const damage = s.chipped ? 0.26 : s.nicked ? 0.032 : 0
   return (
-    Math.abs(space - ideal) + damage + sensitivity * Math.max(0, load(c, s) - 1.3) * 0.12 + exposure(c, s)
+    Math.abs(space - ideal) + damage + sensitivity * Math.max(0, mass - 1.3) * 0.12 + exposure(c, s, mass)
   )
+}
+
+// Both openings have now been handled. Charge for carrying the measured
+// weight over exposed sand, and a little extra for retracing the route.
+export function prefersFirst(c, first, second, depth) {
+  const dry = 1 - smooth(0.015, 0.29, depth / c.size)
+  const extra = (first.mass - load(c, second)) * dry * 0.19 * balance[c.profile].load
+  return cost(c, first, first.mass) + extra + 0.009 < cost(c, second)
 }
 
 export function assess(c, old, shell) {
@@ -80,7 +88,7 @@ export const INSPECT = 3.6
 export const EXCHANGE = 2.45
 
 export function familiar(c, s) {
-  return c.previousShell === s.id || s.rejected?.includes(c.id) || c.fright?.shell === s.id
+  return c.choice?.id === s.id || c.previousShell === s.id || s.rejected?.includes(c.id) || c.fright?.shell === s.id
 }
 
 // The undisturbed rhythm is fixed at contact. A tap can change the

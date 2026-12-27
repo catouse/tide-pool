@@ -22,6 +22,7 @@ const button = (id, symbol, label, text = '', style = '') =>
 
 const pad = (n) => String(n).padStart(2, '0')
 const events = {
+  compare: '再选', revisit: '回头',
   approach: '靠近', contact: '触壳', pour: '倾壳', turn: '转身', try: '试走',
   swap: '换好', return: '换回', decline: '放下', startle: '受惊',
 }
@@ -272,6 +273,8 @@ function actionText(pool, c) {
     case 'trial':
       return c.comparing ? '再穿上以前的壳，试走几步' : '背起新壳，试走几步'
     case 'approach': {
+      if (c.choice) return c.choice.id === s.id ? '回头找刚才的' + names[s.kind] :
+        '放下' + names[c.choice.kind] + '，再看' + names[s.kind]
       if (c.revisiting) return '又发现了被水流带走的' + names[s.kind]
       const previous = pool.crabs.findIndex((crab) => crab !== c && crab.previousShell === s.id)
       if (previous >= 0) return '靠近 ' + pad(previous + 1) + ' 号留下的' + names[s.kind]
@@ -280,6 +283,11 @@ function actionText(pool, c) {
     case 'dig':
       return '用小螯拨开壳口的沙'
     case 'inspect':
+      if (c.choice && c.choice.id !== s.id && c.elapsed > c.wait * 0.69) {
+        const first = byId(pool, c.choice.id)
+        if (first?.owner || first?.claimed) return '刚才的' + names[c.choice.kind] + '被别的蟹看中了'
+        return '再看看刚才放下的' + names[c.choice.kind]
+      }
       if (c.heft && c.elapsed > c.wait * 0.18 && c.elapsed < c.wait * 0.83) {
         if (c.elapsed > c.wait * 0.57) return '放稳后，再掂一次'
         if (c.pouring) return c.pouring === 'grit' ? '抖出壳里的细沙' : '把壳口朝下，沥出积水'
@@ -844,7 +852,7 @@ export function createPanel(player) {
       const kind = history.kind(reviewId)
       const label = reviewId.startsWith('shell-')
         ? '回看试壳'
-        : history.sequence(reviewId).length > 1
+        : kind === 'compare' || history.sequence(reviewId).length > 1
           ? '回看选壳'
           : kind === 'return' ? '回看试穿' : kind === 'contest' && !incident ? '回看争壳' : '回看换壳'
       control('review').title = label

@@ -461,6 +461,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     const lookBack = c.profile === 0 && c.state === 'settle' && !c.returned && byId(pool, c.previousShell)
     const check = lookBack ? smooth(0.18, 0.68, c.elapsed) * (1 - smooth(1.12, 1.65, c.elapsed)) : 0
     const turnBack = check ? check * clamp(delta(c.yaw, bearing(c, lookBack)), -0.5, 0.5) : 0
+    const compare = c.choice && c.choice.id !== c.target && progress > 0.62 ?
+      Math.sin(Math.PI * smooth(0.62, 0.98, progress)) * clamp(delta(c.yaw, bearing(c, c.choice)), -1, 1) : 0
     const chip = progress && (target.chipped || target.nicked)
     const probe = chip ? smooth(0.43, 0.65, progress) * (1 - smooth(0.84, 0.985, progress)) : 0
     const flinch = chip ? Math.sin(Math.PI * smooth(0.65, 0.802, progress)) : 0
@@ -495,7 +497,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     face.rotation.set(
       0.24 * inspect + 0.22 * tucked - 0.24 * probe + 0.21 * check + 0.23 * effort - 0.103 * weight,
       0.058 * Math.sin(pulse) - probe * 0.21 + weigh * 0.25 + (part === 'rim' ? 0.26 * clean : 0) -
-        0.14 * guard + turnBack,
+        0.14 * guard + turnBack + 0.38 * compare,
       0.046 * Math.sin(c.gait) * c.speed - Math.sign(c.trialSide || 1) * c.strain * 0.14 + 0.15 * c.lean - 0.18 * effort,
     )
     if (part) face.updateMatrix()
@@ -514,7 +516,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         ? (c.state === 'trial' ? smooth(0.87, 2.2, c.elapsed) : smooth(0, 0.28, glanceAt)) * (1 - tucked)
         : 0
     const glance =
-      (aiming ? clamp(delta(c.yaw, bearing(c, interest)), -1, 1) * aiming : 0) + 0.63 * weigh - 0.34 * probe
+      (aiming ? clamp(delta(c.yaw, bearing(c, interest)), -1, 1) * aiming : 0) + 0.63 * weigh - 0.34 * probe + 0.76 * compare
     for (let i = 0; i < stalks.length; i++) {
       const side = i ? 1 : -1
       const pause = smooth(0.17, 0.77, Math.sin(pulse * 0.82 + i * 3.1))

@@ -4,7 +4,7 @@ import { creep, reefSubject, starTracks } from './reef-life.js'
 import { ledges, runoff } from './runoff.js'
 import {
   offerings, assess, cost, load, leverage, unwieldy, weather, advantage, inspection,
-  EXCHANGE, transferTime, transferProgress, liftEffort, seating,
+  EXCHANGE, transferTime, transferProgress, liftEffort, seating, prefersFirst,
 } from './choice.js'
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { swashAt } from './swash.js'
@@ -216,6 +216,7 @@ function setState(c, state, wait = 0) {
 }
 
 function release(p, c) {
+  c.choice = null
   if (c.meal) dropMeal(p, c)
   const shell = byId(p, c.target)
   if (shell?.claimed === c.id) {
@@ -1211,7 +1212,7 @@ function advance(p, c, to, stop, seeking) {
       )
     })
   // Let the feet finish turning towards that tangent before stepping.
-  if (blocked && c.detour && !seeking && !sidestep && Math.abs(turn) > STEP * 2.6) {
+  if (blocked && ((c.detour && !seeking) || c.choice) && !sidestep && Math.abs(turn) > STEP * 2.6) {
     c.speed = 0
     return false
   }
@@ -1231,14 +1232,69 @@ function advance(p, c, to, stop, seeking) {
   return false
 }
 
-function beginApproach(p, c, s) {
+function beginApproach(p, c, s, event = 'approach') {
   c.revisiting = !!movedSinceVisit(p, s)
   c.goal = null
   c.detour = false
   s.claimed = c.id
   c.target = s.id
   setState(c, 'approach')
-  log(p, 'approach', c, s)
+  log(p, event, c, s)
+}
+
+// Move tangentially out of the first opening if the other shell is off
+// to one side. No shell changes hands or gets pushed through a neighbour.
+function stepAside(p, c, here, there) {
+  if (clearPath(p, c, there, reach(c, there))) return null
+  const a = bearing(here, c)
+  const side = Math.sign(delta(a, bearing(here, there)))
+  const x = c.x + c.size * (0.09 * Math.sin(a) + side * 0.84 * Math.cos(a))
+  const z = c.z + c.size * (0.09 * Math.cos(a) - side * 0.84 * Math.sin(a))
+  const corner = { x, z }
+  return freeSpot(p, corner, c, 0.52 * c.size) ? corner : false
+}
+
+function compareShells(p, c, here, reason) {
+  if (c.returning || here.offeredTo || c.choice?.id === here.id) return false
+  const memory = c.choice
+  let there
+  if (!memory) {
+    if (reason || here.lastVisit || c.guard > 0.3) return false
+    // Judge only the silhouettes. A hidden fracture, grit or poor balance
+    // can still reverse this choice on contact with the second shell.
+    let best = Infinity
+    for (const s of p.shells) {
+      if (s === here || s.owner || s.claimed || s.offeredTo || s.lastVisit || s.outgoing || s.falling || s.rolling) continue
+      if (!here.placed && !s.placed && !here.washedIn && !s.washedIn) continue
+      const fit = Math.abs(s.size / c.size - 1.06)
+      const gap = distance(c, s) / c.size
+      if (fit > 0.135 || gap > 2.32 || distance(here, s) > 2.25 * c.size) continue
+      const score = gap + 5 * fit
+      if (score < best) {
+        best = score
+        there = s
+      }
+    }
+  } else {
+    there = byId(p, memory.id)
+    if (!there || there.owner || there.claimed || there.rolling || there.outgoing ||
+        distance(there, memory) > 0.61 * c.size) return false
+    const depth = waterAt(p, c.x, c.z) - c.y
+    if (!reason && !prefersFirst(c, memory, here, depth)) return false
+  }
+  if (!there || p.crabs.some((other) => other !== c && distance(other, there) < turnRadius(p, other) + 0.36 * there.size))
+    return false
+  const corner = stepAside(p, c, here, there)
+  if (corner === false) return false
+  const { id, x, z, kind, size, wear, chipped, nicked } = here
+  const choice = memory ?? { id, x, z, kind, size, wear, chipped, nicked, mass: load(c, here), other: there.id }
+  here.lastVisit = { x, z, time: p.time }
+  release(p, c)
+  beginApproach(p, c, there, memory ? 'revisit' : 'compare')
+  c.choice = choice
+  c.goal = corner
+  c.detour = !!corner
+  return true
 }
 
 function touchShell(p, c, shell, target) {
@@ -1512,6 +1568,13 @@ function updateCrab(p, c) {
       break
     }
     case 'approach':
+      if (c.choice && c.goal) {
+        if (advance(p, c, c.goal, 0.035, false)) {
+          c.goal = null
+          c.detour = false
+        }
+        break
+      }
       if (advance(p, c, target, reach(c, target), true)) touchShell(p, c, shell, target)
       break
     case 'dig':
@@ -1552,6 +1615,7 @@ function updateCrab(p, c) {
       }
       if (progress >= 1) {
         const reason = c.returning ? null : assess(c, shell, target)
+        if (compareShells(p, c, target, reason)) break
         // A familiar, intact shell is worth trying again under water.
         // Its extra load is easier to judge after a few steps. A cracked
         // lip or a poor opening still rules it out before either transfer.

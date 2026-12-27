@@ -32,6 +32,42 @@ function offer(style, index = 0) {
   return { p, c, s, old }
 }
 
+test('two nearby vacancies are weighed before a single transfer, and an ebb can reverse the verdict', () => {
+  for (const ebb of [false, true]) {
+    const p = createPool(27), history = exchanges(p), c = p.crabs[0]
+    const green = act(p, { type: 'place', id: c.id, x: -0.19, z: 1.52, style: 'light' })
+    const ivory = byId(p, 'shell-4')
+    while (p.tick < 500) history.advance()
+    assert.equal(c.choice.id, green.id)
+    assert.equal(c.target, ivory.id)
+    assert.equal(green.claimed, null)
+    assert.equal(green.owner, null)
+    assert.equal(c.swaps, 0)
+    const mass = c.choice.mass
+    if (ebb) act(p, { type: 'tide', phase: 1 })
+    while (!c.swaps && p.tick < 1700) {
+      history.advance()
+      if (c.choice) assert.equal(c.choice.mass, mass)
+      assert.equal(p.shells.filter((s) => s.claimed === c.id).length, c.target ? 1 : 0)
+    }
+    const visits = p.events.filter((e) => e.crab === c.id && e.type === 'contact').map((e) => e.shell)
+    assert.deepEqual(visits, ebb ? [green.id, ivory.id, green.id] : [green.id, ivory.id])
+    assert.equal(c.swaps, 1)
+    assert.equal(c.shell, ebb ? green.id : ivory.id)
+    assert.equal(c.choice, null)
+    const clip = history.open(c.id, false, null, {})
+    assert.equal(history.kind(c.id), 'compare')
+    assert.ok(clip.marks.some((m) => m.type === 'compare'))
+    assert.equal(clip.marks.some((m) => m.type === 'revisit'), ebb)
+    clip.seek(230 - clip.start)
+    assert.equal(clip.pool.crabs[0].target, green.id)
+    clip.seek(500 - clip.start)
+    assert.equal(clip.pool.crabs[0].choice.id, green.id)
+    clip.seek(Infinity)
+    assert.equal(clip.pool.crabs[0].shell, c.shell)
+  }
+})
+
 test('the cautious crab weighs twice, the quick one guards a contested lip and the smallest braces to lift', () => {
   const a = advanceSteps(createPool(), 403)
   const ivory = byId(a, a.crabs[0].target)
@@ -307,6 +343,21 @@ function meeting(a, b, size = 0.9) {
   step(p)
   return { p, first, second, shell }
 }
+
+test('the waiting neighbour can take the unguarded first shell during the second inspection', () => {
+  const { p, first, second, shell } = meeting(-1.14, 1.54, 0.938)
+  Object.assign(shell, { offeredTo: null, kind: 4, placed: true, born: 0 })
+  const next = act(p, { type: 'place', id: first.id, x: -1.35, z: 1.26, style: 'roomy' })
+  advanceSteps(p, 465)
+  assert.equal(first.choice.id, shell.id)
+  assert.equal(shell.claimed, second.id)
+  assert.equal(next.claimed, first.id)
+  advanceSteps(p, 360)
+  assert.equal(shell.owner, second.id)
+  assert.equal(next.owner, first.id)
+  assert.equal(first.swaps, 1)
+  assert.equal(second.swaps, 1)
+})
 
 test('the nearer challenger can arrive first, but cannot dislodge braced claws', () => {
   for (const late of [true, false]) {
