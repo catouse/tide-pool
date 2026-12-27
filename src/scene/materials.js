@@ -54,6 +54,7 @@ const vertex = /* glsl */ `
   #endif
   #ifdef SHOAL
     uniform float beats[8], banks[8], gapes[8];
+    varying vec2 markings;
   #endif
   #ifdef WRACK
     attribute vec4 tear;
@@ -110,15 +111,22 @@ const vertex = /* glsl */ `
       float beat = beats[gl_InstanceID], bank = banks[gl_InstanceID];
       float side = sign(p.x), id = float(gl_InstanceID);
       float gape = gapes[gl_InstanceID];
-      if (uv.x >= 4.) {
+      markings = vec2(sin(id*2.37+.62), cos(id*3.84));
+      if (uv.x < 1.5 && p.z < .126) {
         float breath = .5+.5*sin(time*(6.2+.44*cos(id)) + id*2.4);
-        p.x += side*(.006*breath+.004*gape)*uv.y*sin(uv.x*3.14159);
-      } else if (uv.x >= 2.) {
+        float flap = smoothstep(-.002,.001,uv.y)*(1.-smoothstep(.001,.036,uv.y));
+        float lift = (.001+.004*breath+.003*gape)*flap*(1.-smoothstep(.017,.042,abs(p.y)));
+        p.x += side*lift;
+        n.z += lift*29.;
+      } else if (uv.x >= 2. && uv.x < 3.5) {
         float stroke = .5+.5*cos(beat*.68+side*.35);
         float spread = clamp(.14+.61*stroke+bank*side,0.,1.);
         p.x += side*.032*spread*uv.y;
         p.y += .012*sin(beat*.68)*uv.y;
         p.z += .026*spread*uv.y;
+        p.z += .005*uv.y*uv.y*sin(5.*uv.x - beat*.68);
+      } else if (uv.x >= 4. && uv.x < 7.5) {
+        p.x += .005*uv.y*uv.y*sin(beat+(uv.x < 5.5 ? -2.6 : 1.2));
       } else if (p.z > .139) {
         float lip = gape*smoothstep(.139,.174,p.z);
         p.y += lip*(.012*smoothstep(-.003,.002,p.y)-.010);
@@ -127,9 +135,13 @@ const vertex = /* glsl */ `
       mat2 lean = mat2(cos(bank),-sin(bank),sin(bank),cos(bank));
       p.xy = lean * p.xy;
       n.xy = lean * n.xy;
-      float tail = 1.-smoothstep(-.23,.073,p.z);
-      p.x += (.008 + .056 * tail * tail) * sin(beat + p.z*11.8);
-      n.z -= n.x * tail * tail * .56 * cos(beat + p.z*11.8);
+      float along = clamp((p.z+.23)/.303,0.,1.);
+      float tail = 1.-smoothstep(0.,1.,along);
+      float wave = beat+p.z*11.8, sway = .008+.056*tail*tail;
+      p.x += sway*sin(wave);
+      // Transform the normal by the slope of the bending centreline.
+      float bend = 11.8*sway*cos(wave)-2.218*tail*along*(1.-along)*sin(wave);
+      n.z -= n.x*bend;
     #endif
     #ifdef ANEMONE
       float radius = length(instanceMatrix[0].xyz);
@@ -465,6 +477,10 @@ const basalt = /* glsl */ `
 `
 
 const solid = /* glsl */ `
+  #ifdef SHOAL
+    varying vec2 markings;
+    uniform float fishDetail;
+  #endif
   #ifdef ANEMONE
     varying vec2 tissue;
   #endif
@@ -515,26 +531,83 @@ const solid = /* glsl */ `
       base += C*vec3(.63,.78,.26)*(scatter+.09)*UV.y*(.67+.88*ridge);
     #endif
     #ifdef SHOAL
-      // A silver flank flashes as a turning fish rolls towards the sun.
-      float flank = smoothstep(.0,.012,abs(local.x))*(1.-smoothstep(.031,.047,abs(local.y)))
-        * (1.-smoothstep(.086,.098,local.z));
-      float flash = pow(max(0.,dot(n,normalize(sun+normalize(cameraPosition-P)))),9.);
-      // Staggered rows follow the lateral line. Fade sub-pixel scales,
-      // keeping the dark eye and the fin rays free of the silver pattern.
-      vec2 cell = vec2(local.z*85.,(local.y-local.z*.027)*116.);
-      float fine = 1.-smoothstep(.27,.64,length(fwidth(cell)));
-      cell.x += .5*mod(floor(cell.y),2.);
-      vec2 tile = fract(cell)-.5;
-      float edge = smoothstep(.24,.47,tile.x+tile.y*tile.y);
-      if (UV.x < 1.5) {
-        float stripe = 1.-smoothstep(.0006,.0028,abs(local.y-.027*local.z-.008));
-        base *= 1. + fine*flank*(.29*edge + .15*tile.y-.09);
-        base += vec3(.15,.21,.2)*flank*(.55*stripe+fine*edge*flash);
-      } else if (UV.x < 3.5) {
-        base *= .82+.28*sin(31.4*UV.x);
-        flank *= .23;
+      vec3 view = normalize(cameraPosition-P);
+      if (UV.x > 7.5) {
+        vec2 eye = (local.zy - vec2(.115,.009))/vec2(.0147,.0143);
+        float r = length(eye);
+        float aa = clamp(fwidth(r),.013,.24);
+        float pupil = 1.-smoothstep(.515-aa,.515+aa,length(eye-vec2(.065,.046)));
+        vec3 iris = mix(vec3(.22,.14,.043),vec3(.91,.69,.24),.46+.33*eye.y+.18*markings.y);
+        if (fishDetail > .5) {
+          float a = atan(eye.y,eye.x+.00001);
+          float fibers = sin(41.*a+3.*r)+.53*sin(73.*a-4.*r)+.5*cos(17.*a+6.*r);
+          iris *= 1.+.17*fibers*(1.-smoothstep(.025,.11,aa));
+          iris += vec3(.42,.31,.09)*(1.-smoothstep(.01,.08,abs(r-.63)));
+          iris = mix(iris,vec3(.035,.058,.064),smoothstep(.75,.96,r));
+          iris *= .91+.18*eye.y;
+        }
+        vec3 eyeColor = mix(iris,vec3(.002,.006,.008),pupil);
+        vec3 light = shade(eyeColor,n,107.,.07,.88);
+        if (fishDetail > .5) {
+          // The reflected sky and the sun slide across the same cornea
+          // while the animal banks. Keep the lower half of the pupil dark.
+          vec3 sky = reflect(-view,n);
+          float glint = pow(max(0.,dot(sky,normalize(vec3(-.38,.87,.32)))),51.);
+          float soft = smoothstep(.32,.88,sky.y);
+          float horizon = sky.y+.024*sin(18.*sky.x+time*1.35)+.022*sin(27.*sky.z-time);
+          float glimmer = 1.-smoothstep(.0,.083+aa,abs(horizon-.51));
+          float sunspot = pow(max(0.,dot(sky,sun)),110.);
+          light += (.37+.63*day)*(vec3(.10,.18,.23)*soft + vec3(.13,.18,.21)*glimmer*pupil +
+            vec3(.71,.85,.9)*glint + vec3(.94,.85,.72)*sunspot);
+        }
+        gl_FragColor = vec4(light,1.);
+        return;
       }
-      base += vec3(.39,.62,.72)*flank*(.14+.93*flash);
+      if (UV.x < 1.5) {
+        float side = smoothstep(.001,.017,abs(local.x))*(1.-smoothstep(.118,.158,local.z));
+        float flank = side*(1.-smoothstep(.034,.047,abs(local.y)));
+        float flash = pow(max(0.,dot(n,normalize(sun+view))),9.);
+        float back = 1.-smoothstep(-.006,.003,UV.y);
+        float line = local.y-.026*local.z+.0012*sin(local.z*34.+markings.y);
+        float band = 1.-smoothstep(.0008,.008,abs(line));
+        float stripe = 1.-smoothstep(.0005,.0021,abs(line-.0055));
+        base *= 1.-(.17+.095*markings.x)*band*flank;
+        base += vec3(.075,.116,.104)*flank*stripe*back;
+        if (fishDetail > .5) {
+          // Offset alternating rows. The overlapping, curved edges lose
+          // contrast as soon as a scale is smaller than a few pixels.
+          vec2 st = vec2(local.z*(141.+11.*markings.x),line*(184.+15.*markings.y));
+          float detail = 1.-smoothstep(.25,.68,length(fwidth(st)));
+          st.x += .5*mod(floor(st.y),2.);
+          float row = fract(st.y)-.5;
+          float face = fract(st.x + row*row*1.05);
+          float glimmer = smoothstep(.66,.98,face)*(1.-1.4*row*row);
+          float pigment = hash(vec2(floor(st.x+row*row*1.05),floor(st.y)))-.5;
+          float scales = detail*back*flank;
+          base *= 1. + scales*(.14*glimmer+.19*pigment-.06*row-.05);
+          base += scales*glimmer*vec3(.13,.195,.20)*(.17+flash);
+          float freckle = field(local.zy*4.3+.15*markings);
+          float bars = sin(182.*local.z+freckle*4.+markings.x*6.);
+          float broken = smoothstep(.35,.94,bars)*smoothstep(.37,.76,freckle+.12*markings.x);
+          float dorsal = smoothstep(.002,.029,local.y);
+          base *= 1.+(.58*(freckle-.5)-.3*broken)*dorsal;
+          float iridescence = .5+.5*sin(7.*abs(dot(n,view))+markings.x+line*73.);
+          base += flank*back*mix(vec3(.053,.035,.006),vec3(.0,.047,.075),iridescence);
+          float pores = 1.-smoothstep(.00018,.00067,abs(line+.0018+.00065*bars));
+          base *= 1.-.34*pores*scales*smoothstep(.01,.63,.5+pigment);
+          float spot = length((local.zy-vec2(-.117,.003*markings.x))/vec2(.010,.0058));
+          base *= 1.-smoothstep(-.25,.76,markings.y)*(.52-.15*flash)*(1.-smoothstep(.5,1.2,spot));
+          // A thin blood-dark crescent behind the pearl edge of the gill.
+          float cheek = (1.-smoothstep(.018,.043,abs(local.y)))*(1.-smoothstep(.101,.135,local.z));
+          float rim = 1.-smoothstep(.0003,.0023,abs(UV.y+.001));
+          float pearl = 1.-smoothstep(.0004,.0034,abs(UV.y-.002));
+          float blush = (1.-smoothstep(.004,.041,abs(UV.y)))*cheek;
+          base = mix(base,vec3(.61,.37,.22),.34*blush);
+          base = mix(base,vec3(.118,.049,.035),rim*cheek*.59);
+          base += vec3(.17,.19,.148)*pearl*cheek;
+        }
+        base += vec3(.27,.47,.54)*flank*(.083+.7*flash);
+      }
     #endif
     vec3 light = shade(base,n,gloss,spec,ao);
     #ifdef FILAMENT
@@ -590,6 +663,45 @@ export function material(shared, body, extra = {}, defines = {}) {
     defines,
     uniforms: { ...shared, ...Object.fromEntries(Object.entries(extra).map(([key, value]) => [key, { value }])) },
   })
+}
+
+// Fine rays share a deforming, transparent membrane. Write its depth so
+// refraction and macro focus use the fin rather than the sand behind it.
+export function finMaterial(body) {
+  const fin = material(body.uniforms, /* glsl */ `
+    varying vec2 markings;
+    void main() {
+      vec3 n = normalize(N);
+      vec3 V = normalize(cameraPosition-P);
+      if (dot(n,V)<0.) n = -n;
+      float reach = UV.y;
+      float u = UV.x - (UV.x < 3.5 ? 2. : UV.x < 5.5 ? 4. : 6.);
+      float count = UV.x < 3.5 ? 11. : UV.x < 5.5 ? 9. : 13.;
+      float phase = u*count+.12*sin(3.4*reach+u*6.)*reach;
+      float width = max(.014,fwidth(phase)*.56);
+      float line = abs(fract(phase+.5)-.5);
+      float ray = 1.-smoothstep(.035,.077+width,line);
+      ray = mix(ray,.18,smoothstep(.17,.48,width));
+      float fork = abs(line-.17*smoothstep(.58,.94,reach));
+      ray += .48*(1.-smoothstep(.014,.06+width,fork))*smoothstep(.59,.85,reach)*(1.-smoothstep(.08,.26,width));
+      float lip = smoothstep(.93,.99,reach);
+      float leading = 1.-smoothstep(.0,.09,u);
+      float beam = max(ray,.69*leading);
+      float through = max(0.,-dot(n,sun));
+      float grazing = 1.-abs(dot(n,V));
+      vec3 amber = mix(vec3(.22,.34,.29),vec3(.68,.42,.126),.55+.4*markings.x);
+      vec3 membrane = mix(C*.48,amber,.17+.44*reach);
+      membrane += vec3(.24,.205,.109)*beam + vec3(.16,.16,.107)*lip;
+      vec3 lit = shade(membrane,n,51.,.16,.9);
+      lit += vec3(.18,.144,.11)*through*(.22+.78*day)*(.7+.3*beam);
+      float alpha = .39+.21*(1.-reach)+.30*beam+.12*grazing;
+      alpha *= 1.-lip*(.37-.13*markings.y);
+      gl_FragColor = vec4(lit,clamp(alpha,.16,.9));
+    }
+  `, {}, { SHOAL: 1 })
+  fin.transparent = true
+  fin.forceSinglePass = true
+  return fin
 }
 
 export async function materials(shared) {

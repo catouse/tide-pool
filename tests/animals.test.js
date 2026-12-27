@@ -93,6 +93,53 @@ test('the moving crown closes on the actual drifting leaf and releases it on a s
   assert.equal(strike.getW(0), -1)
 })
 
+test('only a close shoal uses transparent fins, with the body transform, pigment and moving hinges intact', () => {
+  const p = createPool(), animals = inhabitants(p)
+  const [body, fan] = animals.root.children.filter((m) => m.material?.uniforms?.gapes)
+  const wide = () => {
+    assert.equal(fan.count, 0)
+    assert.equal(fan.visible, false)
+    assert.equal(body.count, p.fish.length)
+    assert.equal(body.material.uniforms.fishDetail.value, 0)
+    assert.ok(body.geometry.index.count / 3 <= 1224)
+    assert.ok(body.geometry.attributes.uv.array.some((v) => v >= 4 && v <= 5))
+  }
+  animals.update(p, 0)
+  wide()
+  const pose = body.instanceMatrix.array.slice(), tones = body.instanceColor.array.slice()
+  assert.ok(new Set(tones).size > 6)
+  animals.update(p, 1, 'fish-5')
+  assert.equal(fan.visible, true)
+  assert.equal(fan.count, body.count)
+  assert.equal(fan.material.transparent, true)
+  assert.equal(fan.material.forceSinglePass, true)
+  assert.equal(fan.instanceMatrix, body.instanceMatrix)
+  assert.equal(fan.instanceColor, body.instanceColor)
+  assert.deepEqual(body.instanceMatrix.array, pose)
+  assert.deepEqual(fan.instanceColor.array, tones)
+  for (const key of ['beats', 'banks', 'gapes']) assert.equal(fan.material.uniforms[key], body.material.uniforms[key])
+  const { position, uv } = fan.geometry.attributes
+  let roots = 0
+  for (let i = 0; i < uv.count; i++) {
+    assert.ok(uv.getX(i) >= 2 && uv.getX(i) <= 7)
+    if (uv.getX(i) > 3 || uv.getY(i)) continue
+    roots++
+    assert.ok(Math.abs(position.getX(i)) < 0.039 && Math.abs(position.getY(i)) < 0.013)
+    assert.ok(Math.abs(position.getZ(i) - 0.048) < 1e-6)
+  }
+  assert.ok(roots >= 40)
+  for (const mesh of [body, fan]) {
+    assert.ok(mesh.geometry.attributes.normal.array.every(Number.isFinite))
+    assert.ok(mesh.geometry.attributes.position.array.every(Number.isFinite))
+  }
+  animals.update(p, 1, 'crab-1')
+  wide()
+  animals.update(p, 1, 'kelp-9')
+  assert.equal(fan.visible, true)
+  animals.update(p, 0, 'fish-5')
+  wide()
+})
+
 test('flank roll follows both turns, interpolates with the tail and stays bounded', () => {
   const p = createPool()
   const frame = createFrame(p), animals = inhabitants(p)

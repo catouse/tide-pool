@@ -1,6 +1,7 @@
 import { Color, Euler, Float32BufferAttribute, Group, InstancedBufferAttribute, Quaternion, Vector3 } from 'three'
 import { clamp, randomStream, smooth, TAU } from '../sim/math.js'
 import { Instances, Patch, pigment } from './geometry.js'
+import { finMaterial } from './materials.js'
 import { surface } from '../sim/habitat.js'
 import { peckReach } from '../sim/food.js'
 import { createSnails } from './snails.js'
@@ -29,6 +30,37 @@ function blade() {
   return patch.geometry()
 }
 
+// Fin coordinates run from hinge to free edge. The first UV component
+// separates the paired pectorals, two caudal lobes and median fins.
+function fins(p, close) {
+  for (const side of [-1, 1]) {
+    p.grid(close ? 18 : 6, close ? 7 : 3, (u, v, i) => {
+      const reach = (0.046 + 0.031 * u ** 1.7 - 0.004 * u ** 16) * v
+      const edge = close ? 0.0011 * v ** 3 * Math.cos(9 * TAU * u) : 0
+      const height = 0.007 * u + 0.044 * v * Math.sin(Math.PI * 0.5 * u)
+      p.add(0.002 * Math.sin(u * 3), side * height,
+        -0.156 - reach + edge, v > 0.72 ? 0xe4b25c : 0xa79767, u + 4, v, close || i % 2 ? 0.91 : 1.19)
+    })
+    p.grid(close ? 22 : 6, close ? 8 : 3, (u, v, i) => {
+      // Root the fan under the trailing edge of the gill, even at full spread.
+      const fan = (0.54 + 0.45 * Math.sin(u * 2.84 + 0.38)) * v
+      const curl = 0.006 * v * v * Math.sin(Math.PI * u)
+      p.add(side * (0.036 + 0.027 * fan - curl), -0.004 - (0.009 + 0.032 * u) * fan - 0.008 * u,
+        0.048 - fan * (0.081 - 0.022 * u), close || i % 2 ? 0xbdaa74 : 0xd6bc7f, u + 2, v)
+    })
+  }
+  p.grid(close ? 26 : 12, close ? 6 : 4, (u, v, i) => {
+    const arch = Math.sin(Math.PI * u ** 0.8)
+    p.add(0.003 * Math.sin(u * 3), 0.042 - 0.012 * u + v * (0.004 + 0.026 * arch),
+      0.018 - u * 0.085 - v * 0.021, 0x93a179, u + 6, v, close || i % 2 ? 0.94 : 1.22)
+  })
+  p.grid(close ? 14 : 6, close ? 4 : 2, (u, v) => {
+    const length = v * Math.sin(u * Math.PI) ** 0.62
+    p.add(-0.002 * length, -0.033 + 0.009 * u - length * 0.017,
+      -0.046 - 0.044 * u - 0.025 * length, 0xb3b28a, u + 6, v)
+  })
+}
+
 function minnow(close) {
   const p = new Patch()
   const rings = [
@@ -37,69 +69,45 @@ function minnow(close) {
     [-0.133, 0.016, 0.017],
     [-0.087, 0.027, 0.03],
     [-0.025, 0.037, 0.043],
-    [0.049, 0.041, 0.048],
+    [0.016, 0.0405, 0.047],
+    [0.042, 0.041, 0.048],
+    [0.051, 0.0408, 0.0479],
+    ...(close ? [[0.053, 0.0404, 0.0478], [0.055, 0.041, 0.0476], [0.059, 0.0406, 0.0472]] : []),
+    [0.072, 0.038, 0.0457],
     [0.089, 0.034, 0.042],
+    [0.108, 0.031, 0.037],
     [0.124, 0.028, 0.032],
     [0.151, 0.02, 0.021],
     [0.167, 0.012, 0.011],
     [0.174, 0.007, 0.005],
     [0.176, 0, 0],
   ]
+  // Bend the rings around the operculum. The skin and gill cover share
+  // vertices all the way to the cheek, with a single breathing fold.
   const scale = new Color()
-  p.grid(
-    close ? 24 : 16,
-    rings.length - 1,
-    (u, v, i, j) => {
-      const [z, w, h] = rings[j],
-        a = u * TAU
-      const y = Math.sin(a)
-      const tint = y > 0.51 ? 0x43606a : y > 0.13 ? 0x86aab4 : y > -0.11 ? 0x173644 : 0xe9edce
-      p.add(w * Math.cos(a), h * y, z, scale.copy(pigment(tint)), u, v)
-    },
-    true,
-    true,
-  )
+  p.grid(close ? 36 : 16, rings.length - 1, (u, v, i, j) => {
+    const [at, w, h] = rings[j], a = u * TAU, y = Math.sin(a)
+    const edge = 0.022 * y * y + 0.004 * y
+    const sweep = edge * clamp(Math.min((at - 0.016) / 0.038, (0.108 - at) / 0.054))
+    const z = at + sweep
+    scale.copy(pigment(0xeae7ca)).lerp(pigment(0x9dbbc1), smooth(-0.67, 0.18, y))
+      .lerp(pigment(0x557980), smooth(0.16, 0.82, y)).lerp(pigment(0x304c50), smooth(0.7, 1, y))
+    p.add((w - 0.164 * sweep) * Math.cos(a), (h - 0.194 * sweep) * y, z, scale, u, z - 0.054 - edge)
+  }, true, true)
   p.oval(0, -0.0031, 0.171, 0.0097, 0.0035, 0.0058, 0xeccda4, 12, 6)
   p.oval(0, -0.0005, 0.172, 0.0091, 0.0012, 0.0058, 0x422933, 12, 6)
   for (const s of [-1, 1]) {
-    p.oval(0.0186 * s, 0.0068, 0.152, 0.0018, 0.0022, 0.0028, 0x404045, 6, 4)
-    p.oval(0.027 * s, 0.009, 0.113, 0.009, 0.013, 0.013, 0xe6bc53, close ? 14 : 8, close ? 8 : 5)
-    p.oval(0.032 * s, 0.009, 0.115, 0.008, 0.009, 0.01, 0x10181b, close ? 14 : 8, close ? 8 : 5)
-    p.grid(close ? 12 : 6, close ? 6 : 3, (u, v, i) => {
-      const width = 0.007 + 0.043 * v
-      const tine = (0.037 + 0.039 * u ** 1.52) * v
-      p.add(
-        0.002 * Math.sin(u * 3),
-        s * width * (u + 0.06 * v * Math.sin(u * Math.PI)),
-        -0.156 - tine,
-        v > 0.72 ? 0xe4b25c : 0xa79767,
-        u, v, i % 2 ? 0.69 : 1.13,
-      )
-    })
-    // Keep fin and operculum in the same draw as the body. The two UV
-    // bands identify the moving parts, v measures distance from the hinge.
-    p.grid(close ? 10 : 6, close ? 5 : 3, (u, v, i) => {
-      const fan = (0.61 + 0.35 * Math.sin(u * 2.9 + 0.41)) * v
-      p.add(s * (0.038 + 0.024 * fan), -0.004 - (0.009 + 0.032 * u) * fan - 0.008 * u,
-        0.048 - fan * (0.081 - 0.022 * u), i % 2 ? 0x908965 : 0xdcc279, u + 2, v)
-    })
-    p.grid(close ? 12 : 6, close ? 7 : 4, (u, v) => {
-      const y = (u - 0.5) * 0.064 - 0.002
-      const z = 0.096 - 0.043 * v * (0.62 + 0.38 * Math.sin(Math.PI * u))
-      const x = (0.034 + 0.008 * v) * Math.sqrt(1 - (y / 0.046) ** 2)
-      const tint = v === 1 ? 0x703c38 : u < 0.41 ? 0xf2d49a : u < 0.75 ? 0x9fc1c4 : 0x557a86
-      p.add(x * s, y, z, tint, u + 4, v)
-    })
+    p.oval(0.0186 * s, 0.0068, 0.152, 0.0017, 0.0019, 0.0026, 0x33383a, 6, 4)
+    // One convex cornea fitted to the sloping skull. Its iris and pupil
+    // share the same surface, so no black bead sticks out at a grazing view.
+    p.grid(close ? 28 : 10, close ? 12 : 5, (u, v) => {
+      const r = Math.sin(Math.PI * v)
+      const y = r * Math.sin(u * TAU), z = r * Math.cos(u * TAU)
+      const x = 0.0265 + 0.011 * Math.cos(Math.PI * v) - 0.003 * z - 0.0028 * y
+      p.add(s * x, 0.009 + y * 0.0143, 0.115 + z * 0.0147, 0xe5bd66, 8 + u, v)
+    }, true, true)
   }
-  p.grid(12, 4, (u, v, i) =>
-    p.add(
-      0.003 * Math.sin(u * 3),
-      0.03 + 0.035 * v * Math.sin(Math.PI * u ** 0.74),
-      0.018 - u * 0.085 - v * 0.021,
-      0x819279,
-      u, v, i % 2 ? 0.69 : 1.13,
-    ),
-  )
+  if (!close) fins(p, false)
   return p.geometry()
 }
 
@@ -172,6 +180,13 @@ export function createAnimals(pool, mat, shared = {}) {
     return mesh
   }
   const fish = animals(minnow, mat.fish, pool.fish.length)
+  const fine = (mat.fish.uniforms.fishDetail = { value: 0 })
+  const membrane = new Patch()
+  fins(membrane, true)
+  const fan = new Instances(membrane.geometry(), finMaterial(mat.fish), pool.fish.length)
+  fan.layers.set(1)
+  fan.instanceMatrix = fish.instanceMatrix
+  const tones = [0xfff6e4, 0xf4fdff, 0xd4f4ee, 0xffecd3, 0xe0edff, 0xfffbeb, 0xdbf4fe, 0xeef1d4]
   const capacity = pool.food.length + MAX_WRACK
   const scraps = new Instances(blade(), mat.wrack, capacity)
   const tear = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
@@ -217,9 +232,11 @@ export function createAnimals(pool, mat, shared = {}) {
     center.divideScalar(Math.max(1, total)).add(strip)
   }
   const normals = pool.anemones.map((a) => new Quaternion().setFromUnitVectors(up, normal.copy(a.axis)))
-  root.add(fish, scraps, snails.root, ...colonies, shrimp.root)
-  function update(p, closeUp = 1) {
-    for (const { mesh, near, far } of detail) mesh.geometry = closeUp > 0.26 ? near : far
+  root.add(fish, fan, scraps, snails.root, ...colonies, shrimp.root)
+  function update(p, closeUp = 1, follow) {
+    const macro = closeUp > 0.61 && (!follow || follow.startsWith('fish-') || follow.startsWith('kelp-'))
+    for (const { mesh, near, far } of detail) mesh.geometry = (mesh === fish ? macro : closeUp > 0.26) ? near : far
+    fine.value = macro ? 1 : 0
     snails.update(p)
     shrimp.update(p)
     scraps.count = 0
@@ -258,11 +275,17 @@ export function createAnimals(pool, mat, shared = {}) {
     fish.count = 0
     for (let i = 0; i < p.fish.length; i++) {
       const f = p.fish[i]
-      fish.place(f.x, f.y, f.z, f.size, f.size, f.size, f.yaw, 0xffffff)
+      fish.place(f.x, f.y, f.z, f.size, f.size, f.size, f.yaw, tones[(p.seed + i >>> 0) % tones.length])
       mat.fish.uniforms.beats.value[i] = f.beat
       mat.fish.uniforms.banks.value[i] = f.bank
     }
     fish.flush()
+    // Share all moving transforms, including the exact interpolated beat.
+    // In the panorama the coarser fins are part of the opaque body draw.
+    fan.visible = macro
+    fan.count = macro ? fish.count : 0
+    fan.instanceColor = fish.instanceColor
+    fan.boundingSphere = null
     for (const group of colonies) group.count = 0
     p.anemones.forEach((a, i) => {
       const radius = a.r * (0.77 + 0.23 * a.open)

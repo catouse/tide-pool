@@ -92,7 +92,7 @@ npm run dev
 | `?seed=27&step=2793&pause&follow=crab-1` | 小螯把藻片送到口边 |
 | `?seed=27&step=2857&pause&follow=anemone-0` | 海葵先弯向藻片碰到的一侧，再用其余触手把食物拢向口盘 |
 | `?seed=27&step=2930&pause&follow=crab-3` | 03 号低下眼柄，用小螯擦拭 |
-| `?seed=27&step=2950&pause&follow=fish-1` | 从侧面看小鱼开合鳃盖、划动胸鳍。按 `B` 在前方投喂，慢放看它转弯争食时闪光的鳞片 |
+| `?seed=27&step=2950&pause&follow=fish-1` | 放大看眼里的倒影、鳃盖开合和透过胸鳍的沙纹。按 `B` 在前方投喂，慢放看它转弯争食时闪光的鳞片 |
 | `?seed=27&step=2950&pause&follow=mussel-218` | 北岸的贻贝张壳滤食，继续播放到退潮露出岩石，看它们合壳 |
 | `?seed=27&step=3410&pause&follow=snail-1` | 小螺刮开藻膜，细小的齿痕会随藻膜长回而消失 |
 | `?seed=27&step=12400&pause&follow=snail-1` | 小螺在绿纹螺上刮食，点一下旁边的水面，看看它多久会再伸出触角 |
