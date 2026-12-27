@@ -43,8 +43,8 @@ export function drainShore(p, cells, waterAt) {
     const deposit = runoff * (0.36 + 1.2 * c.gully + 2.7 * c.lee)
     p.beach[i] = Math.min(255, p.beach[i] + Math.round(deposit))
   }
-  // Small torn tips are strandline debris, separate from intact food.
-  // A new flood floats them off. A receding sheet leaves a few behind.
+  // Old wrack is scenery. A newly torn edible tip keeps its own food slot.
+  // A new flood lifts the old wrack. A receding sheet leaves a few pieces.
   for (let i = p.castUp.length - 1; i >= 0; i--) {
     const f = p.castUp[i]
     const rise = waterAt(p, f.x, f.z) - f.y
@@ -60,6 +60,7 @@ export function drainShore(p, cells, waterAt) {
     const level = waterAt(p, c.x, c.z)
     if (Math.abs(level - c.h) > 0.034 || (p.trend >= 0 && !p.swash?.[index * 4 + 2])) continue
     if (p.castUp.some((f) => Math.abs(f.x - c.x) + Math.abs(f.z - c.z) < 0.35)) continue
+    if (p.food.some((f) => f.bites && f.torn?.stranded != null && Math.abs(f.x - c.x) + Math.abs(f.z - c.z) < 0.35)) continue
     p.castUp.push({ x: c.x, y: c.h + 0.006, z: c.z, yaw: Math.atan2(c.dz, -c.dx), size: 0.24 + 0.22 * c.gully, lift: 0 })
     break
   }

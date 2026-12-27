@@ -55,7 +55,7 @@ npm run dev
 | 轻点蟹身旁的水面 | 波纹传到脚边时，远处的蟹会停步、收起触角，近处的蟹会松开正在检查的壳，缩回原壳。连点几次，它会躲得更久，再伸出触角和眼柄。已经开始转身的蟹会先完成换壳。 |
 | 轻点鱼群旁的水面，或从鱼群中间拨过 | 近处的小鱼先转身摆尾，邻鱼跟着避让。沿鱼群中间用力拨水，它们会向两侧散开再聚拢。低潮时，水纹传不过露出水面的沙沿，轻敲干岸只会惊动近旁的小螺或寄居蟹。 |
 | 点「投喂」或按 `B`，再点投放位置 | 全景下藻片先漂后沉。跟拍小鱼或海葵时可以在它附近的水中松手，跟拍寄居蟹时可以直接放在沙上。小鱼争食时偶尔会撕下一块，碎藻翻滚着下沉。 |
-| 点一片海藻 | 跟着藻片漂流，看看谁吃掉了最后一口。拖动可接管镜头。 |
+| 点一片海藻 | 看小鱼留下的咬痕。撕下的碎藻可能在壳后停住，退潮时搁浅卷边，下一股水又把它托起。试着从旁边拨水，改变它的去向。 |
 | 点小螺 | 潮水漫过岩沿后，小螺会爬向长了藻膜的空壳。刮过的地方会露出壳纹。寄居蟹也会用小螯清理壳口。 |
 | 点小虾 | 偶尔有一只小虾随涨潮游进北侧岩缝。它会探出长须，游到沙底撕一口碎藻。点一下它身旁的水面，看它弹尾后退。退潮时它会游回深沟。 |
 | 点海星、海胆或一只贻贝 | 海星在退潮露出的岩面上停住，水漫回来才向张开的贻贝移动。在腕尖抵达前点水，贻贝可能提前合壳，海星也会收腕改道。海胆感到波纹时会竖起棘刺。 |
@@ -66,6 +66,8 @@ npm run dev
 拖动旋转，滚轮或双指捏合缩放，右键或双指拖动平移。空格暂停或继续，暂停时仍能调整镜头。用 `[` 和 `]` 切换寄居蟹，`0` 回全景，`H` 隐藏控件，`F` 切换全屏，`?` 查看操作说明。
 
 ## 复现与检查
+
+可以从[鱼群撕开藻片](https://tide.catou.se/?seed=27&step=3096&pause&follow=kelp-15#t1.WzEsWy0wLjcxMDksMS4wNTg2LC0wLjQwMzcsLTEuODk3OSwwLjk0LDIuMTAxNiwxLDEuNzc3OCxmYWxzZV0sW1syOTUwLCJmZWVkIiwtMC42LC0wLjMsZmFsc2VdXV0)开始跟拍，也可以直接跳到[这片碎藻搁浅的地方](https://tide.catou.se/?seed=27&step=7130&pause&follow=kelp-15-tip#t1.WzEsWy0wLjQ2NDQsMC4wMDc3LC0wLjUxMDUsMS4zMzc0LDAuOTQsMS42MTg4LDEsMS43Nzc4LGZhbHNlXSxbWzI5NTAsImZlZWQiLC0wLjYsLTAuMyxmYWxzZV1dXQ)。按 `T` 掀起一阵浪，再继续播放，看看[03 号在哪里捡到了它](https://tide.catou.se/?seed=27&step=8800&pause&follow=kelp-15-tip#t1.WzEsWzAuMDIzOSwwLjQ4NTEsMC41NTU5LC0xLjk4MzcsMS4zMjE2LDEuNjE4OCwxLDEuNzc3OCxmYWxzZV0sW1syOTUwLCJmZWVkIiwtMC42LC0wLjMsZmFsc2VdLFs3MTMwLCJ3YXZlIl1dXQ)。另一次投喂里，[小虾找到了鱼群漏下的一口](https://tide.catou.se/?seed=27&step=17954&pause&follow=kelp-36-tip#t1.WzEsWy0yLjAzNCwtMC4zMjIsLTAuNzU5MSwwLDAuOTQsMS42MTg4LDEsMS43Nzc4LGZhbHNlXSxbWzE3MDYwLCJmZWVkIiwtMi4yNDEyLC0wLjk4NzIsZmFsc2UsLTAuMTcwM11dXQ)。链接只记录当时的操作，打开后可以自己改变水流。
 
 在本地地址后加上查询参数。表中用到的种子为 27 和 51，均从未干预的潮池开始。`step` 最多可指定 86,400 步。推演时间较长时会显示进度，已发生的换壳仍可回看。
 

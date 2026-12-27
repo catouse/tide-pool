@@ -301,11 +301,14 @@ export class Lens {
     const c = byId(this.pool, this.follow)
     if (!c && this.follow?.startsWith('kelp-')) {
       const meal = this.pool.finished.find((m) => m.id === this.follow)
-      if (!meal?.eater) return this.home()
-      if (meal.fragment && byId(this.pool, meal.fragment)) {
-        this.follow = meal.fragment
+      // The untouched half can wash out while the tip is still ashore.
+      const sibling = meal?.fragment ?? this.pool.food.find((f) => f.bites &&
+        (f.torn?.from === this.follow || f.fragment === this.follow))?.id
+      if (sibling && byId(this.pool, sibling)) {
+        this.follow = sibling
         return this.compose()
       }
+      if (!meal?.eater) return this.home()
       this.follow = meal.eater
       this.lastBite = { remaining: 2.6, tick: this.pool.tick }
       return this.compose()

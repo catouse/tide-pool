@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { act, advanceSteps, createPool, step, STEP } from '../src/sim/pool.js'
+import { act, advanceSteps, byId, createPool, step, STEP } from '../src/sim/pool.js'
 import { bite, driftFood, MAX_FLAKES, peck, washFood } from '../src/sim/food.js'
 import { createFrame } from '../src/sim/frame.js'
 import { surface } from '../src/sim/habitat.js'
@@ -179,6 +179,45 @@ test('a crowded peck with no free slot keeps both remaining portions on the same
   assert.equal(f.bites, 2)
   assert.equal(f.fragment, null)
   balance(p)
+})
+
+test('the same torn tip shelters, strands and feeds a different crab after a wave or a stroke', () => {
+  const p = advanceSteps(createPool(), 2950)
+  const leaf = act(p, { type: 'feed', x: -0.6, z: -0.3 })
+  const supplied = p.meals.supplied
+  advanceSteps(p, 170)
+  const tip = byId(p, leaf.fragment)
+  assert.ok(tip.torn && tip.torn.from === leaf.id && tip.nick === leaf.nick && leaf.nick)
+  assert.equal(tip.bites + leaf.bites, 2)
+  assert.equal(p.meals.supplied, supplied)
+  advanceSteps(p, 200)
+  assert.equal(tip.torn.lee, 'shell-2')
+  assert.equal(tip.grounded, true)
+  advanceSteps(p, 6580 - p.tick)
+  assert.ok(tip.torn.stranded && tip.torn.dry > 0)
+  advanceSteps(p, 7130 - p.tick)
+  const { random, ...state } = p
+  const wave = { ...structuredClone(state), random: random.copy() }
+  const other = byId(wave, tip.id)
+  assert.ok(act(wave, { type: 'wave' }))
+  advanceSteps(wave, 150)
+  assert.ok(other.torn.afloat && !tip.torn.afloat)
+  advanceSteps(p, 190)
+  assert.ok(!tip.grounded && tip.torn.afloat > other.torn.afloat)
+  assert.ok(act(p, { type: 'stroke', x: tip.x, z: tip.z, dx: 0.24, dz: -0.26 }))
+  for (const [pool, f, eater] of [[p, tip, 'crab-1'], [wave, other, 'crab-3']]) {
+    advanceSteps(pool, 7440 - pool.tick)
+    assert.equal(byId(pool, f.id), f)
+    assert.ok(pool.time - f.born > 74)
+    let held = false
+    while (pool.tick < 9100 && f.bites) {
+      step(pool)
+      held ||= f.heldBy === eater
+    }
+    assert.ok(held)
+    assert.equal(pool.finished.find((m) => m.id === f.id)?.eater, eater)
+    balance(pool)
+  }
 })
 
 test('a dry, uneaten handout cannot redraw the food delivered by the next tide', () => {

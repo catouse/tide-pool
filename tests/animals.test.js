@@ -11,8 +11,28 @@ function inhabitants(pool) {
   const fish = new MeshBasicMaterial()
   fish.uniforms = { beats: { value: [] }, banks: { value: [] } }
   const basalt = { uniforms: { grazed: {} } }
-  return createAnimals(pool, { wet, basalt, fish, anemone: wet })
+  return createAnimals(pool, { wet, basalt, fish, anemone: wet, wrack: wet })
 }
+
+test('one batch shows matching torn edges and clears old cuts when a slot is reused', () => {
+  const p = advanceSteps(createPool(), 2950)
+  const leaf = act(p, { type: 'feed', x: -0.6, z: -0.3 })
+  const animals = inhabitants(p)
+  advanceSteps(p, 170)
+  animals.update(p)
+  const { tear } = animals.root.children.find((m) => m.geometry?.attributes.tear).geometry.attributes
+  const live = p.food.filter((f) => f.bites)
+  const base = live.indexOf(leaf), tip = live.findIndex((f) => f.id === leaf.fragment)
+  assert.ok(base >= 0 && tip >= 0)
+  assert.equal(tear.getY(base), -1)
+  assert.equal(tear.getY(tip), 1)
+  assert.equal(tear.getX(tip), tear.getX(base))
+  assert.ok(tear.getZ(tip) > 0)
+  for (const f of live) f.bites = 0
+  act(p, { type: 'feed', x: 0, z: 0 })
+  animals.update(p)
+  assert.deepEqual(Array.from(tear.array.slice(0, 4)), [0, 0, 0, 0])
+})
 
 test('the moving crown closes on the actual drifting leaf and releases it on a splash', () => {
   const p = advanceSteps(createPool(), 2846)

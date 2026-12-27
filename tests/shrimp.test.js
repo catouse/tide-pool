@@ -23,6 +23,22 @@ function visit(tick) {
   return advanceSteps(p, tick - p.tick)
 }
 
+test('the shrimp can pick up the actual piece torn loose by a fish', () => {
+  const p = visit(17060)
+  const blade = act(p, { type: 'feed', x: -2.2412, y: -0.1703, z: -0.9872 })
+  advanceSteps(p, 16)
+  const scrap = byId(p, blade.fragment)
+  assert.ok(scrap.torn && scrap.nibbledBy.startsWith('fish-'))
+  advanceSteps(p, 18140 - p.tick)
+  assert.equal(p.shrimp.meal, scrap.id)
+  assert.ok(p.shrimp.pinch > 0 && scrap.grounded && scrap.bites === 1)
+  const before = p.meals.shrimp
+  advanceSteps(p, 60)
+  assert.equal(p.shrimp.state, 'chew')
+  assert.equal(p.meals.shrimp, before + 1)
+  assert.equal(p.finished.find((m) => m.id === scrap.id).eater, p.shrimp.id)
+})
+
 test('a visitor comes through a submerged cleft, takes one bite and leaves before the ebb', () => {
   const p = visit(16600), s = p.shrimp
   const states = new Set()

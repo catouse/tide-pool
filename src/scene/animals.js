@@ -1,5 +1,5 @@
 import { Color, Euler, Float32BufferAttribute, Group, InstancedBufferAttribute, Quaternion, Vector3 } from 'three'
-import { randomStream, TAU } from '../sim/math.js'
+import { randomStream, smooth, TAU } from '../sim/math.js'
 import { Instances, Patch, pigment } from './geometry.js'
 import { surface } from '../sim/habitat.js'
 import { createSnails } from './snails.js'
@@ -9,11 +9,10 @@ import { MAX_WRACK } from '../sim/swash.js'
 // A folded strip of kelp, with a lighter midrib and a torn margin.
 function blade() {
   const patch = new Patch()
-  patch.grid(10, 18, (u, v, i, j) => {
+  patch.grid(10, 18, (u, v, i) => {
     const across = u * 2 - 1
-    const nick = i === 10 && (j === 8 || j === 15) ? 0.48 : 1
     const width = (0.017 + 0.056 * Math.sin(v * 2.96)) * (0.91 + 0.09 * Math.sin(v * 33 + u))
-    const x = width * across * nick + 0.015 * Math.sin(v * 6)
+    const x = width * across + 0.015 * Math.sin(v * 6)
     const y = 0.006 + 0.01 * Math.cos(v * 9) + across * across * (0.018 + 0.021 * Math.sin(v * 12 + u))
     const z = (v - 0.5) * 0.285 + 0.014 * Math.cos(u * 13) * v
     const color = i === 5 ? 0xe3df62 : i === 0 || i === 10 ? 0xb5ce46 : 0x77a62e
@@ -165,7 +164,10 @@ export function createAnimals(pool, mat, shared = {}) {
     return mesh
   }
   const fish = animals(minnow, mat.fish, pool.fish.length)
-  const scraps = new Instances(blade(), mat.wet, pool.food.length + MAX_WRACK)
+  const capacity = pool.food.length + MAX_WRACK
+  const scraps = new Instances(blade(), mat.wrack, capacity)
+  const tear = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
+  scraps.geometry.setAttribute('tear', tear)
   const tilt = new Euler(0, 0, 0, 'YXZ')
   const slope = new Quaternion(),
     turn = new Quaternion()
@@ -183,20 +185,27 @@ export function createAnimals(pool, mat, shared = {}) {
     scraps.count = 0
     for (const f of p.food) {
       if (!f.bites) continue
+      const tip = f.torn, part = tip ? 1 : f.fragment ? -1 : 0
+      const age = tip ? p.time - (tip.afloat ?? tip.time) : 0
+      const flight = tip && !f.grounded && !f.heldBy ? 1 - smooth(0, 1.64, age) : 0
       const flutter = f.heldBy ? 0.65 : f.grounded ? 0 :
-        f.torn ? 0.72 * Math.sin(9.4 * (p.time - f.torn.time)) : 0.39 * Math.sin(4.2 * p.time + f.x)
-      const size = 0.25 + 0.25 * f.bites
-      turn.setFromEuler(tilt.set(flutter, f.yaw, flutter * 0.64))
+        tip ? 0.65 * Math.sin(7.4 * age) : 0.39 * Math.sin(4.2 * p.time + f.x)
+      const fold = tip ? 0.24 + 0.79 * tip.dry + 0.21 * Math.cos(age * 8) * flight : 0
+      const size = (0.25 + 0.25 * f.bites) * (tip ? 1 - 0.86 * smooth(0.76, 1, tip.wear) : 1)
+      tear.setXYZW(scraps.count, f.nick, part, fold, tip ? Math.min(1, tip.wear + 0.87 * tip.dry) : 0)
+      turn.setFromEuler(tilt.set(flutter, f.yaw, flutter * 0.64 + f.nick * TAU * flight))
       if (f.grounded && !f.heldBy) turn.premultiply(tiltAt(f.x, f.z, 0.096 * size, slope))
-      scraps.place(f.x, f.y, f.z, f.torn ? size * 0.69 : size, size, size, turn, f.push > 0.63 ? 0xffd490 : 0xffffff)
+      scraps.place(f.x, f.y, f.z, size, size, size, turn, f.push > 0.63 ? 0xffd490 : 0xffffff)
     }
     for (const f of p.castUp) {
       const lift = f.lift
+      tear.setXYZW(scraps.count, 0, 0, 0.36 * (1 - lift), 0)
       turn.setFromEuler(tilt.set(0.16 * lift, f.yaw + lift * 0.6, 0))
       turn.premultiply(tiltAt(f.x, f.z, 0.05, slope))
       scraps.place(f.x, f.y + 0.17 * lift, f.z, f.size * 0.64, f.size, f.size, turn, 0xb18846)
     }
     scraps.visible = !!scraps.count
+    tear.needsUpdate = true
     scraps.flush()
     fish.count = 0
     for (let i = 0; i < p.fish.length; i++) {

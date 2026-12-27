@@ -47,6 +47,9 @@ const vertex = /* glsl */ `
   #ifdef SHOAL
     uniform float beats[8], banks[8];
   #endif
+  #ifdef WRACK
+    attribute vec4 tear;
+  #endif
   #ifdef SHRIMP
     attribute float joint;
     uniform mat4 joints[SHRIMP];
@@ -160,6 +163,29 @@ const vertex = /* glsl */ `
     C = color;
     local = position;
     UV = uv;
+    #ifdef WRACK
+      // The two sides of a tear share a jagged cut across the midrib.
+      // x is the side attacked, y selects the base (-1) or tip (+1).
+      float across = 2.*uv.x-1.;
+      float along = uv.y-.5;
+      float cut = abs(tear.y);
+      float edge = cut*(.5-along*tear.y);
+      float wound = smoothstep(.51,1.,edge);
+      float split = .028*sin(uv.x*16.)+.014*cos(uv.x*29.)-.027*tear.x*across;
+      p.z += wound*split;
+      p.x += wound*across*.048;
+      float nick = smoothstep(.01,1.,tear.x*across) *
+        (1.-smoothstep(.024,.19,abs(along+tear.y*.48)));
+      p.x -= .042*tear.x*nick;
+      C = mix(C,vec3(.89,.85,.25),.68*max(nick,smoothstep(.92,1.,edge)));
+      // Stranded edges curl upward and lose green. A moving sheet
+      // straightens the crease again without restoring the missing edge.
+      float bend = tear.z*(.4*across*across + 1.7*along*along);
+      p.y += .11*bend;
+      p.xz *= 1.-.29*bend;
+      n.xz -= n.y*tear.z*vec2(.47*across,1.1*along);
+      C = mix(C,C*vec3(1.46,.62,.38),tear.w);
+    #endif
     #ifdef USE_INSTANCING
       p = (instanceMatrix * vec4(p, 1.)).xyz;
       mat3 m = mat3(instanceMatrix);
@@ -525,7 +551,7 @@ export function material(shared, body, extra = {}, defines = {}) {
   return new ShaderMaterial({
     // Deforming geometry uses the same vertex program for its silhouette.
     allowOverride: !(defines.FRONDS || defines.SHOAL || defines.ANEMONE || defines.SPINES ||
-      defines.STAR || defines.MUSSEL || defines.SHRIMP),
+      defines.STAR || defines.MUSSEL || defines.SHRIMP || defines.WRACK),
     vertexShader: vertex,
     fragmentShader: common + body,
     side: DoubleSide,
@@ -554,6 +580,7 @@ export async function materials(shared) {
     basalt: material(shared, basalt, { stoneColor, stoneNormal, veinColor, veinNormal, grazed: null }),
     matte: material(shared, solid, { gloss: 38, spec: 0.045 }, { MOTTLE: 1 }),
     wet: material(shared, solid, { gloss: 83, spec: 0.28 }, { MOTTLE: 1 }),
+    wrack: material(shared, solid, { gloss: 65, spec: 0.2 }, { WRACK: 1 }),
     gloss: material(shared, solid, { gloss: 161, spec: 0.64 }, { EYES: 1 }),
     filament: material(shared, solid, { gloss: 84, spec: 0.22 }, { FILAMENT: 1 }),
     plant: material(shared, solid, { gloss: 62, spec: 0.15 }, { FRONDS: 1 }),

@@ -207,7 +207,13 @@ function actionText(pool, c) {
     if (c.id === pool.shrimp.meal) return pool.shrimp.pinch ? '小虾夹住了藻片边缘' : '小虾正游向藻片'
     if (c.heldBy?.startsWith('anemone-')) return '海葵卷住了藻片'
     if (c.heldBy) return '寄居蟹夹起了藻片'
-    if (c.torn) return c.grounded ? '撕下的碎藻落到了沙地上' : '小鱼撕下的碎藻随水漂走'
+    if (c.torn) {
+      if (c.torn.stranded != null) return c.torn.dry > 0.56 ? '碎藻搁浅，边缘慢慢卷起' : '碎藻搁在退水的沙沿'
+      if (pool.crabs.some((crab) => crab.meal === c.id)) return '寄居蟹正在靠近碎藻'
+      if (!c.grounded && c.torn.afloat != null) return '水流又托起了搁浅的碎藻'
+      if (c.grounded && c.torn.lee) return '碎藻停在螺壳背水的一侧'
+      return c.grounded ? '撕下的碎藻落到了沙地上' : '小鱼撕下的碎藻随水漂走'
+    }
     if (c.fragment && byId(pool, c.fragment)) return '小鱼争食，把藻片撕成了两块'
     if (c.nibbledBy?.startsWith('fish-'))
       return c.grounded ? '小鱼啄过，剩下的藻片落在池底' : '小鱼啄过，藻片还在漂'

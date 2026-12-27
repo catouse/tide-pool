@@ -57,6 +57,7 @@ export function feed(p, x, z, mode = 'float', release) {
     yaw: TAU * random(),
     born: p.time,
     heldBy: null,
+    nick: 0,
     fragment: null,
     torn: null,
     bites,
@@ -100,8 +101,10 @@ export function bite(p, f, eater, id) {
 // Split the two remaining mouthfuls, without minting a new food supply.
 // Washed-in strips are already torn and keep their original drift.
 export function peck(p, blade, fish) {
+  const across = Math.sin(fish.yaw - blade.yaw)
+  if (!blade.nick) blade.nick = across < 0 ? 1 : -1
   bite(p, blade, 'fish', fish.id)
-  if (blade.bites !== 2 || blade.push || Math.abs(Math.sin(fish.yaw - blade.yaw)) < 0.56) return
+  if (blade.bites !== 2 || blade.push || Math.abs(across) < 0.56) return
   const crowd = p.fish.some((other) => other !== fish && other.chasing === blade.id &&
     Math.hypot(other.x - blade.x, other.y - blade.y, other.z - blade.z) < 0.64)
   if (!crowd) return
@@ -116,7 +119,10 @@ export function peck(p, blade, fish) {
     yaw,
     buoyancy: 0,
     scent: { x: 0, z: 0 },
-    torn: { from: blade.id, time: p.time, x: Math.sin(yaw), z: Math.cos(yaw) },
+    torn: {
+      from: blade.id, time: p.time, x: Math.sin(yaw), z: Math.cos(yaw),
+      lee: null, stranded: null, afloat: null, dry: 0, wear: 0,
+    },
   })
   blade.fragment = tip.id
   fish.toreAt = p.time
@@ -144,7 +150,7 @@ export const feedingReach = (c) => 0.505 * c.size
 // A torn strip sends a narrow plume downstream. Its direction integrates
 // the last few seconds of flow, so a passing stroke outlasts the finger.
 export function smells(p, c, f) {
-  if (!f.scent || f.heldBy || !f.bites || c.y > waterAt(p, c.x, c.z)) return false
+  if (!f.scent || f.heldBy || !f.bites || f.torn?.stranded != null || c.y > waterAt(p, c.x, c.z)) return false
   const { x, z } = f.scent
   const length = Math.hypot(x, z)
   if (length < 0.025) return false
@@ -207,11 +213,62 @@ export function gather(p, c, f) {
   return !!f.bites
 }
 
+// A sinking tip can settle against a whorl. Let the shell sweep it aside
+// when it moves, and let a strong enough current peel it off the lee.
+function pastShell(p, f, dt) {
+  const tip = f.torn
+  tip.lee = null
+  for (const s of p.shells) {
+    if (s.falling || s.outgoing || f.y > s.y + 0.34 * s.size || f.y < s.y - 0.54 * s.size) continue
+    const radius = 0.46 * s.size + 0.042
+    const dx = f.x - s.x, dz = f.z - s.z
+    if (Math.abs(dx) > radius + 0.17 || Math.abs(dz) > radius + 0.17) continue
+    const d = Math.hypot(dx, dz)
+    if (d > radius + 0.17) continue
+    const nx = d ? dx / d : Math.sin(s.yaw), nz = d ? dz / d : Math.cos(s.yaw)
+    const along = flow.x * nx + flow.z * nz
+    if (d < radius) {
+      const shift = Math.min(dt * 0.86, radius - d)
+      f.x += nx * shift
+      f.z += nz * shift
+    }
+    if (along < 0) {
+      const block = 1 - smooth(radius, radius + 0.052, d)
+      flow.x -= block * along * nx
+      flow.z -= block * along * nz
+    } else if (f.grounded && Math.hypot(flow.x, flow.z) < 0.35) {
+      tip.lee = s.id
+      flow.x *= 0.26
+      flow.z *= 0.26
+    }
+  }
+}
+
+// Re-wetting needs both water over the curled edge and a moving sheet.
+// A tiny isolated puddle neither relaunches a tip nor carries a scent.
+function strand(p, f, ground, level, strength, age, dt) {
+  const tip = f.torn, depth = level - ground
+  // The edge of this folded strip protrudes about 3 mm above its midrib.
+  if (f.grounded && depth < 0.033 && tip.stranded == null) tip.stranded = p.time
+  const dry = tip.stranded == null ? 0 : 1 - smooth(-0.012, 0.04, depth)
+  tip.dry += dt * (dry - tip.dry) * (dry > tip.dry ? 0.22 : 1.47)
+  if (tip.stranded == null || depth < 0.062) return
+  const shove = flow.crest > 0.09 || strength > 0.25
+  if (!shove && !(p.trend > 0 && p.level >= level && depth > 0.105)) return
+  tip.afloat = p.time
+  tip.stranded = tip.lee = null
+  f.buoyancy = age + 1.3 + 1.75 * Math.min(1, strength + tip.dry)
+}
+
 export function driftFood(p, dt) {
   for (const f of p.food) {
     if (!f.bites || f.heldBy) continue
     const age = p.time - f.born
-    if (age > 74 || Math.abs(f.x) > 5.35 || Math.abs(f.z) > 4.45) {
+    // The separated tip can survive an entire tide. It frays faster when
+    // dry, and gradually disintegrates if no scavenger gets to it.
+    if (f.torn) f.torn.wear += dt * (1 + 1.1 * f.torn.dry) / 211
+    const spent = f.torn ? f.torn.wear >= 1 : age > 74
+    if (spent || Math.abs(f.x) > 5.35 || Math.abs(f.z) > 4.45) {
       p.meals.lost += f.bites
       f.bites = 0
       continue
@@ -221,6 +278,7 @@ export function driftFood(p, dt) {
       const kick = 0.82 * (1 - smooth(0, 0.57, p.time - f.torn.time))
       flow.x += f.torn.x * kick
       flow.z += f.torn.z * kick
+      pastShell(p, f, dt)
     } else currentAt(p, f.x, f.z, flow)
     const push = f.push * (1 - smooth(0, 5.7, age))
     const strength = Math.hypot(flow.x, flow.z)
@@ -244,6 +302,7 @@ export function driftFood(p, dt) {
     }
     const level = waterAt(p, f.x, f.z)
     const ground = (floor ?? surface(f.x, f.z)) + 0.013
+    if (f.torn) strand(p, f, ground, level, strength, age, dt)
     const lift = smooth(0.24, 1.08, strength)
     const float = age < f.buoyancy ? 1 : lift
     const vy = (f.torn ? -0.38 : -0.215) + float * 0.55 + 0.04 * Math.sin(4 * age)

@@ -92,6 +92,8 @@ function check(seed, mode) {
       if (!f.bites && !f.heldBy) continue
       position(f)
       remaining += f.bites
+      if (f.torn && (f.bites !== 1 || !(f.torn.wear >= 0 && f.torn.wear <= 1 && f.torn.dry >= 0 && f.torn.dry <= 1)))
+        fail('invalid torn tip', f)
       if (f.heldBy) {
         const eater = byId(p, f.heldBy) ?? p.anemones.find((a) => a.id === f.heldBy)
         if (!f.bites || eater?.meal !== f.id) fail('lost food holder', f)
