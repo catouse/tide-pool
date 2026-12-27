@@ -158,6 +158,8 @@ export class Lens {
       offsets.push(-0.96, 0.96, -1.4, 1.4)
     }
     // A gap down the centre alone can still hide the head and tail.
+    const loose = !c.shell && !c.species
+    if (loose) offsets.push(-1.25, 1.25, -2.2, 2.2, Math.PI)
     const shrimp = c.species === 'shrimp'
     const swimmer = c.species === 'fish' || shrimp
     if (swimmer) {
@@ -191,8 +193,8 @@ export class Lens {
         }
         // Treat neighbouring spires as foreground, but keep the shells
         // involved in this exchange in the composition.
-        if (shrimp) {
-          for (const s of this.pool.shells) slope = Math.max(slope, overShell(p, s, x, z))
+        if (shrimp || loose) {
+          for (const s of this.pool.shells) if (s !== c) slope = Math.max(slope, overShell(p, s, x, z))
         }
         if (!shell) continue
         for (const s of this.pool.shells) {
@@ -253,6 +255,42 @@ export class Lens {
     if (gap(above) > Math.max(blocked, 0.105 ** 2)) this.elevation = this.lipTilt = above
   }
 
+  // Keep the empty lip between the crab leaving it and a neighbour on
+  // the far side. Use visible positions, never the eventual winner.
+  handoff(s) {
+    const visit = s.lastVisit
+    const left = byId(this.pool, visit.owner)
+    if (left?.previousShell !== s.id || s.rolling) return 0
+    const near = 1 - smooth(1.55, 2.65, distance(left, s) / left.size)
+    const hold = near * (1 - smooth(9, 13, this.pool.time - visit.time))
+    if (!hold) return 0
+    let other, gap = 3.65 * s.size
+    for (const crab of this.pool.crabs) {
+      if (crab === left || (crab.x - s.x) * (left.x - s.x) + (crab.z - s.z) * (left.z - s.z) > 0) continue
+      const d = distance(s, crab)
+      if (d < gap) {
+        other = crab
+        gap = d
+      }
+    }
+    const a = byId(this.pool, left.shell)
+    const b = other ? byId(this.pool, other.shell) : s
+    const portrait = this.camera.aspect < 1.04
+    if (!this.manual) {
+      const axis = portrait ? bearing(b, left) : bearing(s, left) - Math.PI / 2
+      this.heading = axis + (Math.cos(axis - this.heading) < 0 ? Math.PI : 0)
+      this.elevation = mix(0.8, portrait ? 1.34 : 1.03, hold)
+    }
+    this.target.lerp(aim.copy(a).lerp(b, 0.5), (portrait ? 0.84 : 0.55) * hold)
+    const width = distance(a, b) + 0.61 * (a.size + b.size)
+    if (portrait) {
+      const inset = 0.112 * width * hold
+      this.target.x += Math.sin(this.heading) * inset
+      this.target.z += Math.cos(this.heading) * inset
+    }
+    return width * (portrait ? 1.56 : Math.max(0.92, 1.34 / this.camera.aspect)) * hold
+  }
+
   compose() {
     const c = byId(this.pool, this.follow)
     if (!c && this.follow?.startsWith('kelp-')) {
@@ -277,11 +315,13 @@ export class Lens {
     }
     const minnow = c.species === 'fish' && !this.scenic
     const shrimp = c.species === 'shrimp'
-    let span = (minnow ? 0.84 : 1.77) * c.size,
+    let handoff = 0,
+      span = (minnow ? 0.84 : 1.77) * c.size,
       context = 0
     if (!worn) {
       const raised = c.species === 'snail' || c.species === 'anemone' || c.species === 'urchin'
       this.target.set(c.x, c.y + (raised ? 0.238 * c.size : c.w ? 0.64 * c.w : 0), c.z)
+      if (c.lastVisit) handoff = this.handoff(c)
       if (shrimp) {
         // Include both ends of the long antennae without chasing a
         // reversing tail. Reframe once for the pinch at the food.
@@ -326,6 +366,17 @@ export class Lens {
         if (holder) {
           this.target.x = mix(c.x, holder.x, 0.32)
           this.target.z = mix(c.z, holder.z, 0.32)
+        } else if (!this.manual) {
+          // Start turning before the blade sinks behind a spire. Stop on
+          // the first clear side instead of orbiting with the current.
+          aim.set(c.x, Math.max(surface(c.x, c.z), c.y - 0.71), c.z)
+          const x = Math.sin(this.heading), z = Math.cos(this.heading)
+          for (const s of this.pool.shells) {
+            if (overShell(aim, s, x, z, 0.08) < 1.12) continue
+            const turn = delta(this.heading, bearing(s, c))
+            this.heading += turn - Math.sign(turn) * 1.05
+            break
+          }
         }
       }
       span *= 0.84
@@ -425,7 +476,7 @@ export class Lens {
     const tangent = Math.tan((this.camera.fov * Math.PI) / 360)
     const ridge = this.scenic && c.species === 'snail' && !c.trip ? 1.69 : 0
     const height = ((minnow ? 1.37 : shrimp ? 1.66 : 2.84) + ridge + 0.24 * turn + 0.79 * context + 1.04 * this.compact) * c.size + lift
-    let framing = Math.max(height, span / (1.7 * tangent * this.camera.aspect) + 0.74 * lift, span * 0.85)
+    let framing = Math.max(height, handoff, span / (1.7 * tangent * this.camera.aspect) + 0.74 * lift, span * 0.85)
     if (lift) {
       // Fit the raised shell against the top of the frustum, including a
       // margin for the spire. The far bank can force a steeper side view.
@@ -516,9 +567,9 @@ export class Lens {
       z = Math.cos(this.yaw)
     // Keep the original side of the shot as the shrimp swims past a
     // rolling shell. Reserve a little width for its trailing fan.
-    if (shrimp && !this.manual) {
+    if ((shrimp || this.follow?.startsWith('kelp-')) && !this.manual) {
       let slope = 0
-      for (const s of this.pool.shells) slope = Math.max(slope, overShell(c, s, x, z, 0.14))
+      for (const s of this.pool.shells) slope = Math.max(slope, overShell(c, s, x, z, shrimp ? 0.14 : 0.03))
       tilt = Math.max(tilt, Math.min(1.49, Math.atan(slope)))
     }
     // Lift over the edge of the pool if the line of sight runs into a rock.

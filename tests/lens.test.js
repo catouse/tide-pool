@@ -12,6 +12,65 @@ import { bite } from '../src/sim/food.js'
 const canvas = (width, height) => ({ getBoundingClientRect: () => ({ width, height, top: 0, left: 0 }) })
 const { cover } = createReef({})
 
+function unobstructed(shells, lens, point, except) {
+  const from = lens.camera.position
+  const to = new Vector3().copy(point)
+  const ray = new Raycaster(from, to.clone().sub(from).normalize(), 0, from.distanceTo(to))
+  for (const [id, model] of shells.models) {
+    if (id === except) continue
+    model.material.side = DoubleSide
+    assert.equal(ray.intersectObject(model).length, 0, id + ' blocks ' + lens.follow)
+  }
+}
+
+test('the vacated shell stays visible between the departing crab and its neighbour', () => {
+  const p = advanceSteps(createPool(), 800)
+  const shells = createShells({})
+  const lenses = [canvas(1280, 720), canvas(390, 844), canvas(900, 800)].map((screen) => new Lens(p, screen, cover))
+  for (const lens of lenses) {
+    lens.select('shell-1')
+    lens.update(0, true)
+  }
+  while (p.tick < 1150) {
+    step(p)
+    for (const lens of lenses) lens.update(STEP)
+    if (p.tick % 10 && p.tick !== 1067) continue
+    shells.update(p)
+    shells.root.updateMatrixWorld()
+    const old = byId(p, 'shell-1')
+    for (const lens of lenses) {
+      unobstructed(shells, lens, old, old.id)
+      for (const item of [old, ...p.crabs.slice(0, 2), byId(p, 'shell-4'), byId(p, 'shell-2')]) {
+        const v = new Vector3().copy(item).project(lens.camera)
+        assert.ok(Math.abs(v.x) < 0.9 && v.y > -0.66 && v.y < 0.83, [p.tick, item.id, v.x, v.y].join(' '))
+      }
+    }
+  }
+})
+
+test('the lens looks past a spiral as a torn tip sinks, then respects a manual orbit', () => {
+  const p = advanceSteps(createPool(), 2950)
+  act(p, { type: 'feed', x: -0.6, z: -0.3 })
+  advanceSteps(p, 165)
+  const shells = createShells({})
+  const lens = new Lens(p, canvas(1280, 720), cover)
+  lens.select('kelp-15')
+  lens.update(0, true)
+  while (p.tick < 3330) {
+    step(p)
+    lens.update(STEP)
+    if (p.tick < 3200 || p.tick % 5) continue
+    assert.equal(lens.follow, 'kelp-15-tip')
+    shells.update(p)
+    shells.root.updateMatrixWorld()
+    unobstructed(shells, lens, byId(p, lens.follow))
+  }
+  const yaw = lens.yaw
+  lens.orbit(0.53, 0)
+  lens.update(0, true)
+  assert.ok(Math.abs(delta(lens.yaw, yaw) - 0.53) < 1e-5)
+})
+
 test('releasing kelp by a submerged fish lets a shoal tear it and pursue both pieces independently', () => {
   const p = advanceSteps(createPool(27), 2950)
   const lens = new Lens(p, canvas(1280, 720), cover)
