@@ -185,7 +185,7 @@ function actionText(pool, c) {
   if (c.owner !== undefined)
     return (
       names[c.kind] +
-      (c.rolling ? ' · 随浪滚入' : c.chipped ? ' · 壳口有缺损' : c.nicked ? ' · 壳沿有小缺口' : ' · 空壳')
+      (c.rolling ? ' · 随浪滚入' : c.burial > 0.012 ? ' · 壳口埋在沙里' : c.chipped ? ' · 壳口有缺损' : c.nicked ? ' · 壳沿有小缺口' : ' · 空壳')
     )
   if (pool.shells.some((s) => s.offeredTo === c.id && s.falling)) return '等待空壳落底'
   const s = byId(pool, c.target)
@@ -202,6 +202,8 @@ function actionText(pool, c) {
       if (previous >= 0) return '靠近 ' + pad(previous + 1) + ' 号留下的' + names[s.kind]
       return '正向' + names[s.kind] + '靠近'
     }
+    case 'dig':
+      return '用小螯拨开壳口的沙'
     case 'inspect':
       if (Math.cos(s.yaw - c.yaw) > -0.45) return '把壳口转向自己'
       if ((s.nicked || s.chipped) && c.elapsed > c.wait * 0.59) return '沿着缺口再探一次'

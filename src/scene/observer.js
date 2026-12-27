@@ -84,7 +84,7 @@ export class Observer {
     }
     for (const c of p.crabs) {
       if (c.state === 'exchange' || c.state === 'trial' || c.returning) prefer(c, 120)
-      else if (c.state === 'inspect') prefer(c, 112)
+      else if (c.state === 'dig' || c.state === 'inspect') prefer(c, 112)
       else if (c.state === 'approach') prefer(c, c.target === this.freed ? 102 : 93)
       else if (c.state === 'feed') prefer(c, 85, feedingTimeLeft(p, c))
       else if (c.state === 'forage') prefer(c, 74)
@@ -141,7 +141,7 @@ export class Observer {
     }
     const locked =
       subject &&
-      (['inspect', 'exchange', 'trial', 'feed'].includes(subject.state) ||
+      (['dig', 'inspect', 'exchange', 'trial', 'feed'].includes(subject.state) ||
         subject.returning ||
         (subject.state === 'decline' && subject.elapsed < 1.55) ||
         (subject.state === 'settle' && subject.elapsed < 1.6) ||
@@ -152,7 +152,7 @@ export class Observer {
       !subject &&
       !this.reduced &&
       (choice?.species === 'anemone' ||
-        ['forage', 'feed', 'inspect', 'exchange', 'trial'].includes(choice?.state))
+        ['forage', 'feed', 'dig', 'inspect', 'exchange', 'trial'].includes(choice?.state))
     const hold = this.reduced ? 8 : best >= 72 ? 3.6 : best > 67 ? 4.12 : 5.6
     if (locked || choice === subject || (!redirect && (lens.flight || this.age < hold))) return
     if (subject?.groom && best < 72) return

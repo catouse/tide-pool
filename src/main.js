@@ -131,7 +131,7 @@ async function start() {
     lens.pickable = pickable
     animals.update(view)
     reef.update(view)
-    grounding.update(view)
+    grounding.update(view, shells.models)
     ocean.draw(view, lens.camera, lens.autofocus(crabs, shells.models), lens.closeUp, still, player.press)
   }
   window.addEventListener('resize', () => {

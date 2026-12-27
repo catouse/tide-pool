@@ -229,6 +229,16 @@ const ocean = /* glsl */ `
     return s;
   }
 
+  // Irregular rings of trapped air. A smaller population follows the
+  // receding sheet, fading before the wet mark itself disappears.
+  float bubblesAt(vec2 p) {
+    vec2 cell = floor(p);
+    vec3 h = texture2D(grain,(cell+.47)*.067).rgb;
+    vec2 d = fract(p)-.5+(h.rg-.5)*.36;
+    float r = (.11+.23*h.b);
+    float edge = abs(length(d)-r);
+    return (1.-smoothstep(.022,.047+min(.17,fwidth(p.x)*.67),edge)) * (.51+.49*h.r);
+  }
   void main() {
     float z = depth(coord);
     vec3 world = from + z * ray;
@@ -302,13 +312,21 @@ const ocean = /* glsl */ `
       rgb = mix(rgb,reflection,min(.8,sheen));
       rgb += direct*(glints+glitter)*visible*tint*(.44+.56*day)*(1.-.86*bankHit)*(1.-.65*rgb);
       rgb += min(1.,wake)*above*near*.18*tint;
-      if(crest>.02 && above>.1) {
+      float air = max(crest,swash.a+.46*swash.b);
+      if(air>.02 && above>.1) {
         vec2 laceCoord = hit*vec2(.97,1.7) - time*vec2(.22,.58);
+        vec2 drift = (255.*texture2D(currentMap,.5+hit/vec2(${WIDTH / 5},${HEIGHT / 5})).rg-128.)/76.;
+        laceCoord += wave.yx*.032 - .22*drift;
         float cells=texture2D(grain,laceCoord+wave.xy*.086).b;
         vec4 flecks=texture2D(grain,laceCoord*3.68+cells*.11);
         float lace=1.-smoothstep(.0,.076,abs(cells+.37*flecks.b-.69));
         float lather=smoothstep(.57,.86,cells*.44+flecks.b*.41+flecks.a*.15+.075*wave.z-.13);
         rgb=mix(rgb,tint,crest*(.038+.42*lather+.21*lace)*above*near*(1.-closeUp*.76));
+        vec2 froth = hit - drift*.15 + .023*wave.yx - .029*time*vec2(.61,1.);
+        float beads = .62*bubblesAt(froth*8.9)+.38*bubblesAt(froth*17.3+.3);
+        float cluster = smoothstep(.38,.69,.61*cells+.39*flecks.a+.18*swash.a);
+        float spray = cluster*(.17+.67*beads)*air*smoothstep(.003,.037,sub);
+        rgb=mix(rgb,vec3(.82,.94,1.)*(.41+.59*day),spray*above*(1.-.57*closeUp));
       }
       if(sub<.096 && above>0.) {
         // A thin meniscus wraps the rocks. Only the advancing wave crests

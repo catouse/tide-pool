@@ -1,10 +1,11 @@
-import { BufferAttribute, BufferGeometry, FrontSide, Mesh, ShaderMaterial, SphereGeometry } from 'three'
+import { BufferAttribute, BufferGeometry, FrontSide, Mesh, ShaderMaterial, SphereGeometry, Vector3 } from 'three'
 import { Instances } from './geometry.js'
 import { material } from './materials.js'
 import { bed, waterAt } from '../sim/habitat.js'
 import { ledges } from '../sim/runoff.js'
 import { MAX_SHELLS, MAX_TRACKS } from '../sim/pool.js'
-import { clamp } from '../sim/math.js'
+import { clamp, smooth } from '../sim/math.js'
+import { beadOnShell } from './shells.js'
 import { suspendedSand } from './silt.js'
 
 // Soft ambient contact under a shell complements its sharper sun shadow.
@@ -77,7 +78,8 @@ export function contacts(pool, shared) {
   drop.side = FrontSide
   drop.transparent = true
   drop.depthWrite = false
-  const drops = new Instances(new SphereGeometry(1, 9, 6), drop, 6 * 14 + ledges.length * 2)
+  const bead = new Vector3()
+  const drops = new Instances(new SphereGeometry(1, 9, 6), drop, 6 * 14 + ledges.length * 3 + MAX_SHELLS * 6)
   drops.layers.set(1)
   const silt = suspendedSand(shared)
   mesh.add(drops, silt.mesh)
@@ -106,11 +108,27 @@ export function contacts(pool, shared) {
       opacity.setX(index++, q.mark * strength)
     }
   }
-  function update(p) {
+  function drainShell(p, s, mesh) {
+    if (!mesh || s.rinsed == null || p.time <= s.rinsed || p.time - s.rinsed > 8) return
+    mesh.updateMatrix()
+    for (let i = 0; i < 6; i++) {
+      const phase = 2.4 * i + mesh.material.uniforms.phase.value
+      const age = p.time - s.rinsed - (1 + Math.sin(phase)) * 2.6
+      if (age < 0 || age >= 2.8) continue
+      const t = smooth(0.25, 2.8, age)
+      const turn = (i % 2 ? 1 : -1) * (0.07 + 0.38 * t)
+      beadOnShell(mesh, 0.049 + 0.073 * i, turn, bead)
+      if (bead.y < waterAt(p, bead.x, bead.z) || bead.y < bed(bead.x, bead.z)) continue
+      const r = (0.016 + 0.005 * Math.cos(phase)) * s.size * smooth(0, 0.3, age) * (1 - smooth(0.79, 1, t))
+      drops.place(bead.x, bead.y, bead.z, r, r * (1 + 0.69 * t), r, 0, 0xffffff)
+    }
+  }
+  function update(p, shells) {
     silt.update(p)
     // Each impact throws a few droplets. Derive their flight from the
     // simulation clock so they also freeze and reverse when scrubbing.
     drops.count = 0
+    if (shells) for (const s of p.shells) drainShell(p, s, shells.get(s.id))
     for (let i = 0; i < ledges.length; i++) {
       const a = ledges[i],
         b = p.drips[i]

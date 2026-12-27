@@ -604,6 +604,8 @@ function looseShells(p) {
   undertow(p)
   for (let i = 0; i < p.shells.length; i++) {
     const s = p.shells[i]
+    const water = waterAt(p, s.x, s.z)
+    if (water > s.y + 0.06 * s.size) s.rinsed = p.time
     if (!mobile(p, s)) continue
     if (s.outgoing) {
       recede(p, s)
@@ -614,17 +616,23 @@ function looseShells(p) {
       rideCrest(p, s)
       continue
     }
-    const depth = (waterAt(p, s.x, s.z) - s.y) / s.size + 0.32 - s.burial
+    const depth = (water - s.y) / s.size + 0.32 - s.burial
     // The crest scours the lip. Slow backwash lets stirred grains settle
     // around the lower whorl until a claw or the next wave frees it.
     if (s.burial || (p.breaker && depth > 0 && depth < 0.95)) {
       const back = swashAt(p, s.x, s.z, 2)
       const front = swashAt(p, s.x, s.z, 3)
-      s.burial = clamp(s.burial + STEP * (s.claimed ? -0.32 : 0.31 * back - 0.46 * front), 0, 0.14)
+      let scourByHand = 0
+      if (s.burial && p.strokes.some((st) => distance(st, s) < 0.95)) {
+        currentAt(p, s.x, s.z, drift)
+        scourByHand = smooth(0.18, 0.86, Math.hypot(drift.x, drift.z))
+      }
+      const settling = 0.31 + 0.22 * smooth(0.25, 0.44, p.breaker?.height ?? 0)
+      s.burial = clamp(s.burial + STEP * (settling * back - 0.46 * front - 0.35 * scourByHand), 0, 0.18)
       s.y = bed(s.x, s.z) + shellLift(s.size) - s.burial * s.size
     }
     if (depth > 0.01 && depth < 1.8) {
-      currentAt(p, s.x, s.z, drift)
+      currentAt(p, s.x, s.z, drift, true)
       const motion = Math.hypot(drift.x, drift.z)
       // The exposed toe of a heavy shell catches in sand. A flooded shell
       // on the deep bed only moves under a passing breaker or a hand sweep.
@@ -942,6 +950,35 @@ function beginApproach(p, c, s) {
   log(p, 'approach', c, s)
 }
 
+function inspectShell(p, c, shell, target) {
+  setState(c, 'inspect', inspection(c, shell, target))
+  c.targetYaw = target.yaw
+  log(p, 'contact', c, target)
+}
+
+// Rake sand back from the near side of the lip. The second stroke reaches
+// across the first furrow. A startle leaves the half-cleared shell in place.
+function dig(p, c, s) {
+  const t = clamp(c.elapsed / c.wait) * 2
+  const pass = t >= 1 ? 1 : 0
+  const phase = t - pass
+  const pull = smooth(0.27, 0.76, phase)
+  const side = (0.165 - 0.11 * pass + 0.062 * pull) * c.size
+  const forward = distance(c, s) - 0.31 * s.size - 0.127 * pull * c.size
+  const sn = Math.sin(c.yaw), cs = Math.cos(c.yaw)
+  const claw = c.claw
+  claw.x = c.x + cs * side + sn * forward
+  claw.z = c.z + cs * forward - sn * side
+  claw.y = bed(claw.x, claw.z) + (0.07 * (1 - smooth(0.01, 0.27, phase) + smooth(0.76, 1, phase)) - 0.006) * c.size
+  claw.weight = smooth(0, 0.25, t) * (1 - smooth(1.78, 2, t))
+  claw.open = 0.83 * (1 - pull)
+  const depth = c.digDepth * (1 - (pass + pull) / 2)
+  if (depth < s.burial && p.tick % 6 === 0) rake(p, c, claw.x, claw.y, claw.z)
+  s.burial = depth
+  s.y = bed(s.x, s.z) + shellLift(s.size) - s.size * depth
+  return t >= 2
+}
+
 function transfer(p, c, current, next) {
   const t = clamp(c.elapsed / EXCHANGE)
   // Brace between the two lips, pivot quickly while exposed, then pull
@@ -1140,10 +1177,14 @@ function updateCrab(p, c) {
     }
     case 'approach':
       if (advance(p, c, target, reach(c, target), true)) {
-        setState(c, 'inspect', inspection(c, shell, target))
-        c.targetYaw = target.yaw
-        log(p, 'contact', c, target)
+        if (target.burial > 0.012) {
+          c.digDepth = target.burial
+          setState(c, 'dig', 1.15 + target.burial * 4)
+        } else inspectShell(p, c, shell, target)
       }
+      break
+    case 'dig':
+      if (dig(p, c, target)) inspectShell(p, c, shell, target)
       break
     case 'inspect': {
       const progress = clamp(c.elapsed / c.wait)
@@ -1220,7 +1261,7 @@ function updateCrab(p, c) {
   const travelled = Math.hypot(c.x - wasX, c.z - wasZ) / c.size + 0.31 * Math.abs(delta(wasYaw, c.yaw))
   c.gait += travelled * 15.4
   feet(p, c, travelled, shell, target)
-  if (c.state !== 'feed' && !c.alarm) sift(p, c)
+  if (c.state !== 'feed' && c.state !== 'dig' && !c.alarm) sift(p, c)
   groom(p, c)
   if (c.state !== 'exchange') {
     const worn = byId(p, c.shell)
@@ -1285,6 +1326,10 @@ function sift(p, c) {
   claw.weight = Math.min(claw.weight + STEP * 6, smooth(0, 0.48, t) * (1 - smooth(1.05, 1.61, t)))
   claw.open = (1 - pull) * 0.78
   if (claw.weight < 0.999 || t < 0.51 || t > 1.04 || p.tick % 8 !== 0) return
+  rake(p, c, x, y, z)
+}
+
+function rake(p, c, x, y, z) {
   if (p.tracks.length >= MAX_TRACKS) p.tracks.shift()
   p.tracks.push({ x, y, z, yaw: c.yaw + 0.61, size: c.size * 0.72, time: p.time, life: 1, sift: true })
   scour(p, x, z, 0.43 * c.size)

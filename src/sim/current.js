@@ -1,6 +1,6 @@
 import { bed, surface, waterAt } from './habitat.js'
 import { clamp, smooth } from './math.js'
-import { WIDTH, HEIGHT, swashAt, traceShore, updateSwash } from './swash.js'
+import { WIDTH, HEIGHT, swashAt, traceShore, updateSwash, drainShore } from './swash.js'
 
 // A coarse, fixed map of the channels. Each cell stores the flood direction
 // along the bed slope, local shelter from the rock faces and ground height.
@@ -22,12 +22,15 @@ for (let j = 0; j < HEIGHT; j++)
     const k = (smooth(0.3, 0.95, Math.hypot(nx, nz)) * (dx * nx + dz * nz)) / (0.01 + nx * nx + nz * nz)
     dx -= nx * k
     dz -= nz * k
-    cells.push({ x, z, h, dx, dz })
+    cells.push({ x, z, h, dx, dz, sand: h <= bed(x, z) + 0.002 })
   }
 traceShore(cells, travel, normalZ)
 
 export function makeCurrent(seed) {
-  return { strokes: [], breaker: null, swash: null, nextBreak: 28 + (seed % 19), waves: 0 }
+  return {
+    strokes: [], breaker: null, swash: null, nextBreak: 28 + (seed % 19), waves: 0,
+    beach: new Uint8Array(cells.length), castUp: [],
+  }
 }
 
 export function breakWave(p, strong = false) {
@@ -45,6 +48,7 @@ export function updateCurrent(p) {
   // makes every later wave break at the same depth on the next flood.
   if (!p.breaker && p.time >= p.nextBreak && p.level > 0.4 && (p.trend > 0 || p.level > 1.4)) breakWave(p)
   updateSwash(p, cells)
+  if (p.tick % 6 === 0) drainShore(p, cells, waterAt)
   while (p.strokes.length && p.time - p.strokes[0].time > 1.65) p.strokes.shift()
 }
 
@@ -61,7 +65,7 @@ export function waveFront(p, x) {
   return ((p.time - p.breaker.start) * travel - 6.5 - x * 0.42 - 0.055 * x * x) / normalZ
 }
 
-function sample(p, cell, x, z, out) {
+function sample(p, cell, x, z, out, bottom) {
   const level = waterAt(p, x, z)
   const wet = smooth(-0.03, 0.1, level - cell.h)
   // A crest enters through the north inlet, fans out over the sand and
@@ -83,6 +87,14 @@ function sample(p, cell, x, z, out) {
   const speed = running * 2.7 + crest * 1.14 - back * 0.31
   let u = cell.dx * speed,
     v = cell.dz * speed
+  if (!bottom && shore && cell.shear && cell.h > p.level) {
+    // Part the sheet at a sill, then curl the lee current back into the
+    // draining channel. The thin surface curl carries flecks and foam,
+    // while a heavy shell on the bottom rolls with the bulk of the surge.
+    const eddy = cell.shear * smooth(0.025, 0.14, level - p.level) * (0.46 * crest - 0.37 * back)
+    u += cell.dz * eddy
+    v -= cell.dx * eddy
+  }
   for (const s of p.strokes) {
     const t = p.time - s.time
     const r2 = (x - s.x - s.u * t * 0.38) ** 2 + (z - s.z - s.v * t * 0.38) ** 2
@@ -96,10 +108,10 @@ function sample(p, cell, x, z, out) {
   return out
 }
 
-export function currentAt(p, x, z, out = {}) {
+export function currentAt(p, x, z, out = {}, bottom = false) {
   const i = clamp(Math.floor(x * 5 + WIDTH / 2), 0, WIDTH - 1)
   const j = clamp(Math.floor(z * 5 + HEIGHT / 2), 0, HEIGHT - 1)
-  return sample(p, cells[i + j * WIDTH], x, z, out)
+  return sample(p, cells[i + j * WIDTH], x, z, out, bottom)
 }
 
 // Pack the same velocities for the surface, soft corals and kelp.
@@ -111,6 +123,6 @@ export function writeCurrent(p, bytes) {
     bytes[i * 4] = Math.round(128 + 76 * v.x)
     bytes[i * 4 + 1] = Math.round(128 + 76 * v.z)
     bytes[i * 4 + 2] = Math.round(255 * v.crest)
-    bytes[i * 4 + 3] = 255
+    bytes[i * 4 + 3] = p.beach[i]
   }
 }

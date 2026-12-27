@@ -176,7 +176,7 @@ const common = /* glsl */ `
 
 const sand = /* glsl */ `
   ${localWater}
-  uniform sampler2D sandColor, sandNormal, gravelColor, gravelNormal;
+  uniform sampler2D sandColor, sandNormal, gravelColor, gravelNormal, currentMap;
   void main() {
     vec2 p = P.xz, uv = p * vec2(.26,-.26);
     float mixin = smoothstep(.39,.78,field(p*.081+3.) * .75 + field(p*.32)*.25);
@@ -202,6 +202,20 @@ const sand = /* glsl */ `
     float wash = dot(p,vec2(.84,-.54))+.153*field(p*.69);
     float furrows=field(vec2(wash*3.14,p.y*.48));
     float trickle = smoothstep(.54,.82,.46*furrows+.39*field(p*.82+.13*furrows)+.15*mixin+.2*swash.b);
+    // Only banks crossed by backwash keep a channel. The centre holds
+    // moisture longest, with a pale ridge of sifted sand on the low side.
+    float bedload = texture2D(currentMap,.5+p/vec2(${WIDTH / 5},${HEIGHT / 5})).a;
+    float gutter = (wash + .033*field(p*2.2) + .027*furrows)*6.7;
+    float bank = abs(fract(gutter)-.5);
+    float line = (1.-smoothstep(.02,.18,bank))*smoothstep(.04,.52,bedload);
+    float trace = line * (1.-smoothstep(.18,.52,level-P.y));
+    float fines = smoothstep(.43,.93,bedload)*smoothstep(.33,.82,furrows + .29*bump.y);
+    float gloss = clamp(.44*wet + recent + swash.b,0.,1.);
+    float run = .5+.5*sin(p.y*49.+wash*13.+time*13.);
+    base *= 1.+.13*fines-.17*trace+.058*swash.b*trace*run;
+    wet = max(wet,trace*gloss);
+    film = max(film,(.56+.27*run*swash.b)*trace*gloss*shore);
+    n = normalize(n+vec3(.84,0.,-.54)*sin(gutter*6.283)*trace*.17);
     film *= 1. + recent * (.25*trickle-.19);
     base *= 1. - .12*recent*shore*(1.-trickle);
     base *= 1. + wet*shore*.39*(furrows-.5)*smoothstep(.27,.83,mixin+.15);

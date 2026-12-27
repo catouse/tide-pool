@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { MeshBasicMaterial, Vector3 } from 'three'
 import { createCrabs } from '../src/scene/crabs.js'
-import { createShells } from '../src/scene/shells.js'
+import { beadOnShell, createShells } from '../src/scene/shells.js'
 import { createPool, step, byId, act } from '../src/sim/pool.js'
 import { delta } from '../src/sim/math.js'
 import { surface } from '../src/sim/habitat.js'
@@ -265,4 +265,28 @@ test('each sifting furrow starts at a rendered claw tip and a splash interrupts 
     return
   }
   assert.fail('no sift on the submerged sand')
+})
+
+test('beads drain down either side of a tipped whorl and gloss fades after emersion', () => {
+  const p = createPool(), shells = createShells({})
+  const s = p.shells[0]
+  s.rinsed = p.time
+  s.pitch = 0.78
+  s.roll = -0.36
+  shells.update(p)
+  const mesh = shells.models.get(s.id)
+  mesh.updateMatrix()
+  assert.equal(mesh.material.uniforms.wetness.value, 1)
+  for (const side of [-1, 1]) {
+    const bead = new Vector3()
+    let y = Infinity
+    for (const t of [0.07, 0.17, 0.31, 0.45]) {
+      beadOnShell(mesh, 0.23, side * t, bead)
+      assert.ok(bead.y < y)
+      y = bead.y
+    }
+  }
+  p.time += 20
+  shells.update(p)
+  assert.equal(mesh.material.uniforms.wetness.value, 0)
 })

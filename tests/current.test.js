@@ -326,3 +326,62 @@ test('a fish blocked by the inlet rock escapes along its face before the shelf d
   }
   assert.ok(f.x < 0.9)
 })
+
+test('a strand line outlasts the ebb on dry sand, then erodes under the next flood', () => {
+  const p = advanceSteps(createPool(), 6670)
+  const stranded = p.castUp.slice()
+  assert.ok(stranded.length > 0)
+  assert.ok(stranded.some((f) => f.lift === 0))
+  for (const f of stranded) {
+    assert.ok(f.y >= surface(f.x, f.z))
+    assert.ok(Math.abs(0.19 * f.lift - Math.max(0, waterAt(p, f.x, f.z) - f.y)) < 0.002)
+  }
+  const sand = p.beach.slice()
+  assert.ok(sand.some((n) => n > 0))
+  const bytes = new Uint8Array(WIDTH * HEIGHT * 4)
+  writeCurrent(p, bytes)
+  assert.deepEqual(bytes.filter((_, i) => i % 4 === 3), sand)
+  advanceSteps(p, 4300)
+  assert.ok(stranded.every((f) => !p.castUp.includes(f)))
+  assert.ok(p.beach.reduce((a, b) => a + b) < sand.reduce((a, b) => a + b) / 3)
+})
+
+test('a hand sweep frees a buried aperture only where the moving water reaches it', () => {
+  const p = advanceSteps(createPool(), 180)
+  const s = byId(p, p.crabs[0].target)
+  s.burial = 0.14
+  s.y -= s.size * s.burial
+  assert.ok(act(p, { type: 'stroke', x: s.x - 1.7, z: s.z, dx: -0.4, dz: 0.03 }))
+  advanceSteps(p, 22)
+  assert.ok(s.burial > 0.13)
+  assert.ok(act(p, { type: 'stroke', x: s.x, z: s.z, dx: 0.47, dz: 0.03 }))
+  advanceSteps(p, 38)
+  assert.equal(s.burial, 0)
+})
+
+test('two rakes free the lip before inspection and a startled digger leaves its work unfinished', () => {
+  for (const interrupt of [true, false]) {
+    const p = advanceSteps(createPool(), 180)
+    const c = p.crabs[0], s = byId(p, c.target)
+    s.burial = 0.14
+    s.y -= s.size * s.burial
+    while (c.state === 'approach' && p.tick < 400) step(p)
+    assert.equal(c.state, 'dig')
+    assert.ok(s.burial > 0.13)
+    advanceSteps(p, Math.round(c.wait * 30))
+    assert.ok(s.burial > 0.06 && s.burial < 0.08)
+    assert.ok(p.tracks.some((m) => m.sift && distance(m, s) < 0.63))
+    if (interrupt) act(p, { type: 'splash', x: c.x, z: c.z })
+    advanceSteps(p, 65)
+    if (interrupt) {
+      assert.equal(c.state, 'hide')
+      assert.equal(s.claimed, null)
+      assert.ok(s.burial > 0.04)
+    } else {
+      assert.equal(c.state, 'inspect')
+      assert.equal(s.burial, 0)
+      assert.equal(c.claw.weight, 0)
+      assert.equal(s.claimed, c.id)
+    }
+  }
+})

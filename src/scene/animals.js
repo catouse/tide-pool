@@ -3,6 +3,7 @@ import { randomStream, TAU } from '../sim/math.js'
 import { Instances, Patch, pigment } from './geometry.js'
 import { surface } from '../sim/habitat.js'
 import { createSnails } from './snails.js'
+import { MAX_WRACK } from '../sim/swash.js'
 
 // A folded strip of kelp, with a lighter midrib and a torn margin.
 function blade() {
@@ -130,7 +131,7 @@ export function createAnimals(pool, mat) {
   const root = new Group()
   const snails = createSnails(mat)
   const fish = new Instances(minnow(), mat.fish, pool.fish.length)
-  const scraps = new Instances(blade(), mat.wet, pool.food.length)
+  const scraps = new Instances(blade(), mat.wet, pool.food.length + MAX_WRACK)
   const tilt = new Euler(0, 0, 0, 'YXZ')
   const slope = new Quaternion(),
     turn = new Quaternion()
@@ -147,6 +148,12 @@ export function createAnimals(pool, mat) {
       turn.setFromEuler(tilt.set(flutter, f.yaw, flutter * 0.64))
       if (f.grounded && !f.heldBy) turn.premultiply(tiltAt(f.x, f.z, 0.096 * size, slope))
       scraps.place(f.x, f.y, f.z, size, size, size, turn, f.push > 0.63 ? 0xffd490 : 0xffffff)
+    }
+    for (const f of p.castUp) {
+      const lift = f.lift
+      turn.setFromEuler(tilt.set(0.16 * lift, f.yaw + lift * 0.6, 0))
+      turn.premultiply(tiltAt(f.x, f.z, 0.05, slope))
+      scraps.place(f.x, f.y + 0.17 * lift, f.z, f.size * 0.64, f.size, f.size, turn, 0xb18846)
     }
     scraps.visible = !!scraps.count
     scraps.flush()

@@ -17,7 +17,7 @@ const forms = [
 
 const glaze = /* glsl */ `
   uniform vec3 ivory, ink, lip;
-  uniform float type, ridges, phase, patina;
+  uniform float type, ridges, phase, patina, wetness, sandLine;
   void main() {
     vec3 n = normalize(N);
     vec3 view = normalize(cameraPosition-P);
@@ -82,7 +82,10 @@ const glaze = /* glsl */ `
     n = normalize(n + vec3(etched,.4*grooves)*(.11+.13*wear) + axis*relief);
     float inner = 1.-smoothstep(.0,.225,-UV.y);
     float gloss = (.28+.23*rim+.095*grazing)*inner*(1.-.62*algae-.32*wear);
-    vec3 color = shade(enamel,n,mix(157.,64.,wear),gloss,C.r);
+    float sand = (1. - smoothstep(-.019,.026, P.y - sandLine + .06*(grit-.5))) * inner;
+    enamel = mix(enamel*(1.-.13*wetness),vec3(.53,.34,.18)*(.46+grit),sand);
+    gloss = (gloss+.32*wetness*inner)*(1.-sand);
+    vec3 color = shade(enamel,n,mix(157.,64.,wear)+38.*wetness,gloss,C.r);
     float lustre = max(rim,smoothstep(.0,.041,-UV.y)*inner);
     color += (.038+.094*grazing)*lustre*pearl*(.53+.47*day);
     gl_FragColor = vec4(color,1.);
@@ -170,6 +173,22 @@ export function onRim(mesh, relative, u, result) {
     .applyMatrix4(relative)
 }
 
+// Anchor a bead to a growth ring. Opposite vertices give the high point
+// of this particular ring in world space, even when a crab tips the shell.
+export function beadOnShell(mesh, v, turn, result) {
+  const { columns, rows } = mesh.geometry.userData
+  const first = Math.round(rows * v) * (columns + 1)
+  const positions = mesh.geometry.attributes.position
+  const height = (i) => sample.fromBufferAttribute(positions, first + i).applyMatrix4(mesh.matrix).y
+  const a = height(0) - height(columns / 2)
+  const b = height(columns / 4) - height(3 * columns / 4)
+  const k = ((Math.atan2(b, a) / TAU + 1 + turn) % 1) * columns
+  const i = Math.floor(k)
+  result.fromBufferAttribute(positions, first + i)
+    .lerp(sample.fromBufferAttribute(positions, first + i + 1), k - i)
+    .applyMatrix4(mesh.matrix)
+}
+
 export function shellContact(mesh, relative, side, motion, result, trace = 0) {
   const { columns, rows } = mesh.geometry.userData
   const positions = mesh.geometry.attributes.position
@@ -226,6 +245,8 @@ export function createShells(shared) {
         ridges,
         phase: (number * 2.39996) % TAU,
         patina: 0,
+        wetness: 0,
+        sandLine: -10,
       }),
     )
     created.scale.setScalar(s.size)
@@ -241,7 +262,10 @@ export function createShells(shared) {
       const close = !camera || camera.position.distanceToSquared(s) < (5.4 * s.size) ** 2
       const mesh = model(s, close)
       mesh.visible = true
-      mesh.material.uniforms.patina.value = mesh.userData.patina + s.wear * 0.61
+      const u = mesh.material.uniforms
+      u.patina.value = mesh.userData.patina + s.wear * 0.61
+      u.wetness.value = s.rinsed == null ? 0 : 1 - smooth(0, 18, pool.time - s.rinsed)
+      u.sandLine.value = s.burial ? s.y - (0.31 - s.burial * 1.4) * s.size : -10
       mesh.position.set(s.x, s.y - (s.dive ?? 0) * s.size, s.z)
       mesh.rotation.set(s.pitch, s.yaw, s.roll, 'YXZ')
       mesh.userData.id = s.owner ?? s.id
