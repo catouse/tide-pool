@@ -621,7 +621,7 @@ export function createPanel(player) {
           togglePlay()
           break
         case 'speed': {
-          const rates = player.replay ? { 1: 0.5, 0.5: 2, 2: 1 } : { 0.5: 1, 1: 2, 2: 5, 5: 10, 10: 1 }
+          const rates = player.replay ? { 1: 0.5, 0.5: 2, 2: 1 } : { 0.5: 1, 1: 2, 2: 5, 5: 10, 10: 0.5 }
           player.rate = rates[player.rate]
           break
         }
