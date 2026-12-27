@@ -39,6 +39,7 @@ export class Lens {
 
   resize() {
     const { width, height } = this.canvas.getBoundingClientRect()
+    if (this.camera.aspect !== width / height) this.heldTick = null
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
     this.wide = clamp(14.35 / this.camera.aspect, 7.84, 11.52)
@@ -47,6 +48,7 @@ export class Lens {
   }
 
   home() {
+    this.heldTick = null
     this.scenic = false
     this.lastBite = null
     this.flight = null
@@ -60,6 +62,7 @@ export class Lens {
   }
 
   select(id) {
+    this.heldTick = null
     this.scenic = false
     this.lastBite = null
     this.flight = null
@@ -328,7 +331,31 @@ export class Lens {
     this.range = Math.min(this.wide * 1.12, this.factor * framing)
   }
 
+  snapshot() {
+    const yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw))
+    return [...this.center.toArray(), yaw, this.tilt, this.radius, this.factor, this.camera.aspect, this.manual]
+  }
+
+  restore([x, y, z, yaw, tilt, radius, factor, aspect, manual]) {
+    this.manual = manual
+    this.factor = factor
+    this.heading = this.yaw = yaw
+    this.elevation = this.tilt = tilt
+    if (Math.abs(this.camera.aspect - aspect) > 0.001 && (this.follow || !manual)) {
+      // A portrait viewer should still see both shells and the crab.
+      if (!this.follow) this.home()
+      return this.update(0, true)
+    }
+    this.center.set(x, y, z)
+    this.target.copy(this.center)
+    this.range = this.radius = radius
+    this.heldTick = this.pool.tick
+    this.projectView()
+  }
+
   update(dt, snap = false) {
+    if (this.heldTick === this.pool.tick) return false
+    this.heldTick = null
     if (this.lastBite && this.pool.tick !== this.lastBite.tick) {
       this.lastBite.tick = this.pool.tick
       this.lastBite.remaining -= dt
@@ -369,8 +396,7 @@ export class Lens {
       this.radius = mix(this.radius, this.range, follow)
     }
     let tilt = clamp(elevation, 0.495 + 0.285 * smooth(3.4, 9, this.radius), 1.49)
-    const c = this.center,
-      cam = this.camera
+    const c = this.center
     const x = Math.sin(this.yaw),
       z = Math.cos(this.yaw)
     // Lift over the edge of the pool if the line of sight runs into a rock.
@@ -405,6 +431,13 @@ export class Lens {
       this.radius = this.range
       this.tilt = tilt
     }
+    this.projectView()
+    return moving
+  }
+
+  projectView() {
+    const c = this.center,
+      cam = this.camera
     const r = this.radius * Math.cos(this.tilt)
     cam.position.set(
       c.x + Math.sin(this.yaw) * r,
@@ -414,7 +447,6 @@ export class Lens {
     cam.lookAt(c)
     cam.updateMatrixWorld()
     this.closeUp = 1 - smooth(3.5, 8.4, this.radius * Math.min(1, this.camera.aspect * 1.42))
-    return moving
   }
 
   // Axial depths from the actual rendered pose. Avoid a time-based focus
@@ -463,6 +495,7 @@ export class Lens {
   }
 
   take() {
+    this.heldTick = null
     this.scenic = false
     this.lastBite = null
     if (this.manual) return

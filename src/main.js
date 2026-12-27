@@ -4,6 +4,7 @@ import { createAnimals } from './scene/animals.js'
 import { createReef } from './scene/reef.js'
 import { createPool, STEP } from './sim/pool.js'
 import { exchanges } from './sim/replay.js'
+import { MAX_STEP, momentLink, readMoment, restoreMoment } from './sim/moment.js'
 import { createFrame } from './sim/frame.js'
 import { clamp } from './sim/math.js'
 import { createOcean } from './scene/ocean.js'
@@ -18,43 +19,54 @@ import { bindInput } from './ui/input.js'
 
 // Long observation links can span several tides. Let the browser paint
 // between batches, but record every tick, including earlier shell handoffs.
-async function restore(history, ticks) {
-  if (!ticks) return
+async function restore(pool, history, ticks, moment) {
   const progress = document.createElement('progress')
   progress.max = ticks
   progress.setAttribute('aria-label', '还原潮池进度')
   const start = performance.now()
   let deadline = start + 13
-  for (let i = 1; i <= ticks; i++) {
-    history.advance()
-    if (i % 64 || performance.now() < deadline) continue
-    progress.value = i
+  const result = await restoreMoment(pool, history, ticks, moment, (tick) => {
+    if (performance.now() < deadline) return
+    progress.value = tick
     if (!progress.isConnected && performance.now() - start > 140) {
       document.querySelector('#loading').append(progress)
     }
-    await (globalThis.scheduler?.yield?.() ?? new Promise((resolve) => setTimeout(resolve, 0)))
-    deadline = performance.now() + 13
-  }
-  progress.value = ticks
+    return (globalThis.scheduler?.yield?.() ?? new Promise((resolve) => setTimeout(resolve, 0))).then(() => {
+      deadline = performance.now() + 13
+    })
+  })
+  progress.remove()
+  return result
 }
 
 async function start() {
   const params = new URLSearchParams(location.search)
   const canvas = document.querySelector('#sea')
   const ocean = createOcean(canvas)
-  const pool = createPool(Number(params.get('seed') ?? 27) >>> 0)
-  const history = exchanges(pool)
-  const ticks = clamp(Math.floor(Number(params.get('step')) || 0), 0, 86400)
-  const [mat] = await Promise.all([materials(ocean.shared), restore(history, ticks)])
+  const seed = Number(params.get('seed') ?? 27) >>> 0
+  let pool = createPool(seed), history = exchanges(pool)
+  const ticks = clamp(Math.floor(Number(params.get('step')) || 0), 0, MAX_STEP)
+  const moment = readMoment(location.hash, ticks)
+  const [mat, result] = await Promise.all([materials(ocean.shared), restore(pool, history, ticks, moment)])
+  if (result.invalid) {
+    // A syntactically valid command can fail in an incompatible simulation.
+    // Never show a partially restored pool as the shared scene.
+    pool = createPool(seed)
+    history = exchanges(pool)
+    await restore(pool, history, ticks)
+  }
   const reef = createReef(mat)
-  function scene(source, follow, paused) {
-    const frame = createFrame(source)
+  function scene(source, follow, paused, frame = createFrame(source)) {
     const lens = new Lens(frame.view, canvas, reef.cover)
     lens.select(follow)
     lens.update(0, true)
     return { pool: source, frame, lens, paused, debt: 0, rate: 1 }
   }
-  const live = scene(pool, params.get('follow'), params.has('pause'))
+  const live = scene(pool, params.get('follow'), params.has('pause') || !!moment, result.frame)
+  if (moment?.view && !result.invalid) {
+    live.lens.restore(moment.view)
+    if (result.frame) live.debt = moment.fraction * STEP
+  }
   const { view } = live.frame
   const shells = createShells(ocean.shared)
   const crabs = createCrabs(view, mat, ocean.shared)
@@ -69,13 +81,18 @@ async function start() {
   const player = {
     ...live,
     observer: new Observer(live.lens, matchMedia('(prefers-reduced-motion: reduce)').matches),
+    link() {
+      return momentLink(location.href, this, live.pool.inputs)
+    },
     invalidate() {
-      this.frame.sample(this.debt / STEP)
+      this.frame.sample(this.frame.fraction)
       redraw = true
     },
     reset: true,
     replay: null,
     hasReplay: history.has,
+    kind: history.kind,
+    incident: history.incident,
     relay: history.relay,
     sequence: history.sequence,
     review(id, chain = false) {
@@ -85,11 +102,17 @@ async function start() {
     },
     startClip(ids, index, relay) {
       const id = ids[index]
-      const replay = history.open(id, relay, ids[index + 1])
+      const replay = history.open(id, relay, ids[index + 1], { previous: ids[index - 1] })
       replay.ids = ids
       replay.index = index
       const rate = this.replay ? this.rate : 1
       Object.assign(this, scene(replay.pool, replay.subject, false), { replay, rate })
+      this.reset = redraw = true
+    },
+    otherView() {
+      if (!this.replay?.also) return
+      this.lens.select(this.replay.switchView())
+      this.lens.update(0, true)
       this.reset = redraw = true
     },
     seek(tick) {
@@ -107,8 +130,12 @@ async function start() {
       this.reset = redraw = true
     },
   }
-  if (params.has('observe')) player.observer.start()
+  if (!moment && params.has('observe')) player.observer.start()
   const ui = createPanel(player)
+  if (result.invalid || moment?.invalid) ui.inform('链接无法完整还原，已打开同一时刻的自然潮池', 4500)
+  window.addEventListener('hashchange', () => {
+    if (moment || location.hash.startsWith('#t1.')) location.reload()
+  })
   const hover = bindInput(player, ui)
   const measure = params.has('stats') ? (await import('./stats.js')).meter(canvas, player, ocean.renderer) : null
 
@@ -184,7 +211,7 @@ async function start() {
       }
     }
     if (!player.paused || frame.view.shells.length !== pool.shells.length) {
-      frame.sample(player.debt / STEP)
+      frame.sample(player.paused ? frame.fraction : player.debt / STEP)
       redraw = true
     }
     if (!replay && !player.paused) player.observer.update(dt, player.rate)

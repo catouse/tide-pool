@@ -48,7 +48,9 @@ export function createFrame(pool) {
       for (const key of keys) before[key] = source[key]
     }
   }
+  let fraction = 1
   function sample(t) {
+    fraction = t
     additions()
     for (const { source, pose, before, keys } of poses) {
       for (const key of keys) {
@@ -60,5 +62,5 @@ export function createFrame(pool) {
     }
     return view
   }
-  return { view, capture, sample }
+  return { view, capture, sample, get fraction() { return fraction } }
 }

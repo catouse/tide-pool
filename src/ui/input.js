@@ -162,6 +162,7 @@ export function bindInput(player, ui) {
       c: 'follow',
       a: 'observe',
       b: 'feed',
+      l: 'copy',
       s: e.shiftKey ? 'choose' : 'offer',
       h: 'hide',
       f: 'full',

@@ -57,6 +57,7 @@ function markup() {
           ${button('play', 'pause', '暂停（空格）')}<i></i>${button('speed', null, '切换速度', '1×')}
         </div>
         ${button('observe', 'binoculars', '自然观察（A）', '', 'glass circle')}
+        ${button('copy', 'link', '复制这一刻的链接（L）', '', 'glass circle')}
         ${button('audio', 'mute', '开启水声', '', 'glass circle')}
         ${button('full', 'full', '全屏（F）', '', 'glass circle')}
       </div>
@@ -93,6 +94,7 @@ function markup() {
       <div id="activity" class="glass" hidden>
         <em></em><span aria-live="polite"></span>
         ${button('review', 'replay', '回看换壳', '回看换壳')}
+        ${button('incident', null, '回看受惊', '回看受惊')}
         ${button('relay', null, '接力回看', '接力回看')}
         ${button('old', null, '看旧壳', '看旧壳')}
         ${button('also', null, '同一刻', '同一刻')}
@@ -152,6 +154,7 @@ function markup() {
           <dt>暂停或继续</dt><dd>空格</dd>
           <dt>隐藏控件</dt><dd>H</dd>
         </dl>
+        ${button('share', 'link', '复制这一刻的链接（L）', '复制这一刻的链接（L）')}
       </section>
       ${button('help', 'help', '操作说明', '', 'circle glass')}
       <div class="glass zoom">${button('minus', 'minus', '缩小（−）')}<i></i>${button('plus', 'plus', '放大（+）')}</div>
@@ -293,6 +296,7 @@ export function createPanel(player) {
   let sound = false,
     audioRequest = 0,
     reviewId,
+    incident,
     feeding = false,
     notice = '',
     popup = null,
@@ -466,12 +470,27 @@ export function createPanel(player) {
       inform('当前窗口不支持全屏')
     }
   }
+  async function copyMoment() {
+    close()
+    const { href, error } = player.link()
+    if (error) inform(error, 3600)
+    else {
+      try {
+        await navigator.clipboard.writeText(href)
+        inform('已复制这一刻的链接', 1600)
+      } catch {
+        window.prompt('复制这一刻的链接', href)
+      }
+    }
+    sync()
+  }
   function run(cmd) {
+    if (cmd === 'copy' || cmd === 'share') return copyMoment()
     if (player.replay) {
       if (cmd === 'home' || cmd === 'title') cmd = 'resume'
       if (!['play', 'speed', 'audio', 'full', 'plus', 'minus', 'hide', 'resume', 'also'].includes(cmd)) return
     }
-    if (['review', 'relay', 'offer', 'choose', 'feed', 'plus', 'minus'].includes(cmd)) player.observer.stop()
+    if (['review', 'incident', 'relay', 'offer', 'choose', 'feed', 'plus', 'minus'].includes(cmd)) player.observer.stop()
     if (!['feed', 'plus', 'minus', 'play', 'speed', 'audio', 'full'].includes(cmd)) feeding = false
     if (!['plus', 'minus', 'play', 'speed', 'audio', 'full'].includes(cmd)) cancelDrop()
     if (cmd === 'tides') show(phases)
@@ -524,18 +543,17 @@ export function createPanel(player) {
           break
         }
         case 'also':
-          if (player.replay?.also) {
-            player.startClip([player.replay.also.id], 0, false)
-            playAudio()
-          }
+          player.otherView()
           break
+        case 'incident':
         case 'relay':
         case 'review':
         case 'resume':
           notice = ''
           hint.hidden = true
-          if (cmd !== 'resume') player.review(cmd === 'relay' ? lens.follow : reviewId, cmd === 'relay')
-          else player.resume()
+          if (cmd === 'resume') player.resume()
+          else if (cmd === 'incident') player.review(incident.id)
+          else player.review(cmd === 'relay' ? lens.follow : reviewId, cmd === 'relay')
           playAudio()
           break
         case 'play':
@@ -686,7 +704,7 @@ export function createPanel(player) {
       replay ? '潮池 · Tide Pool，返回现场' : '潮池 · Tide Pool，回到全景',
     )
     reviewId = c?.state === 'decline' ? c.declined : c?.id
-    const ready =
+    const available =
       !lens.flight &&
       !lens.lastBite &&
       !feeding &&
@@ -694,29 +712,38 @@ export function createPanel(player) {
       !replay &&
       !notice &&
       !c?.target &&
-      c?.state !== 'trial' &&
-      player.hasReplay(reviewId)
+      c?.state !== 'trial'
+    const ready = available && player.hasReplay(reviewId)
+    incident = available && c?.shell && player.incident(c.id)
     const chain = ready && c.shell && player.relay(c.id).length > 1
+    if (incident) {
+      const label = incident.kind === 'alarm' ? '回看受惊' : '回看争壳'
+      write(control('incident').querySelector('span'), label)
+      control('incident').title = label
+      control('incident').setAttribute('aria-label', label)
+    }
+    control('incident').hidden = !incident
     if (ready) {
+      const kind = player.kind(reviewId)
       const label = reviewId.startsWith('shell-')
         ? '回看试壳'
         : player.sequence(reviewId).length > 1
           ? '回看选壳'
-          : '回看换壳'
+          : kind === 'return' ? '回看试穿' : kind === 'contest' && !incident ? '回看争壳' : '回看换壳'
       control('review').title = label
       control('review').setAttribute('aria-label', label)
       write(control('review').querySelector('span'), label)
     }
     control('review').hidden = !ready
     control('relay').hidden = !chain
-    control('old').hidden = !ready || chain || !byId(pool, c.previousShell) || c.returned || c.state === 'decline'
+    control('old').hidden = !ready || chain || !!incident || !byId(pool, c.previousShell) || c.returned || c.state === 'decline'
     const also = control('also')
-    also.hidden = !replay?.also || (!player.paused && pool.tick !== replay.end)
+    also.hidden = !replay?.also
     if (!also.hidden) {
       const number = pool.crabs.findIndex((crab) => crab.id === replay.also.subject) + 1
       const label = '同一刻 · ' + pad(number) + ' 号'
       write(also.querySelector('span'), label)
-      also.title = '补看' + label
+      also.title = '切换到' + label
       also.setAttribute('aria-label', also.title)
     }
     if (replay) {
@@ -724,9 +751,10 @@ export function createPanel(player) {
         $('#review > span'),
         replay.ids.length > 1
           ? (replay.relay ? '接力 ' : '选壳 ') + (replay.index + 1) + ' / ' + replay.ids.length
-          : replay.declined
-            ? '试壳回放'
-            : '换壳回放',
+          : replay.kind === 'alarm' ? '受惊回放'
+            : replay.contest ? '争壳回放'
+            : replay.declined ? '试壳回放'
+            : replay.kind === 'return' ? '换回原壳' : '换壳回放',
       )
       const time = pool.tick - replay.start
       const length = replay.end - replay.start
@@ -740,6 +768,7 @@ export function createPanel(player) {
     const observing = player.observer.enabled
     const observe = control('observe')
     observe.hidden = !!replay
+    control('copy').hidden = !replay && !player.paused
     observe.setAttribute('aria-pressed', observing)
     symbol(observe, 'binoculars', observing ? '退出自然观察（A）' : '自然观察（A）')
     control('home').classList.toggle('active', !feeding && !placing && !observing && !c && !lens.manual)
@@ -804,6 +833,7 @@ export function createPanel(player) {
   sync()
   return {
     audio,
+    inform,
     run,
     select,
     sync,

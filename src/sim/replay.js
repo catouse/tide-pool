@@ -5,12 +5,16 @@ function copy({ random, inputs, ...state }) {
   return { ...structuredClone(state), random: random.copy(), inputs: [] }
 }
 
-// Keep just the start of each inspection and its position in the input log.
-// An interrupted attempt must not replace an earlier successful exchange.
+// Archive decisions by actor and vacancy. Two rolling checkpoints give each
+// approach a short lead-in without retaining the whole tide.
 export function exchanges(live) {
   const pending = new Map()
   const saved = new Map()
   const vacancies = new Map()
+  const trails = new Map(), incidents = new Map()
+  const lookup = (id) => saved.get(id) ?? incidents.get(id)
+  const snapshot = () => ({ start: copy(live), index: live.inputs.length })
+  let recent = snapshot(), previous = recent
   let chain = new Map()
 
   // A later exchange can replace the most recent individual clip without
@@ -24,36 +28,73 @@ export function exchanges(live) {
     if (sequence.size >= 2 && sequence.size >= chain.size) chain = sequence
   }
 
+  function remember(c) {
+    const id = c.target ?? (c.rival && c.watching)
+    let trail = trails.get(c.id)
+    if (!trail || trail.shell !== id) {
+      trail = { shell: id, lead: previous, noticed: live.tick }
+      trails.set(c.id, trail)
+    }
+    // The crab that arrived second can reach the lip first. Keep the
+    // discovery by the other animal when the reservation changes hands.
+    const rival = live.crabs.find((o) => o.rival === c.id && o.watching === id) ?? byId(live, c.rival)
+    if (rival) {
+      trail.contender = rival.id
+      const other = trails.get(rival.id)
+      // A rival may only arrive after the first crab has begun probing.
+      if (other?.shell === id) other.contender = c.id
+      const inspection = pending.get(rival.id)
+      if (inspection?.shell === id) inspection.contender = c.id
+      if (other?.shell === id && other.noticed < trail.noticed) {
+        trail.lead = other.lead
+        trail.noticed = other.noticed
+      }
+    }
+    if (c.state === 'inspect') pending.set(c.id, { ...trail, ...snapshot() })
+  }
+
   function advance() {
     const before = live.departures
     step(live)
+    if (live.tick % 48 === 0) {
+      previous = recent
+      recent = snapshot()
+    }
     if (before !== live.departures) {
       const id = live.events.findLast((event) => event.type === 'depart').shell
       vacancies.delete(id)
       saved.delete(id)
     }
     for (const c of live.crabs) {
-      if (c.elapsed || c.state === 'exchange' || c.state === 'trial' || c.returning) continue
-      if (c.state === 'inspect') {
-        pending.set(c.id, { start: copy(live), index: live.inputs.length })
+      if (c.returning || c.state === 'trial' || c.state === 'exchange') continue
+      if (c.target || (c.state === 'watch' && c.rival)) {
+        if (!c.elapsed) remember(c)
         continue
       }
+      const trail = trails.get(c.id)
+      if (!trail) continue
       const attempt = pending.get(c.id)
-      if (attempt && (c.state === 'settle' || c.state === 'decline')) {
-        const clip = { ...attempt, subject: c.id, end: live.tick }
-        if (c.state === 'decline') {
-          // The empty shell owns this clip. Keep the crab's last successful
-          // exchange available independently, even after a refusal.
-          saved.set(c.declined, clip)
-        } else {
-          saved.set(c.id, clip)
-          if (!c.returned) {
-            clip.freed = c.previousShell
-            clip.took = c.shell
-            link(c.id, clip)
-          }
+      const end = live.tick, subject = c.id
+      if (c.state === 'hide') {
+        // A tap can interrupt between steps, even before the first inspection.
+        incidents.set('incident-' + subject, {
+          ...(attempt ?? { ...trail, ...trail.lead }), subject, end, kind: 'alarm',
+        })
+      } else if (attempt && (c.state === 'settle' || c.state === 'decline')) {
+        const declined = c.state === 'decline'
+        const kind = declined ? 'decline' : c.returned ? 'return' : 'exchange'
+        const clip = { ...attempt, subject, end, kind }
+        if (clip.contender) incidents.set('incident-' + clip.contender, clip)
+        // Refusals belong to the vacant shell. Keep the previous upgrade
+        // and its vacancy chain available to the crab independently.
+        saved.set(declined ? c.declined : subject, clip)
+        if (!declined && !c.returned) {
+          clip.freed = c.previousShell
+          clip.took = c.shell
+          link(subject, clip)
         }
       }
+      trails.delete(c.id)
       pending.delete(c.id)
     }
   }
@@ -61,8 +102,9 @@ export function exchanges(live) {
   // Only pair two decisions about the same vacancy. A previous owner or
   // an old rejection from a different tide does not belong to this story.
   function sequence(id) {
-    const clip = saved.get(id)
+    const clip = lookup(id)
     if (!clip) return []
+    if (incidents.has(id)) return [id]
     const prior = saved.get(clip.took)
     if (
       prior &&
@@ -91,35 +133,89 @@ export function exchanges(live) {
     return other
   }
 
-  function open(id, relay = false, nextId) {
-    const source = relay ? chain : saved
-    const clip = source.get(id)
+  // Opening just the decision remains useful for frame-accurate checks.
+  // The viewer also includes discovery, a real tail and a shared time axis.
+  function open(id, relay = false, nextId, context) {
+    const find = relay ? (id) => chain.get(id) : lookup
+    const clip = find(id)
     if (!clip) return null
-    const { start, subject } = clip
-    // Keep the decision visible before a cut, using the real moments that
-    // followed it. Never play into the next inspection or past the live tick.
-    const cut = source.get(nextId)?.start.tick ?? clip.end
-    const end = Math.max(clip.end, Math.min(cut, clip.end + Math.round(1.5 / STEP)))
-    const pool = copy(start)
-    let index = clip.index
+    const previousId = context?.previous
+    const pair = !nextId && !previousId && !relay ? simultaneous(clip) : null
+    const partner = context && pair && !clip.contender ? lookup(pair.id) : null
+    const lead = context ? (partner?.lead.start.tick < clip.lead.start.tick ? partner.lead : clip.lead) : clip
+    const before = find(previousId), after = find(nextId)
+    const earliest = before && before.end < clip.start.tick ? before.end : 0
+    const first = Math.max(earliest, lead.start.tick)
+    const decision = Math.max(clip.end, partner?.end ?? 0)
+    const cut = context ? (after?.lead.start.tick ?? live.tick) : (after?.start.tick ?? decision)
+    const tail = context ? (clip.kind === 'alarm' ? 3.65 : 2.35) : 1.5
+    const end = Math.max(decision, Math.min(cut, live.tick, decision + Math.round(tail / STEP)))
+    const pool = copy(lead.start)
+    let cursor = lead.index
+    // Reuse the real inspection checkpoints. Build at most eight more
+    // while travelling long approaches, scoped to the open viewer.
+    const anchors = [lead, clip]
+    if (partner) anchors.push(partner)
+    const stride = Math.max(96, Math.ceil((end - first) / 8))
+    let furthest = first
     function next() {
       if (pool.tick >= end) return
-      while (live.inputs[index]?.tick === pool.tick) act(pool, live.inputs[index++])
+      while (live.inputs[cursor]?.tick === pool.tick) act(pool, live.inputs[cursor++])
       step(pool)
+      if (context && pool.tick > furthest && (pool.tick - first) % stride === 0) {
+        anchors.push({ start: copy(pool), index: cursor })
+        furthest = pool.tick
+      }
     }
     function seek(offset) {
-      const tick = clamp(start.tick + Math.round(offset), start.tick, end)
-      if (tick < pool.tick) {
-        Object.assign(pool, copy(start))
-        index = clip.index
+      const tick = clamp(first + Math.round(offset), first, end)
+      let anchor = lead
+      for (const item of anchors) {
+        if (item.start.tick > anchor.start.tick && item.start.tick <= tick) anchor = item
+      }
+      if (tick < pool.tick || pool.tick < anchor.start.tick) {
+        for (const key of Object.keys(pool)) if (!Object.hasOwn(anchor.start, key)) delete pool[key]
+        Object.assign(pool, copy(anchor.start))
+        cursor = anchor.index
       }
       while (pool.tick < tick) next()
     }
-    const also = nextId ? null : simultaneous(clip)
-    return { pool, next, seek, start: start.tick, end, subject, relay, declined: id !== subject, also }
+    if (first > pool.tick) seek(0)
+    const alternate = context && clip.contender
+      ? { id, subject: clip.contender } : pair
+    const replay = {
+      pool, next, seek, start: first, end, relay, also: alternate, subject: clip.subject,
+      get consumed() { return cursor },
+      kind: clip.kind, declined: clip.kind === 'decline', contest: !!clip.contender,
+      switchView() {
+        if (!this.also) return this.subject
+        // Only the lens changes. The step, interpolation, selected rate and
+        // pause state remain exactly as they were, including at either end.
+        const other = this.also
+        this.also = { id: this.current, subject: this.subject }
+        this.current = other.id
+        this.subject = other.subject
+        this.kind = find(other.id).kind
+        this.declined = this.kind === 'decline'
+        return this.subject
+      },
+      current: id,
+    }
+    if (alternate && id === 'incident-' + clip.contender) replay.switchView()
+    return replay
   }
+
+  function incident(id) {
+    const key = 'incident-' + id, clip = incidents.get(key)
+    if (!clip || live.tick - clip.end > PERIOD / STEP || clip.end <= (saved.get(id)?.end ?? 0)) return null
+    return { id: key, kind: clip.kind === 'alarm' ? 'alarm' : 'contest' }
+  }
+
   function relay(id) {
     return chain.has(id) ? [...chain.keys()] : saved.has(id) ? [id] : []
   }
-  return { advance, open, relay, sequence, has: (id) => saved.has(id) }
+  return {
+    advance, open, relay, sequence, incident, has: (id) => !!lookup(id),
+    kind: (id) => lookup(id)?.contender ? 'contest' : lookup(id)?.kind,
+  }
 }

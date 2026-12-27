@@ -402,6 +402,16 @@ header {
   #activity button svg {
     display: none;
   }
+  #activity:has([data-action='incident']:not([hidden])):has([data-action='relay']:not([hidden])) {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px 5px;
+    border-radius: 22px;
+  }
+  #activity:has([data-action='incident']:not([hidden])):has([data-action='relay']:not([hidden])) span[aria-live] {
+    width: 100%;
+    text-align: center;
+  }
 }
 #activity svg,
 #review svg {
@@ -603,12 +613,17 @@ dd {
   accent-color: #96f1db;
   margin: 20px 0 7px;
 }
+#guidebook [data-action='share'],
 #phase [data-action='wave'] {
   width: 100%;
   margin-top: 14px;
   border-top: 1px solid #fff2;
   padding-top: 14px;
   color: var(--mint);
+}
+#guidebook [data-action='share'] {
+  gap: 7px;
+  font-size: 13px;
 }
 #phase {
   max-height: calc(100dvh - 155px);
@@ -735,6 +750,9 @@ dd {
   }
 }
 @media (max-width: 600px) {
+  .transport:has([data-action='observe']:not([hidden])) [data-action='copy'] {
+    display: none;
+  }
   :root {
     --pad-x: 17px;
     --bottom: max(19px, env(safe-area-inset-bottom));

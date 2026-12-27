@@ -8,6 +8,8 @@ const state = ({ inputs, random, ...world }) => world
 test('concurrent decisions offer the other view only after it ends, independently of a relay', () => {
   const p = createPool()
   const history = exchanges(p)
+  while (p.tick < 8448) history.advance()
+  const overlap = structuredClone(state(p))
   while (p.tick < 8556) history.advance()
   assert.equal(history.open('shell-7').also, null)
   while (p.tick < 8564) history.advance()
@@ -24,6 +26,20 @@ test('concurrent decisions offer the other view only after it ends, independentl
   first.seek(8430 - first.start)
   third.seek(8430 - third.start)
   assert.deepEqual(state(first.pool), state(third.pool))
+  const viewer = history.open('crab-3', false, null, {})
+  const timeline = viewer.pool
+  assert.ok(viewer.start < Math.min(first.start, third.start))
+  for (const tick of [8448, viewer.end, viewer.start, 8448]) {
+    viewer.seek(tick - viewer.start)
+    if (tick === 8448) assert.deepEqual(state(timeline), overlap)
+    assert.equal(viewer.switchView(), 'crab-1')
+    assert.equal(viewer.kind, 'decline')
+    assert.equal(viewer.pool, timeline)
+    assert.equal(viewer.pool.tick, tick)
+    assert.equal(viewer.switchView(), 'crab-3')
+    assert.equal(viewer.kind, 'exchange')
+    assert.equal(viewer.pool.tick, tick)
+  }
   assert.deepEqual(state(p), before)
   while (p.tick < 22600) history.advance()
   assert.equal(history.open('crab-2').also, null)
@@ -59,15 +75,27 @@ test('replaying, rewinding and scrubbing reproduce tide, splash and shell inputs
   assert.equal(p.random(), random())
 })
 
-test('an interrupted inspection produces no clip, and separate crabs keep independent exchanges', () => {
+test('an interrupted inspection has its own replay, separate from successful exchanges', () => {
   const p = createPool()
   const recorder = exchanges(p)
   for (let i = 0; i < 340; i++) recorder.advance()
   const c = p.crabs[0]
   act(p, { type: 'splash', x: c.x, z: c.z })
-  for (let i = 0; i < 280; i++) recorder.advance()
+  recorder.advance()
+  const alarm = structuredClone(state(p))
+  for (let i = 0; i < 279; i++) recorder.advance()
   assert.equal(recorder.open(c.id), null)
+  const caught = recorder.incident(c.id)
+  assert.equal(caught.kind, 'alarm')
+  const interrupted = recorder.open(caught.id, false, null, {})
+  assert.ok(interrupted.start < 324 && interrupted.end > 500)
+  interrupted.seek(Infinity)
+  interrupted.seek(341 - interrupted.start)
+  assert.deepEqual(state(interrupted.pool), alarm)
+  assert.equal(interrupted.pool.crabs[0].state, 'hide')
+  assert.equal(interrupted.consumed, 1)
   for (let i = 0; i < 3500; i++) recorder.advance()
+  assert.equal(recorder.incident(c.id), null)
   for (const crab of p.crabs.slice(0, 2)) {
     const clip = recorder.open(crab.id)
     assert.ok(clip)
@@ -157,4 +185,54 @@ test('a cut keeps real input after a handoff without changing the standalone cli
     assert.deepEqual(state(tail.pool), expected)
   }
   assert.equal(pool.tick, 2400)
+})
+
+test('a contested shell can be revisited from either animal with the same approach and trial', () => {
+  const pool = createPool(), history = exchanges(pool)
+  const shell = act(pool, { type: 'place', x: -1.46, z: -0.72, style: 'roomy' })
+  const frames = new Map()
+  while (pool.tick < 980) {
+    history.advance()
+    if ([100, 165, 185, 527, 688, 740].includes(pool.tick)) frames.set(pool.tick, structuredClone(state(pool)))
+  }
+  const other = history.incident('crab-1')
+  assert.equal(other.kind, 'contest')
+  assert.equal(history.kind('crab-2'), 'contest')
+  const winner = history.open('crab-2', false, null, {})
+  const rival = history.open(other.id, false, null, {})
+  assert.equal(rival.subject, 'crab-1')
+  assert.equal(winner.subject, 'crab-2')
+  assert.equal(winner.start, rival.start)
+  assert.equal(winner.end, rival.end)
+  assert.ok(winner.end > 740)
+  assert.equal(rival.also.subject, winner.subject)
+  for (const tick of [185, 688, 100, 740, 527, 165]) {
+    for (const clip of [winner, rival]) {
+      clip.seek(tick - clip.start)
+      clip.switchView()
+      assert.deepEqual(state(clip.pool), frames.get(tick))
+    }
+  }
+  winner.seek(Infinity)
+  assert.equal(winner.pool.crabs[1].shell, shell.id)
+  assert.equal(shell.owner, 'crab-2')
+  assert.equal(pool.tick, 980)
+})
+
+test('returning to the original shell keeps both transfers and the intervening trial in one clip', () => {
+  const pool = createPool(), history = exchanges(pool)
+  const original = pool.crabs[0].shell
+  const gift = act(pool, { type: 'offer', id: 'crab-1', style: 'heavy' })
+  while (pool.tick < 1250) history.advance()
+  const clip = history.open('crab-1', false, null, {})
+  assert.equal(clip.kind, 'return')
+  const changes = [original]
+  while (clip.pool.tick < clip.end) {
+    clip.next()
+    const c = clip.pool.crabs[0]
+    if (c.shell !== changes.at(-1)) changes.push(c.shell)
+  }
+  assert.deepEqual(changes, [original, gift.id, original])
+  assert.ok(clip.pool.crabs[0].returned)
+  assert.ok(clip.end > history.open('crab-1').end)
 })
