@@ -114,6 +114,8 @@ function check(seed, mode) {
     }
     for (const s of p.shells) {
       position(s)
+      if (!(s.pooling >= 0 && s.pooling <= 1 && s.grit >= 0 && s.grit <= 1) || (s.owner && s.pooling))
+        fail('invalid water or sediment inside shell', s)
       if (!(s.wear >= 0 && s.wear <= 1) || (s.outgoing && (s.owner || s.claimed))) fail('invalid vacancy', s)
       if (!(s.film >= 0 && s.film <= 1 && s.brushed >= 0 && s.brushed <= 1)) fail('shell film', s)
       if (s.owner && (s.claimed || byId(p, s.owner)?.shell !== s.id)) fail('invalid owner', s)

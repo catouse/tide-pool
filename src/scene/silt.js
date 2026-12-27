@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Points, ShaderMaterial } from 'three'
 import { MAX_PLUMES } from '../sim/silt.js'
+import { MAX_SPILLS } from '../sim/shell-fill.js'
 import { MAX_TRACKS } from '../sim/pool.js'
 import { WAKE_SAMPLES } from '../sim/shoal.js'
 import { WAVE_SPEED, waveFront } from '../sim/current.js'
@@ -17,7 +18,7 @@ export function suspendedSand(shared) {
       z = (rng() - 0.5) * 5.8
     return { x, z, y: bed(x, z), phase: rng() * 6.28, size: 0.004 + rng() * 0.009 }
   })
-  const total = flecks.length * 2 + MAX_PLUMES * (31 + 4) + 6 * 16 + 8 * WAKE_SAMPLES + MAX_TRACKS * 12 + 2 * 5
+  const total = flecks.length * 2 + MAX_PLUMES * (31 + 4) + 6 * 16 + 8 * WAKE_SAMPLES + MAX_TRACKS * 12 + 2 * 5 + MAX_SPILLS * 4
   const geo = new BufferGeometry()
   const pos = new BufferAttribute(new Float32Array(total * 3), 3)
   const style = new BufferAttribute(new Float32Array(total * 3), 3)
@@ -49,6 +50,12 @@ export function suspendedSand(shared) {
           float core=pow(weight,14.);
           vec3 light=mix(vec3(.018,.34,.88),vec3(.3,.96,1.),core);
           gl_FragColor=vec4(light,pigment.x*(.36*weight*weight+.64*core));
+          return;
+        }
+        if(pigment.y>2.) {
+          vec3 grain = mix(vec3(.14,.066,.023),vec3(.94,.69,.36),pigment.y-2.);
+          grain += .32*(1.-smoothstep(.0,.26,length(uv-vec2(-.09,.11))));
+          gl_FragColor=vec4(grain*(.54+.46*day),pigment.x*smoothstep(.0,.7,weight));
           return;
         }
         vec3 c=pigment.y>1. ? vec3(.38,.54,.11) : mix(vec3(.84,.73,.51),vec3(.98,1.,.91),pigment.y);
@@ -116,6 +123,19 @@ export function suspendedSand(shared) {
         if (y < bed(x, z)) continue
         pos.setXYZ(n, x, y, z)
         style.setXYZ(n++, 0.017, 0.83 * (1 - smooth(0.21, 0.38, age)), 0.33)
+      }
+    }
+    for (const d of p.spills) {
+      const t = p.time - d.time
+      if (!d.grit || t < 0) continue
+      const fall = Math.min(t, Math.sqrt(Math.max(0, d.y - bed(d.x, d.z)) / 3.2))
+      for (let j = 0; j < 4; j++) {
+        const a = j * 2.4 + d.time * 53
+        const x = d.x + fall * (d.u + 0.22 * Math.cos(a)), z = d.z + fall * (d.v + 0.22 * Math.sin(a))
+        const y = d.y + 0.16 * t * Math.sin(2 * a) - 3.2 * t * t
+        pos.setXYZ(n, x, Math.max(bed(x, z) + 0.009, y), z)
+        style.setXYZ(n++, (0.017 + 0.005 * Math.cos(a)) * d.size,
+          Math.sqrt(d.grit) * (1 - smooth(0.54, 0.85, t)), 2.5 + 0.49 * Math.sin(a))
       }
     }
     for (const puff of p.silt) {

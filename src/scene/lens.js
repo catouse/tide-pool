@@ -2,6 +2,7 @@ import { Euler, PerspectiveCamera, Ray, Raycaster, Vector3 } from 'three'
 import { bearing, clamp, delta, distance, mix, smooth } from '../sim/math.js'
 import { byId, groomingStart } from '../sim/pool.js'
 import { transferProgress } from '../sim/choice.js'
+import { ballast, raiseAt } from '../sim/shell-fill.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
 import { ledges } from '../sim/runoff.js'
 import { crowns, mussels, starPose, stars } from '../sim/reef-life.js'
@@ -137,10 +138,14 @@ export class Lens {
     // Look across the small claw when a long rest leaves time for grooming.
     const start = groomingStart(c)
     const side = c.groom || (Number.isFinite(start) && c.elapsed < start) ? 1 : -1
+    // Predict the side the lip will pass through once the crab raises it.
+    // Pick it on the approach so the view never flips during a pour.
+    const heavy = shell && c.shell && !c.returning && (c.heft || ballast(shell, waterAt(this.pool, shell.x, shell.z)) >= 0.12)
+    const fromLip = heavy ? delta(direction, c.state === 'inspect' ? c.targetYaw : shell.yaw) > 0 : shell?.burial > 0.012
     const offsets = shell
       ? c.species === 'snail'
         ? [2.35, -2.35, 2.16, -2.16]
-        : shell.burial > 0.012
+        : fromLip
           ? [1.55, 1.87, 1.27, -1.69, -1.38, -1.91] // Keep the raking claw on the near side.
           : [-1.69, -1.38, -1.91, 1.55, 1.87, 1.27]
       : c.shell
@@ -171,6 +176,7 @@ export class Lens {
       if (scrap) points.push(scrap)
     }
     if (shell) points.push({ x: shell.x, y: bed(shell.x, shell.z) + 0.22 * shell.size, z: shell.z })
+    if (heavy) offsets.splice(3, 0, fromLip ? 2.13 : -2.13)
     let best = Infinity,
       heading = direction
     for (const offset of offsets) {
@@ -408,7 +414,8 @@ export class Lens {
           }
         }
         if (!this.manual) {
-          this.elevation = 0.79 + 0.22 * smooth(0, 1, lift)
+          const raised = c.heft ? raiseAt(c.elapsed / c.wait) : 0
+          this.elevation = 0.79 + 0.22 * smooth(0, 1, lift) - 0.22 * raised
           if (trial || reversed) {
             const axis = reversed ? bearing(right, left) : bearing(left, right)
             const side = delta(axis, this.heading) < 0 ? -1 : 1

@@ -1,6 +1,6 @@
 import { Color, Group, Mesh, Vector3, Vector4 } from 'three'
 import { clamp, mix, smooth, TAU } from '../sim/math.js'
-import { brushAt, forms, whorl } from '../sim/whorl.js'
+import { brushAt, forms, rimThickness, whorl } from '../sim/whorl.js'
 import { Patch } from './geometry.js'
 import { material } from './materials.js'
 
@@ -20,7 +20,7 @@ const glaze = /* glsl */ `
   uniform vec3 ivory, ink, lip;
   uniform float type, ridges, phase, patina, wetness, sandLine;
   uniform float film, brushed;
-  uniform vec4 rasp;
+  uniform vec4 rasp, contents;
   void main() {
     vec3 n = normalize(N);
     vec3 view = normalize(cameraPosition-P);
@@ -86,6 +86,16 @@ const glaze = /* glsl */ `
       enamel *= exp(-t*6.9) * (.91+.17*fine+.075*sin(112.*t+coil*3.));
       enamel *= 1.+smoothstep(.005,.119,t)*(.27*coil+.19*cos(2.*a-33.*t));
       enamel += vec3(.024,.014,.011)*smoothstep(.06,.19,t);
+      // The sediment boundary and wet meniscus stay horizontal as the
+      // shell tips. Both stop at the inner face of the rolled lip.
+      float h = (P.y-contents.x)*contents.y;
+      float settled = (1.-smoothstep(-.028,.018,h+.32-.29*contents.w+.065*(grit-.5)))
+        * smoothstep(.0,.12,contents.w);
+      enamel = mix(enamel,vec3(.58,.43,.22)*(.52+.71*grit),settled);
+      float line = h+.31-.41*contents.z;
+      float held = smoothstep(.02,.18,contents.z)*smoothstep(.0,.04,P.y-water);
+      enamel = mix(enamel,vec3(.038,.119,.123),.55*held*(1.-smoothstep(-.016,.0,line)));
+      enamel += vec3(.29,.45,.48)*held*(1.-smoothstep(.0,.012,abs(line)));
       algae = 0.;
       wear = 0.;
     }
@@ -141,7 +151,7 @@ function whorls(kind, close, damage) {
   geo.grid(columns, 4, (u, v, i) => {
     const j = i * 3
     const point = (k) => mix(geo.p[j + k], geo.p[start + j + k], v)
-    const bead = 0.014 + 0.004 * Math.cos(u * TAU + kind)
+    const bead = rimThickness(kind, u)
     geo.add(point(0), point(1), point(2) + bead * Math.sin(v * Math.PI), 0xffffff, u, 0)
   })
   const geometry = geo.geometry()
@@ -244,6 +254,7 @@ export function createShells(shared) {
         film: 0,
         brushed: 0,
         rasp: new Vector4(),
+        contents: new Vector4(),
         wetness: 0,
         sandLine: -10,
       }),
@@ -265,6 +276,7 @@ export function createShells(shared) {
       const u = mesh.material.uniforms
       u.patina.value = mesh.userData.patina + s.wear * 0.61
       u.film.value = s.film
+      u.contents.value.set(s.y, 1 / s.size, s.pooling, s.grit)
       u.brushed.value = brushAt(s.brushed)
       const mark = s.rasp
       if (mark) u.rasp.value.set(mark.x, mark.y, mark.z, mark.amount)

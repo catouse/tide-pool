@@ -22,7 +22,7 @@ const button = (id, symbol, label, text = '', style = '') =>
 
 const pad = (n) => String(n).padStart(2, '0')
 const events = {
-  approach: '靠近', contact: '触壳', turn: '转身', try: '试走',
+  approach: '靠近', contact: '触壳', pour: '倾壳', turn: '转身', try: '试走',
   swap: '换好', return: '换回', decline: '放下', startle: '受惊',
 }
 const tideNames = ['低潮', '涨潮', '高潮', '退潮']
@@ -272,6 +272,11 @@ function actionText(pool, c) {
     case 'dig':
       return '用小螯拨开壳口的沙'
     case 'inspect':
+      if (c.heft && c.elapsed > c.wait * 0.18 && c.elapsed < c.wait * 0.83) {
+        if (c.elapsed > c.wait * 0.57) return '放稳后，再掂一次'
+        if (c.pouring) return c.pouring === 'grit' ? '抖出壳里的细沙' : '把壳口朝下，沥出积水'
+        return '撑住前足，抬高壳尾'
+      }
       if (liftEffort(c, s) > 0.46) return '放低重壳，撑住前足再抬一次'
       if (familiar(c, s) && c.elapsed < c.wait * 0.44) return '认出了试过的' + names[s.kind]
       if (Math.cos(s.yaw - c.yaw) > -0.45) return '把壳口转向自己'

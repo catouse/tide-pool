@@ -101,7 +101,8 @@ npm run dev
 | `?seed=27&step=17812&pause&follow=shrimp-1` | 小虾的前螯正抵着碎藻。先看它撕下一口，再刷新页面，点一下身旁的水面后继续，看它是否还会吃到这一口 |
 | `?seed=27&step=22600&pause&follow=crab-2` | 点「回看选壳」看 01 号放弃、02 号试穿同一枚绿纹螺 |
 | `?seed=51&step=24289&pause&follow=crab-2` | 点「回看争壳」，拖到第 2.9 秒，在两只蟹之间切换视角 |
-| `?seed=27&step=51812&pause&follow=crab-3` | 03 号用小螯拨开沙子，再检查壳口 |
+| `?seed=27&step=33370&pause&follow=crab-2` | 慢放看 02 号抬起栗纹螺，让壳里的水滴回浅滩，放低后再掂一次 |
+| `?seed=27&step=52200&pause&follow=crab-3` | 03 号在水下抖落壳里的细沙。中途点它身旁的水面，壳里还会留下一部分沙 |
 | `?seed=27&step=53120&pause&follow=crab-1` | 01 号换下磨损的象牙螺，回看它试走后留下新壳的过程 |
 | `?seed=27&step=54180&pause&follow=star-0` | 西侧海星爬到贻贝群边缘，腕尖抵住合拢的贻贝 |
 

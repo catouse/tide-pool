@@ -3,6 +3,7 @@ import { randomStream, TAU, smooth, mix, clamp, bearing, delta, distance } from 
 import { bed } from '../sim/habitat.js'
 import { byId } from '../sim/pool.js'
 import { liftEffort, transferProgress } from '../sim/choice.js'
+import { raiseAt } from '../sim/shell-fill.js'
 import { Instances, Patch } from './geometry.js'
 import { localWater, material } from './materials.js'
 import { onRim, shellContact } from './shells.js'
@@ -407,7 +408,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     const peek = 1 - smooth(0.64, 1.13, remaining)
     const progress = c.state === 'inspect' ? clamp(c.elapsed / c.wait) : 0
     const target = byId(pool, c.target)
-    const effort = liftEffort(c, target)
+    const tipWeight = c.heft ? raiseAt(progress) * (0.48 + 0.52 * c.heft) : 0
+    const effort = Math.max(liftEffort(c, target), tipWeight)
     const guard = c.guard * (1 - tucked)
     const tired = c.fatigue * c.speed
     const lookBack = c.profile === 0 && c.state === 'settle' && !c.returned && byId(pool, c.previousShell)
@@ -572,7 +574,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     for (let k = 0; k < 2; k++) {
       const s = k === 0 ? -1 : 1,
         { hand, finger } = hands[k]
-      const pick = 0.5 + 0.5 * Math.sin((5.9 + index * 0.86) * time + k * 2.63),
+      const pick = (0.5 + 0.5 * Math.sin((5.9 + index * 0.86) * time + k * 2.63)) * (1 - 0.76 * tipWeight),
         reach = 1 - tucked * 0.57
       const pinch = k === 1 && !grip ? c.claw.weight * (1 - tucked) : 0
       const shield = k === 0 ? guard * (1 - grip) : 0

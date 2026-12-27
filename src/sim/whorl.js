@@ -18,6 +18,8 @@ export const forms = [
   return { rate, height, ribs, axis, r, f, conical: kind === 1 || kind === 3 }
 })
 
+export const rimThickness = (kind, u) => 0.014 + 0.004 * Math.cos(u * TAU + kind)
+
 export function whorl(kind, u, t, damage = 0) {
   const { rate, height, ribs, axis, r, f, conical } = forms[kind]
   const s = Math.exp(-t * rate) * (1 + 0.31 * Math.sin(Math.PI * smooth(0, 0.86, t)))

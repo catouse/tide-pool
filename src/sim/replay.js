@@ -74,7 +74,7 @@ export function exchanges(live, past) {
     const marks = new Map()
     for (const e of live.events) {
       if (e.crab !== clip.subject || e.tick < clip.lead.start.tick) continue
-      if (['approach', 'contact', 'turn', 'try', 'swap', 'return', 'decline', 'startle'].includes(e.type))
+      if (['approach', 'contact', 'pour', 'turn', 'try', 'swap', 'return', 'decline', 'startle'].includes(e.type))
         marks.set(e.tick, e)
     }
     clip.marks = [...marks.values()]

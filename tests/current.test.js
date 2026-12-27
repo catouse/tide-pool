@@ -150,6 +150,8 @@ test('the same breaker loads an upstream mouth, tips the flank and leaves a dry 
     if (turn === Math.PI) assert.ok(fill > 0.8)
     if (turn === Math.PI / 2) assert.ok(roll > 0.29)
     assert.ok(split && brace > 0.7 && s.burial > 0.02)
+    assert.ok(s.pooling > 0.25 && s.grit > 0.1)
+    assert.equal(dry.grit, 0)
     assert.equal(s.pitch, -0.15)
     assert.equal(s.roll, 0)
     assert.equal(p.crabs[0].brace, 0)

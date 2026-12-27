@@ -13,6 +13,7 @@ import { flee, swim } from './shoal.js'
 import { polyp, pulse } from './anemone.js'
 import { graze, grazing } from './grazing.js'
 import { growFilm } from './whorl.js'
+import { ballast, fall, fillShell, pour, raiseAt, tipAt } from './shell-fill.js'
 import { scavenge, scatter, shrimp } from './shrimp.js'
 import { driftFood, dropMeal, feed, feedingReach, gather, smells, sweptFromGrip, washFood, withinReach, wrack } from './food.js'
 
@@ -61,6 +62,8 @@ function addShell(pool, x, z, yaw, size, kind, owner = null) {
     brushed: 0,
     rasp: null,
     burial: 0,
+    pooling: 0,
+    grit: 0,
     born: pool.time,
     x,
     z,
@@ -101,6 +104,7 @@ export function createPool(seed = 27) {
     retained: basins.map((b) => b.lip),
     banks: basins.map((b) => b.lip + 0.18),
     drips: ledges.map(() => ({ size: 0 })),
+    spills: [],
     tracks: [],
     silt: [],
     events: [],
@@ -194,6 +198,10 @@ function log(p, type, c, s) {
 }
 
 function setState(c, state, wait = 0) {
+  if (c.state === 'inspect') {
+    c.heft = 0
+    c.pouring = false
+  }
   if (c.state === 'watch') {
     c.watching = null
     c.rival = null
@@ -474,6 +482,7 @@ function environment(p) {
     washFood(p)
   }
   runoff(p, STEP, ripple)
+  if (p.spills.length) fall(p, ripple)
   settle(p, STEP)
   p.wet = Math.max(p.level + 0.04, p.wet - STEP * 0.014)
   p.hour = (9.4 + (p.time * 12) / PERIOD) % 24
@@ -741,6 +750,7 @@ function looseShells(p) {
     if (water > s.y + 0.06 * s.size) s.rinsed = p.time
     if (p.tick % 30 === 0 && !s.falling) growFilm(s, p.day, Math.max(p.wet, water), 30 * STEP)
     if (!mobile(p, s)) continue
+    fillShell(s, water, STEP)
     if (s.outgoing) {
       recede(p, s)
       if (s.dive === 1) i--
@@ -753,15 +763,19 @@ function looseShells(p) {
     const depth = (water - s.y) / s.size + 0.32 - s.burial
     // The crest scours the lip. Slow backwash lets stirred grains settle
     // around the lower whorl until a claw or the next wave frees it.
-    if (s.burial || (p.breaker && depth > 0 && depth < 0.95)) {
+    if (s.burial || (s.grit && depth > 0 && p.strokes.length) || (p.breaker && depth > 0 && depth < 0.95)) {
       const back = swashAt(p, s.x, s.z, 2)
       const front = swashAt(p, s.x, s.z, 3)
       let scourByHand = 0
-      if (s.burial && p.strokes.some((st) => distance(st, s) < 0.95)) {
+      if ((s.burial || s.grit) && depth > 0 && p.strokes.some((st) => distance(st, s) < 0.95)) {
         currentAt(p, s.x, s.z, drift)
         scourByHand = smooth(0.18, 0.86, Math.hypot(drift.x, drift.z))
       }
       const settling = 0.31 + 0.22 * smooth(0.25, 0.44, p.breaker?.height ?? 0)
+      // Some grains sink past the rim. Clearing the bank does not clean
+      // the inside, though a stroke across the mouth can rinse it out.
+      const trap = 1 - smooth(-0.18, 0.18, s.pitch)
+      s.grit = clamp(s.grit + STEP * (2.8 * settling * back * trap - 0.41 * scourByHand))
       s.burial = clamp(s.burial + STEP * (settling * back - 0.46 * front - 0.35 * scourByHand), 0, 0.18)
       s.y = bed(s.x, s.z) + shellLift(s.size) - s.burial * s.size
     }
@@ -1218,6 +1232,9 @@ function touchShell(p, c, shell, target) {
 
 function inspectShell(p, c, shell, target) {
   setState(c, 'inspect', inspection(c, shell, target))
+  const extra = ballast(target, waterAt(p, target.x, target.z))
+  c.heft = c.returning || extra < 0.12 ? 0 : extra
+  if (c.heft) c.wait += 0.74 + 0.64 * c.heft
   c.targetYaw = target.yaw
   log(p, 'contact', c, target)
 }
@@ -1279,6 +1296,7 @@ function transfer(p, c, current, next) {
     current.lastVisit = { x: current.x, z: current.z, time: p.time, owner: c.id }
     c.previousShell = current.id
     next.owner = c.id
+    next.pooling = 0
     next.offeredTo = null
     next.rejected = null
     next.lastVisit = null
@@ -1288,7 +1306,7 @@ function transfer(p, c, current, next) {
     release(p, c)
     c.returned = returning
     if (returning) current.rejected = [c.id]
-    if (!returning && (c.comparing || next.nicked || load(c, next) > 1.74)) {
+    if (!returning && (c.comparing || next.nicked || next.grit > 0.16 || load(c, next) > 1.74)) {
       // Walk across the line between the shells. The discarded shell stays
       // free to roll or be taken until the crab actually turns back for it.
       log(p, 'try', c, next)
@@ -1478,6 +1496,8 @@ function updateCrab(p, c) {
       const compare = c.profile === 0 && !c.returning && !target.chipped && !target.nicked
         ? Math.sin(Math.PI * smooth(0.38, 0.67, progress)) : 0
       const effort = liftEffort(c, target)
+      const tip = c.heft ? tipAt(progress) : 0
+      const again = c.heft ? Math.sin(Math.PI * smooth(0.62, 0.96, progress)) : 0
       target.yaw =
         angle(c.targetYaw, c.yaw - Math.PI, smooth(0.12, secondLook ? 0.55 : 0.78, progress)) +
         hesitate * 0.14 - compare * 0.19
@@ -1492,6 +1512,16 @@ function updateCrab(p, c) {
       steadyShell(target, c.elapsed)
       target.pitch += 0.14 * Math.sin(smooth(0.19, 0.98, progress) * TAU) + 0.11 * hesitate
       if (progress > 0.28) target.roll = 0.13 * compare - 0.17 * effort
+      if (c.heft) {
+        target.y += (0.29 * raiseAt(progress) + 0.095 * again) * Math.min(target.size, c.size)
+        target.pitch = mix(target.pitch, 0.29, tip) - 0.085 * again
+        target.roll += tip * (0.22 + 0.092 * Math.sin(c.elapsed * 24))
+        const spill = tip && pour(p, target, STEP)
+        if (spill && !c.pouring) {
+          c.pouring = spill
+          log(p, 'pour', c, target)
+        }
+      }
       if (progress >= 1) {
         const reason = c.returning ? null : assess(c, shell, target)
         // A familiar, intact shell is worth trying again under water.

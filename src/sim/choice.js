@@ -22,7 +22,12 @@ const weight = [1, 1.03, 0.96, 1.23, 0.82]
 // Exposed area and lever arm of the spire. A low whorl catches less water
 // than a tall one. A thin shell can still be easy to sweep sideways.
 const profile = [0.95, 1.28, 0.75, 1.54, 1.03]
-export const load = (c, s) => weight[s.kind] * (s.size / c.size) ** 3
+// A crab cannot judge trapped sediment by the silhouette. Once a shell
+// is lifted or worn, the remaining grains contribute to the real load.
+export function load(c, s) {
+  const lifted = s.owner === c.id || (s.claimed === c.id && c.state === 'inspect')
+  return (weight[s.kind] + (lifted ? 0.46 * (s.grit ?? 0) : 0)) * (s.size / c.size) ** 3
+}
 export const leverage = (s) => profile[s.kind] / (weight[s.kind] * s.size)
 
 export const unwieldy = (c, s) => load(c, s) * balance[c.profile].load > 1.3

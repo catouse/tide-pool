@@ -3,6 +3,7 @@ import { Instances, Patch } from './geometry.js'
 import { material } from './materials.js'
 import { bed, surface, waterAt } from '../sim/habitat.js'
 import { ledges } from '../sim/runoff.js'
+import { dropHeight, MAX_SPILLS } from '../sim/shell-fill.js'
 import { MAX_SHELLS, MAX_TRACKS } from '../sim/pool.js'
 import { clamp, smooth } from '../sim/math.js'
 import { beadOnShell } from './shells.js'
@@ -120,7 +121,8 @@ export function contacts(pool, shared, sand) {
   drop.depthWrite = false
   const bead = new Vector3()
   const bubbles = 22
-  const drops = new Instances(new SphereGeometry(1, 9, 6), drop, 6 * 14 + ledges.length * 3 + MAX_SHELLS * (6 + bubbles))
+  const capacity = 6 * 14 + ledges.length * 3 + MAX_SHELLS * (6 + bubbles) + MAX_SPILLS
+  const drops = new Instances(new SphereGeometry(1, 9, 6), drop, capacity)
   drops.layers.set(1)
   const silt = suspendedSand(shared)
   const banks = sandBanks(sand)
@@ -172,6 +174,12 @@ export function contacts(pool, shared, sand) {
     // Each impact throws a few droplets. Derive their flight from the
     // simulation clock so they also freeze and reverse when scrubbing.
     drops.count = 0
+    for (const d of p.spills) {
+      const t = p.time - d.time
+      if (!d.water || t < 0 || (d.landed && p.time >= d.landed)) continue
+      const r = (0.026 + 0.005 * Math.sin(d.time * 41)) * d.size * Math.sqrt(d.water)
+      drops.place(d.x + t * d.u, dropHeight(d, t), d.z + t * d.v, r, r * (1.1 + 4 * t), r, 0, 0xffffff)
+    }
     if (shells) for (const s of p.shells) drainShell(p, s, shells.get(s.id))
     // The two streams round the shoulder, then curl inwards. Time and
     // strength belong to the wave, so rewinding restores the same beads.
