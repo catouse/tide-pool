@@ -51,13 +51,13 @@ const membrane = /* glsl */ `
   void main() {
     vec3 n = normalize(N), v = normalize(cameraPosition-P);
     float edge = pow(1.-abs(dot(n,v)),2.);
-    float ridge = .5+.5*cos(local.y*17.+sin(local.x*3.));
+    float ridge = .5+.5*cos(local.y*19.+sin(local.x*3.)+.47*sin(local.z*4.));
     float fleck = field(local.xz*.57+.19*local.y);
     vec3 base = mix(C,vec3(.91,.394,.128),.1+.17*ridge+.12*fleck);
     float thin = smoothstep(.18,.82,abs(local.y));
     float scatter = (.19+.57*thin+.24*edge)*(.29+.71*max(.0,-dot(n,sun)));
-    vec3 color = shade(base,n,78.,.29,.77+.20*ridge);
-    color += vec3(.34,.162,.046)*scatter*(.47+.53*day);
+    vec3 color = shade(base,n,78.,.29,.63+.36*ridge);
+    color += mix(vec3(.34,.133,.046),vec3(.73,.345,.108),thin)*scatter*(.39+.61*day);
     gl_FragColor=vec4(color,1.);
   }
 `
@@ -93,7 +93,7 @@ function carapace(mat, skin, colors, rng) {
       ],
       14,
     )
-    eyes.oval(0.099 * s, 0.19, 0.217, 0.033, 0.036, 0.032, 0x1e130c, 20, 13)
+    eyes.oval(0.099 * s, 0.19, 0.217, 0.033, 0.036, 0.032, 0x1e130c, 28, 18)
     const eye = eyes.mesh(mat.gloss)
     eye.name = s < 0 ? 'left-eye' : 'right-eye'
     eye.position.set(0.076 * s, 0.042, 0.145)
@@ -112,7 +112,7 @@ function carapace(mat, skin, colors, rng) {
         5,
       )
     }
-    const palp = brush.mesh(mat.soft)
+    const palp = brush.mesh(mat.filament ?? mat.soft)
     palp.position.set(0.035 * s, -0.036, 0.166)
     palp.geometry.translate(-palp.position.x, -palp.position.y, -palp.position.z)
     palp.name = s < 0 ? 'left-palp' : 'right-palp'
@@ -194,7 +194,7 @@ function feeler(side, mat, color, small) {
     }
     p.tube(stations, 6)
   }
-  const mesh = p.mesh(mat.soft)
+  const mesh = p.mesh(mat.filament ?? mat.soft)
   mesh.position.set(side * (small ? 0.037 : 0.113), small ? 0.046 : 0.024, small ? 0.185 : 0.126)
   if (!small) mesh.name = side < 0 ? 'left-antenna' : 'right-antenna'
   return { mesh, flex: small ? null : antenna(mesh, stations, side) }
@@ -246,12 +246,13 @@ function claw(side, skin, colors, rng) {
     const x = sign * (0.081 - 0.019 * t),
       y = -0.015 + rng() * 0.051,
       z = 0.014 + 0.13 * t
-    const len = 0.024 + rng() * 0.04
+    const len = 0.021 + rng() * 0.044
+    const arc = 0.56 + 0.29 * Math.sin(i * 11.93)
     palm.tube(
       [
         [x, y, z, 0.0027, rust],
-        [x + sign * len * 0.4, y + len * 0.32, z + len * 0.3, 0.0019, cream],
-        [x + sign * len * 0.62, y + len * 0.73, z + len, 0.0001, cream],
+        [x + sign * len * arc * 0.63, y + len * 0.32, z + len * 0.3, 0.0016, orange],
+        [x + sign * len * arc, y + len * (0.46 + arc * 0.57), z + len, 0.0001, cream],
       ],
       4,
     )

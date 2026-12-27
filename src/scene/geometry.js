@@ -69,7 +69,7 @@ export class Patch {
     )
   }
 
-  // Each station is [x, y, z, radius, colour, intensity]. Transport the ring basis
+  // Each station is [x, y, z, radius, colour, intensity, optional v]. Transport the ring basis
   // along the centreline so tight bends do not flip the cross section.
   tube(points, sides = 7) {
     const along = new Vector3(),
@@ -87,7 +87,7 @@ export class Patch {
           right.crossVectors(along, up).normalize()
           up.crossVectors(right, along).normalize()
         }
-        const [x, y, z, r, tint, shade] = points[j]
+        const [x, y, z, r, tint, shade, station = v] = points[j]
         const a = r * Math.cos(u * TAU),
           b = r * Math.sin(u * TAU)
         this.add(
@@ -96,7 +96,7 @@ export class Patch {
           z + a * right.z + b * up.z,
           tint,
           u,
-          v,
+          station,
           shade,
         )
       },

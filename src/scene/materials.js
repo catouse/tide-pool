@@ -35,8 +35,12 @@ const vertex = /* glsl */ `
   uniform float time, water;
   uniform sampler2D currentMap;
 
+  #ifdef ANEMONE
+    attribute vec4 armTip, strike;
+    varying vec2 tissue;
+  #endif
   #ifdef SHOAL
-    uniform float beats[8];
+    uniform float beats[8], banks[8];
   #endif
   #ifdef SPINES
     uniform vec4 crowns[${urchins.length}];
@@ -45,21 +49,76 @@ const vertex = /* glsl */ `
   #ifdef FRONDS
     uniform vec4 walkers[3];
   #endif
+  #if defined(ANEMONE) || defined(FRONDS)
+    uniform vec4 swimmers[8];
+  #endif
   void main() {
     vec3 p = position;
+    vec3 n = normal;
     #ifdef SHOAL
+      float beat = beats[gl_InstanceID], bank = banks[gl_InstanceID];
+      float side = sign(p.x), id = float(gl_InstanceID);
+      if (uv.x >= 4.) {
+        float breath = .5+.5*sin(time*(6.2+.44*cos(id)) + id*2.4);
+        p.x += side*.006*breath*uv.y*sin(uv.x*3.14159);
+      } else if (uv.x >= 2.) {
+        float stroke = .5+.5*cos(beat*.68+side*.35);
+        float spread = clamp(.14+.61*stroke+bank*side,0.,1.);
+        p.x += side*.032*spread*uv.y;
+        p.y += .012*sin(beat*.68)*uv.y;
+        p.z += .026*spread*uv.y;
+      }
+      mat2 lean = mat2(cos(bank),-sin(bank),sin(bank),cos(bank));
+      p.xy = lean * p.xy;
+      n.xy = lean * n.xy;
       float tail = 1.-smoothstep(-.23,.073,p.z);
-      p.x += (.008 + .056 * tail * tail) * sin(beats[gl_InstanceID] + p.z*11.8);
+      p.x += (.008 + .056 * tail * tail) * sin(beat + p.z*11.8);
+      n.z -= n.x * tail * tail * .56 * cos(beat + p.z*11.8);
     #endif
     #ifdef ANEMONE
-      float open = length(instanceMatrix[1].xyz) / length(instanceMatrix[0].xyz);
-      float curl = smoothstep(.55,1.14,uv.y) * (1.-open);
-      p.xz *= (1. - uv.y * .76 * (1.-open) - .29 * curl * open);
-      p.y += .15 * curl * (1. - smoothstep(.84,1.14,uv.y));
+      float radius = length(instanceMatrix[0].xyz);
+      float open = length(instanceMatrix[1].xyz) / radius;
+      float bend = 0., drift = 0.;
+      tissue = vec2(0.);
+      if (armTip.w > 0.) {
+        float t = uv.y, phase = armTip.w + instanceMatrix[3].x * 6.;
+        float fold = (1. - open) / .72;
+        vec3 tip = armTip.xyz;
+        float sway = sin(time*(1.38+.29*sin(phase)) + phase + t*2.6);
+        float pulse = cos(time*1.73 - phase + t*1.7);
+        vec2 outward = normalize(tip.xz);
+        vec2 loose = vec2(sway,pulse)*.086 + outward*.051*sway;
+        vec3 shift = vec3(0.);
+        float handle = t*t*(1.65-.65*t);
+        if (strike.w >= 0.) {
+          // The contact side bends first. More distant arms catch up as
+          // the morsel travels from its actual strike point to the mouth.
+          vec3 food = mix(strike.xyz,vec3(0.,.57,0.),smoothstep(.06,1.36,strike.w));
+          float gap = length(strike.xz-tip.xz);
+          float lag = .59*smoothstep(.12,1.88,gap)+.047*(1.+sway);
+          float grasp = smoothstep(lag,lag+.38,strike.w);
+          float release = strike.w>1.36 ? smoothstep(.54,.98,open) : 0.;
+          bend = grasp * (1.-release);
+          float reach = 1.-smoothstep(.21,1.64,gap);
+          vec3 rim = vec3(outward.x*.22,.65+.16*pulse,outward.y*.22);
+          vec3 goal = mix(rim,food+.094*(tip-food),reach);
+          shift = (goal-tip)*bend;
+          // Lift the middle of a folding arm over the disc. Leave the
+          // roots fixed and the far side extended until its own turn.
+          p.y += .23*sin(t*3.14159)*bend + .46*fold*t*(1.-grasp);
+        } else {
+          shift.xz = -tip.xz * fold * .77;
+          shift.y = (.78-tip.y)*fold;
+        }
+        p += shift*handle;
+        drift = handle * open * (1.-.92*bend);
+        p.xz += loose * drift;
+        p.y -= .036*drift*(sway+pulse);
+        tissue = vec2(1., armTip.w);
+      }
     #endif
-    vec3 n = normal;
     C = color;
-    local = p;
+    local = position;
     UV = uv;
     #ifdef USE_INSTANCING
       p = (instanceMatrix * vec4(p, 1.)).xyz;
@@ -88,16 +147,15 @@ const vertex = /* glsl */ `
       }
     #endif
     #ifdef ANEMONE
-      float flex = uv.y*uv.y * open * length(instanceMatrix[0].xyz);
-      P.x += flex * .18 * sin(time * 1.77 + P.z*14.2);
-      P.z += flex * .13 * cos(time * 1.98 - P.x*11.2);
-      P.xz+=flex*.34*current;
+      P.xz += drift * radius * .35 * current;
+      P.y -= drift * radius * .11 * min(length(current), 1.);
     #endif
     #ifdef FRONDS
       float sway = UV.y * UV.y;
       float immersed = smoothstep(-.19,.18,water - P.y + .27 * UV.y);
-      P.x += sway * (.124 * sin(time * 1.46 + P.z * 2.8 + P.x * 1.6) + .032 * sin(time * 3.44 + P.x * 7.)) * immersed;
-      P.z += sway * .075 * cos(P.x * 2.86 + time * 1.45) * immersed;
+      float lag = 1.84*UV.y + .35*UV.x;
+      P.x += sway * (.124 * sin(time*1.46 + P.z*2.8 + P.x*1.6 - lag) + .032 * sin(time*3.44 + P.x*7. - lag*1.9)) * immersed;
+      P.z += sway * .075 * cos(P.x * 2.86 + time * 1.45 - lag) * immersed;
       P.xz += .24 * current * sway * immersed;
       P.y -= .08*min(1.2,length(current))*sway*immersed;
       P.y -= sway * (1. - immersed) * .21;
@@ -112,6 +170,24 @@ const vertex = /* glsl */ `
           P.xz += .27 * press * gap.xz;
           N = normalize(mix(N,vec3(0.,sign(N.y),0.),.66*press));
         }
+      }
+    #endif
+    #if defined(ANEMONE) || defined(FRONDS)
+      // Soft tips part around a passing minnow. Leave the holdfast and
+      // the disc in place, and do not pull a captured leaf out of a grasp.
+      #ifdef ANEMONE
+        float flex = drift;
+      #else
+        float flex = smoothstep(0., .41, UV.y);
+      #endif
+      if (flex > 0.) {
+        vec3 yieldToFish = vec3(0.);
+        for (int i=0; i<8; i++) {
+          vec3 gap = (P - swimmers[i].xyz) * swimmers[i].w;
+          float d2 = dot(gap,gap);
+          yieldToFish += gap * (1.-smoothstep(.003,.053,d2));
+        }
+        P += .64*flex*yieldToFish / max(1., 5.*length(yieldToFish));
       }
     #endif
     gl_Position = projectionMatrix * viewMatrix * vec4(P,1.);
@@ -280,6 +356,9 @@ const basalt = /* glsl */ `
 `
 
 const solid = /* glsl */ `
+  #ifdef ANEMONE
+    varying vec2 tissue;
+  #endif
   uniform float gloss, spec;
   uniform bool shadowPass;
   void main() {
@@ -299,19 +378,57 @@ const solid = /* glsl */ `
       float vein = (1. - smoothstep(.009,.047,ridge)) * .45;
       float blotch = field(local.xz*1.47+local.y*3.);
       float threads = sin(91.*UV.x+2.62*blotch);
+      float fiber = 84.*UV.y-11.*ridge+blotch;
+      float veins = pow(.5+.5*cos(fiber),6.)*(1.-smoothstep(.8,2.7,fwidth(fiber)));
       n = normalize(n + (texture2D(grain,local.xz*1.8).rgb-.5)*.17);
-      base *= .80+blotch*.41+.055*threads;
+      base *= .78+blotch*.41+.055*threads+.14*veins;
       base *= (.78 + .23*sin(ridge*25.+.8*sin(UV.y*12.)) + vein + .19*UV.y);
       float scatter = max(0.,-dot(sun,n));
-      base += C*vec3(.63,.78,.26)*scatter*UV.y;
+      base += C*vec3(.63,.78,.26)*(scatter+.09)*UV.y*(.67+.88*ridge);
     #endif
     #ifdef SHOAL
       // A silver flank flashes as a turning fish rolls towards the sun.
-      float flank = smoothstep(.0,.012,abs(local.x))*(1.-smoothstep(.031,.047,abs(local.y)));
+      float flank = smoothstep(.0,.012,abs(local.x))*(1.-smoothstep(.031,.047,abs(local.y)))
+        * (1.-smoothstep(.086,.098,local.z));
       float flash = pow(max(0.,dot(n,normalize(sun+normalize(cameraPosition-P)))),9.);
-      base += vec3(.39,.62,.72)*flank*(.22+1.2*flash);
+      // Staggered rows follow the lateral line. Fade sub-pixel scales,
+      // keeping the dark eye and the fin rays free of the silver pattern.
+      vec2 cell = vec2(local.z*85.,(local.y-local.z*.027)*116.);
+      float fine = 1.-smoothstep(.27,.64,length(fwidth(cell)));
+      cell.x += .5*mod(floor(cell.y),2.);
+      vec2 tile = fract(cell)-.5;
+      float edge = smoothstep(.24,.47,tile.x+tile.y*tile.y);
+      if (UV.x < 1.5) {
+        float stripe = 1.-smoothstep(.0006,.0028,abs(local.y-.027*local.z-.008));
+        base *= 1. + fine*flank*(.29*edge + .15*tile.y-.09);
+        base += vec3(.15,.21,.2)*flank*(.55*stripe+fine*edge*flash);
+      } else if (UV.x < 3.5) {
+        base *= .82+.28*sin(31.4*UV.x);
+        flank *= .23;
+      }
+      base += vec3(.39,.62,.72)*flank*(.14+.93*flash);
     #endif
     vec3 light = shade(base,n,gloss,spec,ao);
+    #ifdef FILAMENT
+      float rim = pow(1.-abs(dot(n,normalize(cameraPosition-P))),1.55);
+      float thin = smoothstep(.12,.93,UV.y);
+      float band = cos(UV.y*151.)*(1.-smoothstep(.64,2.6,fwidth(UV.y)*151.));
+      vec3 through = sqrt(C)*vec3(.62,.41,.21)*(.25+.75*max(0.,-dot(n,sun)));
+      light = light*(.98+.13*band) + through*(.16+.39*thin+.46*rim)*(.29+.71*day);
+    #endif
+    #ifdef ANEMONE
+      if (tissue.x > .5) {
+        vec3 view = normalize(cameraPosition-P);
+        float thin = pow(max(0.,1.-dot(n,view)),1.74);
+        float through = .24 + .76*max(0.,-dot(n,sun));
+        float crown = smoothstep(.73,.98,UV.y);
+        float stripe = .5+.5*sin(58.*UV.y+tissue.y*2.1);
+        vec3 pearl = mix(sqrt(max(C,vec3(0.))),vec3(.98,.96,.79),.35+.34*crown);
+        light = mix(light,pearl*(.48+.52*day),.14*thin+.08*crown);
+        light += pearl*(.05+.14*thin+.074*crown)*through*(.34+.66*day);
+        light *= .94+.052*stripe+.045*sin(tissue.y);
+      }
+    #endif
     #ifdef EYES
       // Reflected sky and the bright sun move together over each dark dome.
       if (base.r<.045) {
@@ -319,6 +436,14 @@ const solid = /* glsl */ `
         float sky = smoothstep(-.06,.36,r.y+.14*field(r.xz*.41));
         float catchlight = smoothstep(.971,.995,dot(n,normalize(.63*v+vec3(-.46,.57,.24))));
         light = light*.62 + (vec3(.072,.127,.156)*sky + vec3(.77,.87,.92)*catchlight*catchlight)*(.44+.56*day);
+        // Hexagonal corneal facets move with the stalk beneath the reflection.
+        vec3 dome = normalize(local - vec3(sign(local.x)*.023,.148,.072));
+        vec2 grid = vec2(atan(dome.z, dome.x)*5.093,asin(clamp(dome.y,-1.,1.))*6.);
+        float sharp = 1.-smoothstep(.36,.82,length(fwidth(grid)));
+        grid.x += .5*mod(floor(grid.y),2.);
+        vec2 q = abs(fract(grid)-.5);
+        float rim = smoothstep(.37,.51,max(q.x,q.x*.5+.866*q.y));
+        light += vec3(.018,.038,.047)*sharp*(1.-rim)*(.25+.75*sky)*(.4+.6*day);
       }
     #endif
     gl_FragColor = vec4(light,1.);
@@ -358,8 +483,11 @@ export async function materials(shared) {
     matte: material(shared, solid, { gloss: 38, spec: 0.045 }, { MOTTLE: 1 }),
     wet: material(shared, solid, { gloss: 83, spec: 0.28 }, { MOTTLE: 1 }),
     gloss: material(shared, solid, { gloss: 161, spec: 0.64 }, { EYES: 1 }),
+    filament: material(shared, solid, { gloss: 84, spec: 0.22 }, { FILAMENT: 1 }),
     plant: material(shared, solid, { gloss: 62, spec: 0.15 }, { FRONDS: 1 }),
-    fish: material(shared, solid, { gloss: 70, spec: 0.63, beats: new Float32Array(8) }, { SHOAL: 1 }),
+    fish: material(shared, solid, {
+      gloss: 70, spec: 0.48, beats: new Float32Array(8), banks: new Float32Array(8),
+    }, { SHOAL: 1 }),
     anemone: material(shared, solid, { gloss: 63, spec: 0.29 }, { ANEMONE: 1 }),
     spines: material(shared, solid, { gloss: 30, spec: 0.08, crowns: urchins.flat() }, { SPINES: 1 }),
     soft: material(shared, solid, { gloss: 30, spec: 0.08 }),

@@ -14,7 +14,9 @@ const stable = (n) => Math.round(n * 1e7) / 1e7
 // Keep their actual positions in the replay, including turns caused by a tap.
 export const WAKE_SAMPLES = 9
 function wake(p, f, x, z, dt) {
-  const previous = f.course ?? f.yaw
+  const pivot = delta(f.course ?? f.yaw, f.yaw)
+  // Bank into the turn and right the body gradually after the tail flick.
+  f.bank = stable(f.bank + 0.14 * (clamp(pivot * 5, -0.47, 0.47) - f.bank))
   f.course = f.yaw
   if (p.day >= 0.32) {
     f.wake = null
@@ -22,7 +24,7 @@ function wake(p, f, x, z, dt) {
   }
   if (f.wake && p.time - f.wake.start > 1.35) f.wake = null
   if (!f.wake) {
-    const turn = Math.abs(delta(previous, f.yaw))
+    const turn = Math.abs(pivot)
     if (turn <= 0.2 || Math.hypot(f.x - x, f.z - z) <= 0.43 * dt) return
     f.wake = { start: p.time, tick: p.tick, strength: 0.74 + 0.25 * smooth(0.2, 0.54, turn), trail: [] }
   }

@@ -255,23 +255,25 @@ function lettuce(p, x, z, scale, random, colors) {
     const w = (0.07 + 0.103 * random()) * scale
     const curl = random() * 0.68
     const c = pick(colors, random)
-    p.grid(6, 10, (u, v) => {
+    p.grid(6, 10, (u, v, i, k) => {
       const rad = v * L * spread,
         yaw = a + v * curl
       const b = u * 2 - 1,
         folds = Math.sin(v * 16 + u * 2 + a) * 0.21 + Math.sin(v * 32 - a) * 0.11
-      const across = b * w * Math.pow(Math.sin(v * Math.PI * 0.98), 0.53) * (0.77 + v * 0.57 + folds)
+      const torn = i === (j % 2 ? 6 : 0) && k === 5 + j % 5 && curl > 0.38
+      const across = b * w * Math.pow(Math.sin(v * Math.PI * 0.98), 0.53) *
+        (0.77 + v * 0.57 + folds) * (torn ? 0.71 : 1)
       const height =
         L * (v * (1.53 - spread) - v * v * v * (0.16 + spread * 0.45)) +
         w * (Math.sin(b * 4 + v * 7 + a) * 0.33 + 0.57 * folds * Math.abs(b) + 0.45 * b * b) * v
       p.add(
         x + Math.sin(yaw) * rad + Math.cos(yaw) * across,
-        y - 0.047 + height,
+        y - 0.047 + height + (i === 3 ? 0.058 * w * v : 0),
         z + Math.cos(yaw) * rad - Math.sin(yaw) * across,
         c,
         u,
-        v * 0.66,
-        0.11 + 1.1 * v,
+        v * (0.41 + 0.46 * L),
+        (0.11 + 1.1 * v) * (torn ? 1.32 : 1),
       )
     })
   }
@@ -285,21 +287,22 @@ function rockweed(p, x, z, h, random) {
     const bend = (0.42 + random() * 0.83) * h,
       len = (0.47 + random() * 0.67) * h,
       curl = random() * 0.68
-    p.grid(4, 13, (u, v) => {
+    p.grid(4, 13, (u, v, i, k) => {
       const b = u * 2 - 1,
         yaw = a + curl * v
-      const w =
-        0.058 * len * (0.105 + Math.sin(Math.PI * v * 0.985) * 0.99) * (1 + 0.19 * Math.sin(33 * v + u * 2 + a))
+      const torn = i === (j % 2 ? 0 : 4) && k === 6 + j % 6 && curl > 0.48
+      const w = (torn ? 0.033 : 0.058) * len * (0.105 + Math.sin(Math.PI * v * 0.985) * 0.99) *
+        (1 + 0.19 * Math.sin(33 * v + u * 2 + a))
       const reach = bend * v ** 1.55 + 0.05 * Math.sin(v * 7)
       const py = y - 0.038 + len * Math.sin(v * 1.85) * 0.77 + 0.11 * Math.cos(v * 8.1 + a) * v
       p.add(
         x + Math.sin(yaw) * reach + Math.cos(yaw) * b * w,
-        py + b * b * w * 0.3,
+        py + b * b * w * 0.3 + (i === 2 ? 0.09 * w : 0),
         z + Math.cos(yaw) * reach - Math.sin(yaw) * b * w,
         c,
         u,
-        v,
-        0.18 + 0.96 * v,
+        v * Math.min(1, 0.39 + 0.64 * len),
+        (0.18 + 0.96 * v) * (torn ? 1.31 : 1),
       )
     })
   }

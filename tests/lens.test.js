@@ -148,6 +148,19 @@ for (const [width, height] of [
   })
 }
 
+test('selecting a minnow looks past the larger fish in the foreground', () => {
+  const p = advanceSteps(createPool(), 5295)
+  const lens = new Lens(p, canvas(1280, 720), cover)
+  const fish = p.fish[1]
+  lens.select(fish.id)
+  lens.update(0, true)
+  const centre = new Vector3().copy(fish).project(lens.camera)
+  for (const other of p.fish) {
+    const q = new Vector3().copy(other).project(lens.camera)
+    if (q.z < centre.z) assert.ok(Math.abs(q.x - centre.x) > 0.23 || Math.abs(q.y - centre.y) > 0.18)
+  }
+})
+
 test('a fish entering the northern weed bed is visible through a gap when first selected', () => {
   const p = advanceSteps(createPool(), 7989)
   const fish = p.fish[7]
@@ -159,9 +172,11 @@ test('a fish entering the northern weed bed is visible through a gap when first 
     lens.select(fish.id)
     lens.update(0, true)
     const eye = lens.camera.position
-    const ray = new Vector3().copy(fish).sub(eye)
-    const sight = new Raycaster(eye, ray.clone().normalize(), 0, ray.length())
-    assert.equal(sight.intersectObject(leaves).length, 0)
+    for (const d of [-0.12 * fish.size, 0, 0.12 * fish.size]) {
+      const ray = new Vector3(fish.x + d * Math.sin(fish.yaw), fish.y, fish.z + d * Math.cos(fish.yaw)).sub(eye)
+      const sight = new Raycaster(eye, ray.clone().normalize(), 0, ray.length())
+      assert.equal(sight.intersectObject(leaves).length, 0)
+    }
   }
 })
 

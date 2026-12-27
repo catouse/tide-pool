@@ -1,4 +1,4 @@
-import { Color, Euler, Group, Quaternion, Vector3 } from 'three'
+import { Color, Euler, Float32BufferAttribute, Group, InstancedBufferAttribute, Quaternion, Vector3 } from 'three'
 import { randomStream, TAU } from '../sim/math.js'
 import { Instances, Patch, pigment } from './geometry.js'
 import { surface } from '../sim/habitat.js'
@@ -24,7 +24,8 @@ function blade() {
 function minnow() {
   const p = new Patch()
   const rings = [
-    [-0.17, 0.011, 0.009],
+    [-0.175, 0, 0],
+    [-0.163, 0.01, 0.009],
     [-0.133, 0.016, 0.017],
     [-0.087, 0.027, 0.03],
     [-0.025, 0.037, 0.043],
@@ -32,11 +33,13 @@ function minnow() {
     [0.089, 0.034, 0.042],
     [0.124, 0.028, 0.032],
     [0.151, 0.02, 0.021],
-    [0.174, 0.005, 0.006],
+    [0.167, 0.012, 0.011],
+    [0.174, 0.007, 0.005],
+    [0.176, 0, 0],
   ]
   const scale = new Color()
   p.grid(
-    16,
+    24,
     rings.length - 1,
     (u, v, i, j) => {
       const [z, w, h] = rings[j],
@@ -46,39 +49,53 @@ function minnow() {
       p.add(w * Math.cos(a), h * y, z, scale.copy(pigment(tint)), u, v)
     },
     true,
+    true,
   )
+  p.oval(0, -0.0031, 0.171, 0.0097, 0.0035, 0.0058, 0xeccda4, 12, 6)
+  p.oval(0, -0.0005, 0.172, 0.0091, 0.0012, 0.0058, 0x422933, 12, 6)
   for (const s of [-1, 1]) {
-    p.oval(0.027 * s, 0.009, 0.113, 0.009, 0.013, 0.013, 0xe6bc53, 8, 5)
-    p.oval(0.032 * s, 0.009, 0.115, 0.008, 0.009, 0.01, 0x10181b, 8, 5)
-    p.grid(3, 5, (u, v) => {
-      const width = 0.004 + 0.047 * v
+    p.oval(0.0186 * s, 0.0068, 0.152, 0.0018, 0.0022, 0.0028, 0x404045, 6, 4)
+    p.oval(0.027 * s, 0.009, 0.113, 0.009, 0.013, 0.013, 0xe6bc53, 14, 8)
+    p.oval(0.032 * s, 0.009, 0.115, 0.008, 0.009, 0.01, 0x10181b, 14, 8)
+    p.grid(12, 6, (u, v, i) => {
+      const width = 0.007 + 0.043 * v
+      const tine = (0.037 + 0.039 * u ** 1.52) * v
       p.add(
-        0.003 * Math.sin(u * 3),
-        s * (0.004 + width * u),
-        -0.153 - (0.041 + 0.038 * u) * v,
-        v > 0.72 ? 0xe4b25c : 0xac9e66,
-        u,
-        v,
+        0.002 * Math.sin(u * 3),
+        s * width * (u + 0.06 * v * Math.sin(u * Math.PI)),
+        -0.156 - tine,
+        v > 0.72 ? 0xe4b25c : 0xa79767,
+        u, v, i % 2 ? 0.69 : 1.13,
       )
     })
-    p.grid(3, 4, (u, v) =>
-      p.add(s * (0.029 + 0.023 * v), -0.006 - 0.026 * u * v, 0.06 - v * (0.064 + 0.023 * u), 0xaaad7d, u, v),
-    )
+    // Keep fin and operculum in the same draw as the body. The two UV
+    // bands identify the moving parts, v measures distance from the hinge.
+    p.grid(10, 5, (u, v, i) => {
+      const fan = (0.61 + 0.35 * Math.sin(u * 2.9 + 0.41)) * v
+      p.add(s * (0.038 + 0.024 * fan), -0.004 - (0.009 + 0.032 * u) * fan - 0.008 * u,
+        0.048 - fan * (0.081 - 0.022 * u), i % 2 ? 0x908965 : 0xdcc279, u + 2, v)
+    })
+    p.grid(12, 7, (u, v, i, j) => {
+      const y = (u - 0.5) * 0.064 - 0.002
+      const z = 0.096 - 0.043 * v * (0.62 + 0.38 * Math.sin(Math.PI * u))
+      const x = (0.034 + 0.008 * v) * Math.sqrt(1 - (y / 0.046) ** 2)
+      const tint = j === 7 ? 0x703c38 : i < 5 ? 0xf2d49a : i < 9 ? 0x9fc1c4 : 0x557a86
+      p.add(x * s, y, z, tint, u + 4, v)
+    })
   }
-  p.grid(5, 3, (u, v) =>
+  p.grid(12, 4, (u, v, i) =>
     p.add(
       0.003 * Math.sin(u * 3),
-      0.028 + 0.033 * v * Math.sin(Math.PI * u),
+      0.03 + 0.035 * v * Math.sin(Math.PI * u ** 0.74),
       0.018 - u * 0.085 - v * 0.021,
       0x819279,
-      u,
-      v,
+      u, v, i % 2 ? 0.69 : 1.13,
     ),
   )
   return p.geometry()
 }
 
-function polyp(kind) {
+function polyp(kind, count) {
   const rand = randomStream(741 + kind),
     p = new Patch()
   const [column, middle, tip, rim] = [
@@ -86,38 +103,43 @@ function polyp(kind) {
     [0x7d3446, 0xe27a91, 0xffebc2, 0xd45373],
     [0x8a371d, 0xdc4e19, 0xfeb689, 0xc13914],
   ][kind]
-  p.oval(0, 0.13, 0, 0.578, 0.31, 0.578, column, 19, 8)
+  p.grid(54, 10, (u, v) => {
+    const a = u * TAU
+    const furrow = Math.cos(17 * a + v + 0.4 * Math.sin(5 * a))
+    const r = (0.584 + 0.018 * furrow) * Math.sin(Math.PI * v)
+    p.add(r * Math.cos(a), 0.13 + 0.31 * Math.cos(Math.PI * v), r * Math.sin(a),
+      column, u, v, 0.91 + 0.16 * furrow - 0.44 * v * v)
+  }, true, true)
   p.oval(0, 0.42, 0, 0.441, 0.13, 0.441, rim, 23, 7)
   p.oval(0, 0.56, 0, 0.147, 0.031, 0.105, 0x561a19, 16, 5)
-  for (let i = 0; i < 113; i++) {
-    const a = i * 2.4,
-      d = Math.sqrt((i + 1) / 114),
-      x = Math.cos(a),
-      z = Math.sin(a)
-    const r = 0.14 + 0.42 * d
-    const len = 0.44 + rand() * 0.38,
-      lean = d * (0.33 + rand() * 0.25)
-    const w = rand() * 0.026 + 0.034
-    const tint = i % 4 === 0 ? rim : middle
-    const points = []
-    for (let j = 0; j < 7; j++) {
-      const t = j / 6
-      const radius = r + lean * t * t
-      const bend = 0.06 * Math.sin(t * 4 + i) * t
-      const y = 0.34 + len * t * (1 - d * 0.34)
-      const width = j === 6 ? 0.15 : j === 5 ? 0.73 : 1 - t * 0.53
-      points.push([
-        radius * x - z * bend,
-        y,
-        radius * z + x * bend,
-        w * width,
-        j >= 5 ? tip : j < 2 ? column : tint,
-        0.56 + 0.58 * t,
-      ])
-    }
-    p.tube(points, 5)
+  // Keep a constant tip and phase across each tube. A bend must move the
+  // whole cross section together, including the rounded cap.
+  const tips = new Array((p.p.length / 3) * 4).fill(0)
+  const arms = [84, 73, 78][kind]
+  const stations = [0, 0.21, 0.41, 0.6, 0.76, 0.89, 0.95, 0.986, 1]
+  for (let i = 0; i < arms; i++) {
+    const a = i * 2.4 + 0.15 * rand(), d = Math.sqrt((i + 1) / arms)
+    const x = Math.cos(a), z = Math.sin(a), r = 0.115 + 0.38 * d
+    const len = 0.51 + rand() * 0.34, lean = d * (0.31 + rand() * 0.26)
+    const w = (0.044 + rand() * 0.029) * (kind === 1 ? 0.86 : 1)
+    const phase = rand() * TAU + 0.01
+    const tint = i % 6 === 0 ? rim : middle
+    const points = stations.map((t, j) => {
+      const radius = r + lean * t ** 1.4 + 0.052 * Math.sin(4.9 * t + phase) * t
+      const bend = 0.086 * Math.sin(t * 4.8 + i) * t
+      const y = 0.335 + len * t * (1 - d * 0.28) + 0.043 * Math.sin(t * 3.7)
+      const width = [1, 0.88, 0.72, 0.61, 0.56, 0.63, 0.68, 0.49, 0.035][j]
+      return [radius * x - z * bend, y, radius * z + x * bend, w * width,
+        j >= 6 ? tip : j === 0 ? column : tint, 0.55 + 0.57 * t, t]
+    })
+    const end = points.at(-1)
+    p.tube(points, 6)
+    while (tips.length < (p.p.length / 3) * 4) tips.push(end[0], end[1], end[2], phase)
   }
-  return p.geometry()
+  const geometry = p.geometry()
+  geometry.setAttribute('armTip', new Float32BufferAttribute(tips, 4))
+  geometry.setAttribute('strike', new InstancedBufferAttribute(new Float32Array(count * 4), 4))
+  return geometry
 }
 
 const up = new Vector3(0, 1, 0),
@@ -135,7 +157,11 @@ export function createAnimals(pool, mat) {
   const tilt = new Euler(0, 0, 0, 'YXZ')
   const slope = new Quaternion(),
     turn = new Quaternion()
-  const colonies = [0, 1, 2].map((kind) => new Instances(polyp(kind), mat.anemone, pool.anemones.length))
+  const colonies = [0, 1, 2].map((kind) => {
+    const count = pool.anemones.filter((a) => a.kind === kind).length
+    return new Instances(polyp(kind, count), mat.anemone, count)
+  })
+  const origin = new Vector3(), inverse = new Quaternion()
   const normals = pool.anemones.map((a) => new Quaternion().setFromUnitVectors(up, normal.copy(a.axis)))
   root.add(fish, scraps, snails.root, ...colonies)
   function update(p) {
@@ -162,14 +188,24 @@ export function createAnimals(pool, mat) {
       const f = p.fish[i]
       fish.place(f.x, f.y, f.z, f.size, f.size, f.size, f.yaw, 0xffffff)
       mat.fish.uniforms.beats.value[i] = f.beat
+      mat.fish.uniforms.banks.value[i] = f.bank
     }
     fish.flush()
     for (const group of colonies) group.count = 0
     p.anemones.forEach((a, i) => {
       const radius = a.r * (0.77 + 0.23 * a.open)
-      colonies[a.kind].place(a.x, a.y, a.z, radius, radius * (0.28 + 0.72 * a.open), radius, normals[i], 0xffffff)
+      const height = radius * (0.28 + 0.72 * a.open)
+      const group = colonies[a.kind], strike = group.geometry.attributes.strike
+      if (a.from && (a.meal || (a.fedUntil > p.time && a.open < 0.98 && !a.retreat))) {
+        origin.copy(a.from).sub(a).applyQuaternion(inverse.copy(normals[i]).invert())
+        strike.setXYZW(group.count, origin.x / radius, origin.y / height, origin.z / radius, Math.max(0, p.time - a.catchAt))
+      } else strike.setXYZW(group.count, 0, 0, 0, -1)
+      group.place(a.x, a.y, a.z, radius, height, radius, normals[i], 0xffffff)
     })
-    for (const group of colonies) group.flush()
+    for (const group of colonies) {
+      group.geometry.attributes.strike.needsUpdate = true
+      group.flush()
+    }
   }
   return { root, update }
 }

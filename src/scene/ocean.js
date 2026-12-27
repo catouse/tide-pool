@@ -411,6 +411,7 @@ export function createOcean(canvas) {
     sun: { value: sun },
     spineShade: { value: new Float32Array(3 * urchins.length) },
     walkers: { value: [new Vector4(), new Vector4(), new Vector4()] },
+    swimmers: { value: Array.from({ length: 8 }, () => new Vector4()) },
     sunPV: { value: new Matrix4() },
     water: { value: 0 },
     basins: { value: basins.map((b) => new Vector4(b.x, b.z, 1 / b.w, 1 / b.d)) },
@@ -486,6 +487,10 @@ export function createOcean(canvas) {
         c.z + d * Math.cos(c.yaw),
         1 / c.size,
       )
+    }
+    for (let i = 0; i < p.fish.length; i++) {
+      const f = p.fish[i]
+      shared.swimmers.value[i].set(f.x, f.y, f.z, 1 / f.size)
     }
     uniforms.finger.value.set(press?.x ?? 0, press?.z ?? 0, press?.age ?? -1)
     uniforms.flow.value = clamp((p.surge || 0) * 540, -1, 1)

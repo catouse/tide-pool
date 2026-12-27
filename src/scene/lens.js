@@ -69,7 +69,7 @@ export class Lens {
     this.manual = false
     this.exchange = null
     this.factor = 1
-    this.elevation = obj.species ? 0.94 : 0.71
+    this.elevation = obj.species === 'fish' ? 0.65 : obj.species ? 0.94 : 0.71
     this.heading = obj.species === 'kelp' ? this.yaw : this.clearAngle(obj.yaw, obj)
   }
 
@@ -115,10 +115,13 @@ export class Lens {
         : c.species === 'snail'
           ? [-1.09, 1.09, -0.52, 0.52, 0]
           : [-0.41, 0.41, 0]
-    // A fish can swim under a canopy. When the head-on view is blocked,
-    // look across the flank or along its wake before raising the camera.
-    if (c.species === 'fish') offsets.push(-1.43, 1.43, -2.25, 2.25)
     const points = [{ x: c.x, y: c.y + (c.shell ? 0.22 * c.size : 0), z: c.z }]
+    // A gap down the centre alone can still hide the head and tail.
+    if (c.species === 'fish') {
+      offsets.unshift(-1.36, 1.36, -2.25, 2.25)
+      for (const d of [-0.12 * c.size, 0.12 * c.size])
+        points.push({ x: c.x + d * Math.sin(c.yaw), y: c.y, z: c.z + d * Math.cos(c.yaw) })
+    }
     if (shell) points.push({ x: shell.x, y: bed(shell.x, shell.z) + 0.22 * shell.size, z: shell.z })
     let best = Infinity,
       heading = direction
@@ -130,6 +133,15 @@ export class Lens {
       for (const p of points) {
         for (let d = 0.26 * c.size; d < 3.5 * c.size; d += 0.095) {
           slope = Math.max(slope, (this.cover(p.x + x * d, p.z + z * d) + 0.095 - p.y) / d)
+        }
+        if (c.species === 'fish') {
+          for (const f of this.pool.fish) {
+            if (f === c) continue
+            const dx = f.x - p.x, dz = f.z - p.z
+            const along = dx * x + dz * z
+            if (along < 0.035 || Math.abs(dx * z - dz * x) > 0.15 * f.size) continue
+            slope = Math.max(slope, (f.y + 0.13 * f.size - p.y) / along)
+          }
         }
         // Treat neighbouring spires as foreground, but keep the shells
         // involved in this exchange in the composition.
@@ -143,7 +155,8 @@ export class Lens {
           slope = Math.max(slope, (s.y + 0.39 * s.size - p.y) / along)
         }
       }
-      const score = Math.atan(slope) + 0.052 * Math.abs(delta(offset, offsets[0]))
+      const deviation = c.species === 'fish' ? Math.abs(Math.abs(offset) - 1.36) : Math.abs(delta(offset, offsets[0]))
+      const score = Math.atan(slope) + 0.052 * deviation
       if (score < best) {
         best = score
         heading = yaw
@@ -171,7 +184,8 @@ export class Lens {
       this.select(c.owner)
       return this.compose()
     }
-    let span = 1.77 * c.size,
+    const minnow = c.species === 'fish' && !this.scenic
+    let span = (minnow ? 0.84 : 1.77) * c.size,
       context = 0
     if (!worn) {
       const raised = c.species === 'snail' || c.species === 'anemone'
@@ -288,7 +302,7 @@ export class Lens {
     this.target.y -= (0.023 + 0.047 * this.compact) * c.size
     const tangent = Math.tan((this.camera.fov * Math.PI) / 360)
     const ridge = this.scenic && c.species === 'snail' ? 1.69 : 0
-    const height = (2.84 + ridge + 0.24 * turn + 0.79 * context + 1.04 * this.compact) * c.size + lift
+    const height = ((minnow ? 1.37 : 2.84) + ridge + 0.24 * turn + 0.79 * context + 1.04 * this.compact) * c.size + lift
     let framing = Math.max(height, span / (1.7 * tangent * this.camera.aspect) + 0.74 * lift, span * 0.85)
     if (lift) {
       // Fit the raised shell against the top of the frustum, including a
@@ -316,7 +330,8 @@ export class Lens {
       }
     }
     if (this.follow) this.compose()
-    const damping = snap ? 1 : 1 - Math.exp(-dt * (this.manual ? 17 : 6.9))
+    const swimming = this.follow?.startsWith('fish-') && !this.scenic && !this.manual
+    const damping = snap ? 1 : 1 - Math.exp(-dt * (this.manual ? 17 : swimming ? 12 : 6.9))
     const flight = this.flight
     let elevation = this.elevation
     if (flight && !snap) {
@@ -338,7 +353,8 @@ export class Lens {
       // tick. Pull back and reframe together, especially on narrow screens.
       const tracking = this.follow && !this.manual && !snap
       const gap = Math.max(0.001, Math.abs(this.range - this.radius), this.center.distanceTo(this.target) * 2)
-      const follow = tracking ? Math.min(damping, (dt * Math.min(7.2, this.radius * 1.55)) / gap) : damping
+      const speed = swimming ? 7.2 : Math.min(7.2, this.radius * 1.55)
+      const follow = tracking ? Math.min(damping, dt * speed / gap) : damping
       this.center.lerp(this.target, follow)
       const limit = this.manual || snap ? Math.PI : (tracking ? 1.8 : 2.5) * dt
       this.yaw += clamp(delta(this.yaw, this.heading) * follow, -limit, limit)

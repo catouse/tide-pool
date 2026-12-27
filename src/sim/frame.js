@@ -19,7 +19,7 @@ export function createFrame(pool) {
     pose.claw = track(c.claw, [...xyz, 'weight', 'open'])
     return pose
   })
-  view.fish = pool.fish.map((f) => track(f, [...xyz, 'yaw', 'beat']))
+  view.fish = pool.fish.map((f) => track(f, [...xyz, 'yaw', 'beat', 'bank']))
   view.food = pool.food.map((f) => track(f, [...xyz, 'yaw']))
   view.snails = pool.snails.map((s) => track(s, [...xyz, 'yaw', 'active']))
   view.anemones = pool.anemones.map((a) => track(a, ['open']))

@@ -61,6 +61,8 @@ const glaze = /* glsl */ `
     float algae = smoothstep(.61,.78,.52*marbling+.36*etch.b+.22*fine+.08*(grit-.5))
       * smoothstep(.19,.97,t)*patina;
     enamel = mix(enamel,vec3(.115,.168,.069)*(.55+.79*fine),.78*algae);
+    float crust = smoothstep(.56,.79,etch.r*.63+grit*.37)*algae*detail;
+    enamel = mix(enamel,vec3(.63,.575,.434)*(.66+.51*grit),crust);
     float rim = 1.-smoothstep(.003,.034,t);
     float grazing = 1.-max(0.,dot(n,view));
     vec3 pearl = .5+.5*cos(8.6*grazing+18.*t+marbling*3.2+vec3(0.,2.08,4.19));
@@ -68,7 +70,9 @@ const glaze = /* glsl */ `
     enamel = mix(enamel,nacre,rim);
     if(UV.y<0.) {
       enamel = mix(nacre,vec3(.37,.154,.103),smoothstep(.026,.283,t));
-      enamel *= exp(-t*7.6) * (.89+.17*fine+.055*sin(112.*t+sin(a*3.)));
+      float coil = cos(a + 22.*t + .34*sin(a*2.));
+      enamel *= exp(-t*6.9) * (.91+.17*fine+.075*sin(112.*t+coil*3.));
+      enamel *= 1.+smoothstep(.005,.119,t)*(.27*coil+.19*cos(2.*a-33.*t));
       enamel += vec3(.024,.014,.011)*smoothstep(.06,.19,t);
       algae = 0.;
       wear = 0.;
@@ -79,7 +83,7 @@ const glaze = /* glsl */ `
     // the shell even while the animal is holding it upside down.
     vec3 axis = dFdx(P)*dFdy(UV.x)-dFdy(P)*dFdx(UV.x);
     axis *= inversesqrt(max(1.e-16,dot(axis,axis)));
-    n = normalize(n + vec3(etched,.4*grooves)*(.11+.13*wear) + axis*relief);
+    n = normalize(n + vec3(etched,.4*grooves)*(.11+.13*wear+.45*crust) + axis*relief);
     float inner = 1.-smoothstep(.0,.225,-UV.y);
     float gloss = (.28+.23*rim+.095*grazing)*inner*(1.-.62*algae-.32*wear);
     float sand = (1. - smoothstep(-.019,.026, P.y - sandLine + .06*(grit-.5))) * inner;
@@ -111,7 +115,7 @@ function whorls(kind, close, damage) {
     const flute = Math.max(0, Math.sin((t * ribs + 0.11) * TAU + 0.6 * Math.sin(2 * b)))
     const ridge = Math.exp(-Math.pow((Math.sin(b) - 0.68) * 4.6, 2)) * smooth(0.0, 0.56, Math.cos(b))
     const knob = (conical ? 0.035 : 0.014) * flute ** 4 * ridge
-    const lip = 0.019 * Math.exp(-Math.pow(t * 109, 2))
+    const lip = (0.019 + 0.005 * Math.cos(b + kind)) * Math.exp(-Math.pow(t * 109, 2))
     const thick =
       0.284 +
       lip +
@@ -132,7 +136,8 @@ function whorls(kind, close, damage) {
     )
     const light = 0.35 + 0.65 * smooth(-0.48, 0.66, Math.cos(b)) - 0.15 * (1 - s)
     const chip = damage * (1 - smooth(0, 0.054, Math.abs(u - 0.23))) * (1 - smooth(0, 0.085, t))
-    geo.add(x, y, z - chip, ao.setRGB(light, 1, 1), u, t)
+    const scallop = 0.005 * Math.max(0, Math.sin(8 * b + kind)) ** 6 * (1 - smooth(0, 0.029, t))
+    geo.add(x, y, z - chip - scallop, ao.setRGB(light, 1, 1), u, t)
   })
 
   // Turn the lip inwards into a closed, shaded cavity. The deeper whorls
@@ -141,18 +146,23 @@ function whorls(kind, close, damage) {
   const cx = -0.031 * axis.x + 0.073 * r.x,
     cy = -0.031 * axis.y + 0.073 * r.y + 0.004
   geo.grid(columns, close ? 22 : 12, (u, v, i) => {
-    const j = i * 3,
-      r = 0.895 * Math.cos(v * Math.PI * 0.5) ** 1.7 * (1 - 0.13 * smooth(0, 0.38, v))
-    const x = mix(cx, geo.p[j], r)
-    const y = mix(cy, geo.p[j + 1], r)
-    const z = mix(0.277, geo.p[j + 2], r) - 0.14 * Math.sin(v * Math.PI * 0.5)
+    const j = i * 3, b = u * TAU
+    const thickness = (conical ? 0.087 : 0.115) + 0.032 * Math.cos(b + 0.61) + 0.013 * Math.sin(3 * b + kind)
+    const r = (1 - thickness) * Math.cos(v * Math.PI * 0.5) ** 1.7 * (1 - 0.13 * smooth(0, 0.38, v))
+    // Offset the receding bore towards the columella. At v=0 the
+    // lining still joins the cast edge used by the crab's fingers.
+    const curl = smooth(0, 0.88, v)
+    const x = mix(cx, geo.p[j], r) - 0.082 * curl
+    const y = mix(cy, geo.p[j + 1], r) + 0.061 * curl
+    const z = mix(0.277, geo.p[j + 2], r) - 0.182 * Math.sin(v * Math.PI * 0.5)
     geo.add(x, y, z, ao.setRGB(1 - 0.97 * Math.sqrt(v), 1, 1), u, -0.00001 - 0.38 * v)
   })
   const edge = geo.p.length / 3
   geo.grid(columns, 4, (u, v, i) => {
     const j = i * 3
     const point = (k) => mix(geo.p[j + k], geo.p[start + j + k], v)
-    geo.add(point(0), point(1), point(2) + 0.014 * Math.sin(v * Math.PI), 0xffffff, u, 0)
+    const bead = 0.014 + 0.004 * Math.cos(u * TAU + kind)
+    geo.add(point(0), point(1), point(2) + bead * Math.sin(v * Math.PI), 0xffffff, u, 0)
   })
   const geometry = geo.geometry()
   geometry.userData = { columns, rim: edge + 2 * (columns + 1), rows, mouth: new Vector3(cx, cy, 0.291) }

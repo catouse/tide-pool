@@ -61,8 +61,9 @@ npm run dev
 | `?seed=27&step=1610&pause&follow=crab-2` | 02 号检查刚腾出的栗纹螺 |
 | `?seed=27&step=2770&pause&follow=kelp-3` | 从漂来的藻片一路跟到海葵把它吃完 |
 | `?seed=27&step=2793&pause&follow=crab-1` | 小螯把藻片送到口边 |
-| `?seed=27&step=2891&pause&follow=anemone-0` | 海葵卷住漂来的食物 |
+| `?seed=27&step=2857&pause&follow=anemone-0` | 海葵先弯向藻片碰到的一侧，再用其余触手把食物拢向口盘 |
 | `?seed=27&step=2930&pause&follow=crab-3` | 03 号低下眼柄，用小螯擦拭 |
+| `?seed=27&step=2950&pause&follow=fish-1` | 从侧面看小鱼开合鳃盖、划动胸鳍，转弯时鳞片闪光 |
 | `?seed=27&step=3410&pause&follow=snail-1` | 小螺刮开藻膜，细小的齿痕会随藻膜长回而消失 |
 | `?seed=27&step=4287&pause&follow=crab-1` | 01 号把触角送到小螯间梳理 |
 | `?seed=27&step=5295&pause&follow=fish-1` | 鱼影掠过海胆，靠近阴影的一侧棘刺立起 |
