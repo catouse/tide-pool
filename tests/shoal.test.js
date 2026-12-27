@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { act, createPool, step, advanceSteps, STEP, tideHeight } from '../src/sim/pool.js'
+import { act, createPool, step, advanceSteps, PERIOD, STEP, tideHeight } from '../src/sim/pool.js'
 import { swim } from '../src/sim/shoal.js'
 import { bed, surface, waterAt } from '../src/sim/habitat.js'
 import { delta, distance, smooth } from '../src/sim/math.js'
@@ -182,6 +182,33 @@ test('during a rapid ebb the shoal avoids a pocket about to be cut off between t
     assert.ok(p.shells.every((s) => distance(f, s) > 0.44 * s.size + 0.14 * f.size))
   }
   assert.ok(f.x < 0 && f.z < -1)
+})
+
+test('a fish can clear the southern lip before a fast ebb leaves too little depth above it', () => {
+  // Seed 4, mixed actions near step 69740. Even stationary shells can
+  // pin the fish if it seeks the future low point while there is still
+  // enough water to cross the bank.
+  const p = createPool(4), f = p.fish[4]
+  Object.assign(f, { x: -1.1855, z: 2.1095, y: 0.7363, yaw: -19.8522, beat: 11078.67 })
+  p.fish = [f]
+  p.day = 1
+  p.shells = [
+    { x: -1.369, z: 1.214, size: 1.218 },
+    { x: -0.746, z: 2.7026, size: 0.8284 },
+  ]
+  for (const s of p.shells) s.y = bed(s.x, s.z) + 0.32 * s.size
+  const water = (t) => tideHeight(0.62849 + 0.21424 * smooth(0, 2.785, t) + Math.max(0, t - 2.785) / PERIOD)
+  for (let i = 1; i <= 300; i++) {
+    const previous = { x: f.x, z: f.z }
+    p.time = (69740 + i) * STEP
+    p.level = water(i * STEP)
+    swim(p, f, 4, water(i * STEP + 2.3), STEP)
+    assert.ok(f.y + 0.06 * f.size < p.level)
+    assert.ok(f.y - 0.04 * f.size > surface(f.x, f.z))
+    assert.ok(distance(previous, f) < 0.05)
+    assert.ok(p.shells.every((s) => distance(f, s) > 0.44 * s.size + 0.14 * f.size))
+  }
+  assert.ok(f.z < -1.5)
 })
 
 test('squeezing out of a shell pile leaves room under water for the beating tail', () => {

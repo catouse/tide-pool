@@ -97,7 +97,7 @@ function endHeight(x, z, sx, sz, beat) {
   return Math.max(tail, head)
 }
 
-function clearShells(p, f, shallows, sx, sz, beat) {
+function clearShells(p, f, sx, sz, beat) {
   const room = clearance(p, f, f.x, f.z)
   if (room < 0) {
     // Search both sides of a tight gap. A push away from one shell can
@@ -106,7 +106,7 @@ function clearShells(p, f, shallows, sx, sz, beat) {
     const floor = bed(f.x, f.z)
     // While a body still fits over the lip, clear the shell first. Seeking
     // the local low point too early pins fish inside a draining hollow.
-    const depth = (shallows - floor) / f.size
+    const depth = (p.level - floor) / f.size
     const bowl = hollowAt(f.x, f.z)
     const leaving = bowl && sx * (f.x - bowl.x) + sz * (f.z - bowl.z) > 0
     const urgent = 1 - (leaving ? smooth(0.18, 0.285, depth) : smooth(0.24, 0.41, depth))
@@ -157,20 +157,22 @@ function clearShells(p, f, shallows, sx, sz, beat) {
 function exitBearing(p, f, shallows, home) {
   let best = -Infinity,
     heading = home
-  const draining = shallows < p.level && shallows < highestLip
+  const margin = 0.24 * f.size
+  const draining = shallows < p.level && shallows < highestLip + margin
   const here = draining && hollowAt(f.x, f.z)
+  // A wet lip can already be too shallow for the body. Use the forecast
+  // to avoid entering, but the water still over the bank to get out.
+  const level = here && here.lip + margin > shallows ? p.level : shallows
   for (const side of [0, -0.52, 0.52, -1.04, 1.04, -1.55, 1.55]) {
     const a = home + side
     const x = f.x + Math.sin(a) * 0.51,
       z = f.z + Math.cos(a) * 0.51
     if (!clearOfRocks(x, z, 0.295 * f.size)) continue
-    // On a fast ebb the deepest nearby sand can be a dead end. Keep
-    // the exit open for a fish already inside, but avoid swimming in.
     const hollow = draining && hollowAt(x, z)
-    if (hollow && hollow !== here && hollow.lip > shallows) continue
+    if (hollow && hollow !== here && hollow.lip + margin > shallows) continue
     const h = bed(x, z)
     const clear = Math.min(0.11, clearance(p, f, x, z))
-    const score = 0.21 * Math.cos(side) + clear - 1.56 * Math.max(-0.1, h - shallows + 0.24 * f.size)
+    const score = 0.21 * Math.cos(side) + clear - 1.56 * Math.max(-0.1, h - level + margin)
     if (score > best) {
       best = score
       heading = a
@@ -325,7 +327,7 @@ export function swim(p, f, i, shallows, dt) {
   const sx = Math.sin(f.yaw) * f.size,
     sz = Math.cos(f.yaw) * f.size
   const beat = 0.064 * Math.sin(f.beat - 0.22 * 11.8)
-  const above = clearShells(p, f, shallows, sx, sz, beat)
+  const above = clearShells(p, f, sx, sz, beat)
   const floor = f.x === nx && f.z === nz ? bottom : bed(f.x, f.z)
   const ends = endHeight(f.x, f.z, sx, sz, beat)
   const depth = (p.level - floor) * (0.4 + 0.16 * Math.sin(i + t))
