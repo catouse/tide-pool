@@ -256,6 +256,7 @@ function actionText(pool, c) {
     )
   if (pool.shells.some((s) => s.offeredTo === c.id && s.falling)) return '等待空壳落底'
   const s = byId(pool, c.target)
+  if (c.coverUntil > pool.time) return c.coverUntil - pool.time > 0.75 ? '受惊，躲进新壳' : '先伸出触角试探'
   if (c.alarm) return '收起触角，留意水波'
   if (c.returning && c.state !== 'exchange') return '背着太重，回头检查原壳'
   if (c.guard > 0.52 && (c.state === 'watch' || c.state === 'approach')) return '抢上前，伸出大螯护住壳口'
@@ -292,6 +293,9 @@ function actionText(pool, c) {
       return '用螯足试探壳口'
     case 'exchange': {
       const progress = transferProgress(c)
+      if (c.reflex?.back) return '受惊，退回原壳'
+      if (c.reflex) return c.elapsed - c.reflex.at < c.reflex.pause ? '突然停住，撑紧步足' : '加快动作，钻进' + names[s.kind]
+      if (c.brace > 0.36) return progress < 0.4 ? '顶住浪涌，抓紧壳沿' : '压低身体，撑住沙底'
       if (progress < 0.28) return '从旧壳中探出身体'
       if (progress < 0.68) return '转身，腹部对准壳口'
       return '倒退钻进' + names[s.kind]

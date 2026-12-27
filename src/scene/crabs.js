@@ -448,8 +448,9 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
     const sn = Math.sin(c.yaw),
       cs = Math.cos(c.yaw)
     const tucked = c.tuck
-    const listen = c.alarm ? smooth(0, 0.1, time - c.alarm.time) * smooth(0, 0.2, c.alarm.until - time) : 0
-    const remaining = c.state === 'hide' ? c.wait - c.elapsed : Infinity
+    const listen = c.alarm ? smooth(0, 0.1, time - c.alarm.time) * smooth(0, 0.2, c.alarm.until - time) :
+      c.reflex ? c.brace : 0
+    const remaining = c.state === 'hide' ? c.wait - c.elapsed : c.coverUntil > time ? c.coverUntil - time : Infinity
     const peek = 1 - smooth(0.64, 1.13, remaining)
     const progress = c.state === 'inspect' ? clamp(c.elapsed / c.wait) : 0
     const target = byId(pool, c.target)
@@ -595,7 +596,7 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
       foot.set(dx * cs - dz * sn, (f.y - c.y - f.sink) / c.size + 0.007, dx * sn + dz * cs)
       // Keep the feet planted as pressure on the back drives the body
       // down between the knees. Only a retreat draws them under the lip.
-      const fold = c.state === 'settle' ? 0 : Math.max(0, tucked - 0.32 * c.brace)
+      const fold = c.state === 'settle' && !c.coverUntil ? 0 : Math.max(0, tucked - 0.32 * c.brace)
       foot.x = mix(foot.x, 0.131 * s, fold)
       foot.z = mix(foot.z, 0.016, fold)
       foot.y = mix(foot.y, 0.167, fold)
@@ -623,8 +624,8 @@ function makeCrab(c, index, mat, skin, geo, hinge) {
         reach = 1 - tucked * 0.57
       // Let go before the shoulder passes the lip. The far claw takes
       // the last part of the pull as the body swings around the opening.
-      const pivotGrip = k ? smooth(0.18, 0.27, pivot) * (1 - smooth(0.38, 0.49, pivot)) :
-        smooth(0, 0.084, pivot) * (1 - smooth(0.21, 0.335, pivot))
+      const pivotGrip = k ? smooth(0.18, 0.27, pivot) * (1 - smooth(0.38 + 0.045 * c.brace, 0.49, pivot)) :
+        smooth(0, 0.084, pivot) * (1 - smooth(0.21 + 0.055 * c.brace, 0.335, pivot))
       const grip = inspectGrip + pivotGrip
       const pinch = k === 1 && !grip ? c.claw.weight * (1 - tucked) : 0
       const shield = k === 0 ? guard * (1 - grip) : 0

@@ -2,8 +2,45 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { act, createPool, PERIOD, STEP } from '../src/sim/pool.js'
 import { exchanges } from '../src/sim/replay.js'
+import { transferProgress } from '../src/sim/choice.js'
 
 const state = ({ inputs, random, ...world }) => world
+
+test('a near tap follows the part of the body still in reach of shelter, including on rewind', () => {
+  for (const at of [540, 541, 564, 602, 676]) {
+    const pool = createPool(), history = exchanges(pool), c = pool.crabs[0]
+    while (pool.tick < at) history.advance()
+    const old = c.shell, next = c.target
+    const progress = transferProgress(c)
+    act(pool, { type: 'splash', x: c.x + 0.22, z: c.z })
+    const frames = new Map()
+    while (pool.tick < 743) {
+      history.advance()
+      if (pool.tick === at + 6 || pool.tick === 719) frames.set(pool.tick, structuredClone(state(pool)))
+      if (at === 602 && pool.tick <= at + 10) {
+        assert.equal(transferProgress(c), progress)
+        assert.equal(c.shell, old)
+      }
+      if (at === 564 && pool.tick === at + 6) {
+        assert.ok(transferProgress(c) < progress && transferProgress(c) > 0)
+        assert.equal(pool.shells.find((s) => s.id === next).claimed, c.id)
+      }
+    }
+    const retreat = at < 600
+    assert.equal(c.shell, retreat ? old : next)
+    assert.equal(c.swaps, retreat ? 0 : 1)
+    assert.equal(pool.shells.filter((s) => s.owner === c.id).length, 1)
+    assert.equal(pool.shells.find((s) => s.id === next).claimed, null)
+    if (at === 602) assert.ok(pool.events.find((e) => e.type === 'swap').tick < 689 && c.tuck < 0.5)
+    if (at === 676) assert.ok(c.tuck > 0.98 && c.coverUntil > pool.time)
+    const clip = history.open(retreat ? history.incident(c.id).id : c.id, false, null, {})
+    assert.ok(clip.marks.some((e) => e.tick === at && e.type === 'startle'))
+    for (const tick of [719, at + 6, 719]) {
+      clip.seek(tick - clip.start)
+      assert.deepEqual(state(clip.pool), frames.get(tick))
+    }
+  }
+})
 
 test('concurrent decisions offer the other view only after it ends, independently of a relay', () => {
   const p = createPool()

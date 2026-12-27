@@ -522,3 +522,18 @@ test('two rakes free the lip before inspection and a startled digger leaves its 
     }
   }
 })
+
+test('a real crest during the grip presses the crab down without releasing either lip', () => {
+  const p = advanceSteps(createPool(), 365), c = p.crabs[0]
+  const old = c.shell, looking = c.target
+  act(p, { type: 'wave' })
+  advanceSteps(p, 204)
+  assert.equal(c.state, 'exchange')
+  assert.ok(c.brace > 0.7 && c.tuck < 0.01)
+  assert.equal(byId(p, looking).claimed, c.id)
+  assert.equal(byId(p, old).owner, c.id)
+  assert.ok(c.feet.filter((f) => !f.phase).length >= 2)
+  advanceSteps(p, 145)
+  assert.equal(c.swaps, 1)
+  assert.equal(c.shell, looking)
+})

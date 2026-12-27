@@ -198,6 +198,8 @@ function log(p, type, c, s) {
 }
 
 function setState(c, state, wait = 0) {
+  if (c.state === 'exchange') c.reflex = null
+  c.coverUntil = 0
   if (c.state === 'inspect') {
     c.heft = 0
     c.pouring = false
@@ -247,7 +249,7 @@ function sense(p, c, hit) {
   const gap = Math.max(0, distance(c, hit) - 0.36 * c.size)
   if (gap > (p.time - hit.time) * RIPPLE_SPEED) return
   hit.heard |= bit
-  if (gap >= 1.48 || c.state === 'exchange') return
+  if (gap >= 1.48 || c.reflex) return
   if (gap > 0 && !waterPath(p, hit, c)) return
   const force = 1 - smooth(0.05, 1.48, gap)
   if (force < 0.045) return
@@ -259,13 +261,29 @@ function sense(p, c, hit) {
     return
   }
   if (c.state !== 'hide') log(p, 'startle', c, byId(p, c.target))
-  const touched = c.state === 'inspect' || c.state === 'dig'
+  const touched = c.state === 'inspect' || c.state === 'dig' || c.state === 'exchange'
   c.fright = {
     x: hit.x, z: hit.z, shell: touched ? c.target : c.fright?.shell,
     until: p.time + 26 + 18 * c.vigilance,
   }
-  release(p, c)
   c.alarm = null
+  if (c.state === 'exchange') {
+    // Until the abdomen clears the old lip the crab can retrace its
+    // steps. Beyond it, stop briefly, then hurry toward the new opening.
+    const t = transferProgress(c)
+    c.reflex = {
+      at: c.elapsed, force, alarm,
+      back: t < 0.12 + 0.16 * force ? 0.08 + 0.88 * t : 0,
+      pause: (0.08 + 0.12 * force) * (1 - smooth(0.59, 0.82, t)),
+      cover: smooth(0.59, 0.87, t) * (1.1 + 0.95 * force),
+    }
+    return
+  }
+  hide(p, c, alarm)
+}
+
+function hide(p, c, alarm) {
+  release(p, c)
   setState(c, 'hide', 1.38 + 1.28 * alarm + 0.95 * c.vigilance + [0, -0.28, 0.47][c.profile])
 }
 
@@ -1290,7 +1308,12 @@ function transfer(p, c, current, next) {
     Math.max(c.nextY, bed(c.x, c.z) + shellLift(next.size) + (0.046 - 0.037 * seating(c, next)) * c.size),
     smooth(0.72, 1, t),
   )
+  if (c.reflex?.back && t === 0) {
+    hide(p, c, c.reflex.alarm)
+    return
+  }
   if (t >= 1) {
+    const cover = c.reflex?.cover ?? 0
     // A hurried transfer leaves the animal adjusting the fit for longer.
     c.recovery = Math.max(0, EXCHANGE - c.wait)
     current.owner = null
@@ -1312,11 +1335,13 @@ function transfer(p, c, current, next) {
       // free to roll or be taken until the crab actually turns back for it.
       log(p, 'try', c, next)
       setState(c, 'trial', 2.6)
+      if (cover) c.coverUntil = p.time + cover
       chooseTrialSide(p, c)
       return
     }
     log(p, returning ? 'return' : 'swap', c, next)
     setState(c, 'settle', 3.3 + c.recovery)
+    if (cover) c.coverUntil = p.time + cover
   }
 }
 
@@ -1397,12 +1422,14 @@ function updateCrab(p, c) {
     if (c.guard < 0.001) c.guard = 0
   }
   // A zero elapsed time marks an entry in the replay recorder only once.
-  if (!c.alarm || c.elapsed === 0) c.elapsed += STEP
+  if (c.coverUntil && c.coverUntil <= p.time) c.coverUntil = 0
+  const sheltered = c.coverUntil > p.time
+  if ((!c.alarm && !sheltered) || c.elapsed === 0) c.elapsed += STEP
   c.check -= STEP
   const wasX = c.x,
     wasZ = c.z,
     wasYaw = c.yaw
-  switch (c.alarm ? 'listen' : c.state) {
+  switch (c.alarm || sheltered ? 'listen' : c.state) {
     case 'listen':
       c.speed = 0
       break
@@ -1576,13 +1603,17 @@ function updateCrab(p, c) {
   const flow = p.breaker || p.strokes.length ? currentAt(p, c.x, c.z, drift) : null
   if (c.state !== 'trial') c.strain = Math.max(0, c.strain - 5 * STEP)
   const brace = flow && !c.target ? flow.crest * 0.32 : 0
-  const push = brace && !c.meal && c.state !== 'hide' ? smooth(0.14, 0.84, Math.hypot(flow.x, flow.z)) * flow.crest : 0
-  const side = push ? clamp(flow.x * Math.cos(c.yaw) - flow.z * Math.sin(c.yaw), -1, 1) : 0
+  const wash = flow && (!c.target || c.state === 'exchange') && !c.meal && c.state !== 'hide'
+    ? smooth(0.14, 0.84, Math.hypot(flow.x, flow.z)) * flow.crest : 0
+  const flinch = c.reflex ? c.reflex.force * (1 - smooth(0.1, 0.44, c.elapsed - c.reflex.at)) : 0
+  const push = Math.max(wash, flinch)
+  const side = wash ? clamp(flow.x * Math.cos(c.yaw) - flow.z * Math.sin(c.yaw), -1, 1) : 0
   c.brace += (push - c.brace) * (push > c.brace ? 0.23 : 0.089)
   c.lean += (push * side - c.lean) * 0.15
   if (c.brace < 0.0001) c.brace = c.lean = 0
   const settle = c.state === 'settle' ? 0.34 * Math.sin(Math.PI * smooth(0, 1.72, c.elapsed)) : 0
-  const hidden = c.state === 'hide' ? 1 - smooth(c.wait - 0.85, c.wait - 0.09, c.elapsed) : Math.max(brace, settle)
+  const covered = c.coverUntil ? smooth(0, 0.64, c.coverUntil - p.time) : 0
+  const hidden = c.state === 'hide' ? 1 - smooth(c.wait - 0.85, c.wait - 0.09, c.elapsed) : Math.max(brace, settle, covered)
   c.tuck += (hidden - c.tuck) * 0.25
   if (c.tuck < 0.0001) c.tuck = 0
   c.y = bed(c.x, c.z)

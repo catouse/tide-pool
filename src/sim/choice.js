@@ -83,8 +83,8 @@ export function familiar(c, s) {
   return c.previousShell === s.id || s.rejected?.includes(c.id) || c.fright?.shell === s.id
 }
 
-// The decision to commit is final. From then on the crab can hurry,
-// hesitate or brace, but neither a wave nor a bystander can restart it.
+// The undisturbed rhythm is fixed at contact. A tap can change the
+// remaining travel without moving either end of the path.
 export function transferTime(c, s) {
   const heft = smooth(1.57, 1.96, load(c, s))
   const hurry = c.profile === 1 && !s.nicked && !c.comparing ? 0.25 + 0.09 * c.guard : 0
@@ -93,7 +93,14 @@ export function transferTime(c, s) {
 }
 
 export function transferProgress(c) {
-  const t = clamp(c.elapsed / (c.wait || EXCHANGE))
+  let elapsed = c.elapsed
+  const r = c.reflex
+  if (r && elapsed >= r.at) {
+    const age = elapsed - r.at
+    elapsed = r.back ? r.at * (1 - smooth(0, r.back, age)) :
+      r.at + Math.max(0, age - r.pause) * (1 + 0.42 * r.force)
+  }
+  const t = clamp(elapsed / (c.wait || EXCHANGE))
   if (c.profile === 0) return t
   // A quick pivot with a longer last pull, or a short pause to plant
   // the back feet. Both curves are monotone with fixed endpoints.
