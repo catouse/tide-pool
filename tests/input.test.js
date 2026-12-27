@@ -17,10 +17,13 @@ test('holding the water shows a reversible dimple and records only a real sweep'
   let picked = null
   const player = {
     pool: createPool(),
+    redraws: 0,
+    invalidate() { this.redraws++ },
     observer: { enabled: false },
     lens: { canvas, pick: () => picked, point: (x) => new Vector3(x * 0.01, 0, -0.85) },
   }
   const ui = {
+    inform(message) { this.message = message },
     close() {},
     hover() {},
     restore() {},
@@ -62,14 +65,16 @@ test('holding the water shows a reversible dimple and records only a real sweep'
     player.pool.inputs.map((e) => e.type),
     ['stroke'],
   )
-  for (const key of ['paused', 'replay']) {
-    player[key] = true
-    fire('pointerdown', 1200)
-    draw(1600)
-    assert.ok(!player.press)
-    fire('pointercancel', 1610)
-    player[key] = false
-  }
+  player.paused = true
+  fire('pointerdown', 1200)
+  draw(1600)
+  draw(1607)
+  assert.ok(player.press)
+  assert.equal(player.redraws, 1)
+  fire('pointercancel', 1610)
+  assert.ok(!player.press)
+  assert.equal(player.redraws, 2)
+  player.paused = false
   fire('pointerdown', 1800)
   draw(2200)
   fire('pointerdown', 2250, 50, 2)
@@ -93,4 +98,24 @@ test('holding the water shows a reversible dimple and records only a real sweep'
   fire('pointerup', 3350, 25)
   assert.deepEqual(aim, { x: 25, y: 0 })
   assert.equal(player.pool.inputs.length, 1)
+
+  ui.placing = false
+  picked = null
+  fire('pointerdown', 3500)
+  fire('pointerup', 3590)
+  assert.match(ui.message, /已点水/)
+  fire('pointerdown', 3600)
+  draw(3980)
+  fire('pointermove', 4010, 25)
+  fire('pointerup', 4020, 25)
+  assert.match(ui.message, /已拨水/)
+  assert.deepEqual(player.pool.inputs.map((e) => e.type), ['stroke', 'splash', 'stroke'])
+  assert.equal(player.pool.tick, 0)
+
+  player.replay = true
+  fire('pointerdown', 4200)
+  draw(4600)
+  assert.ok(!player.press)
+  fire('pointerup', 4610)
+  assert.equal(player.pool.inputs.length, 3)
 })

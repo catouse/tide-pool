@@ -24,8 +24,13 @@ function inputAt(row, after, end) {
   if (!Array.isArray(row)) return null
   const [tick, type, ...values] = row
   if (!Number.isInteger(tick) || !between(tick, after, end)) return null
+  // Underwater placement appends a depth. Ordinary surface/bed drops
+  // and existing shared moments keep their original three fields.
+  const y = type === 'feed' && values.length === 4 ? values.pop() : undefined
+  if (y !== undefined && (!between(y, -4, 6) || values[2] !== false)) return null
   if (typeof type !== 'string' || !Object.hasOwn(fields, type) || values.length !== fields[type].length) return null
   const input = { tick, type }
+  if (y !== undefined) input.y = y
   for (const [i, key] of fields[type].entries()) {
     const value = values[i]
     if (['x', 'z', 'dx', 'dz'].includes(key) && !between(value, -32, 32)) return null
@@ -85,7 +90,9 @@ export function momentLink(base, player, log) {
   for (let i = 0; i < count; i++) {
     const input = log[i]
     if (!input || !Object.hasOwn(fields, input.type)) return { error: '当前画面无法完整还原' }
-    rows.push([input.tick, input.type, ...fields[input.type].map((k) => input[k])])
+    const row = [input.tick, input.type, ...fields[input.type].map((k) => input[k])]
+    if (input.type === 'feed' && input.y != null) row.push(input.y)
+    rows.push(row)
   }
   const data = JSON.stringify([frame.fraction, lens.snapshot(), rows])
   link.hash = 't1.' + btoa(data).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')

@@ -231,6 +231,10 @@ export class Lens {
     if (!c && this.follow?.startsWith('kelp-')) {
       const meal = this.pool.finished.find((m) => m.id === this.follow)
       if (!meal?.eater) return this.home()
+      if (meal.fragment && byId(this.pool, meal.fragment)) {
+        this.follow = meal.fragment
+        return this.compose()
+      }
       this.follow = meal.eater
       this.lastBite = { remaining: 2.6, tick: this.pool.tick }
       return this.compose()
@@ -615,7 +619,27 @@ export class Lens {
     }
   }
 
-  point(x, y, water = true) {
+  get feedingLayer() {
+    if (this.closeUp <= 0.55) return 'surface'
+    const subject = byId(this.pool, this.follow)
+    return subject?.species === 'fish' || subject?.species === 'anemone' ? 'water' : 'bed'
+  }
+
+  feedSite(x, y) {
+    const layer = this.feedingLayer
+    if (layer === 'water') {
+      // A submerged camera cannot see a flake dropped on the surface
+      // above it. Release it into the water just above the subject instead.
+      const o = byId(this.pool, this.follow)
+      const level = o.y + (o.r ? 1.34 * o.r : 0.1 * o.size)
+      const point = this.point(x, y, true, Math.min(level, this.camera.position.y - 0.085))
+      return { x: point.x, y: point.y, z: point.z, sunk: false }
+    }
+    const point = this.point(x, y, layer === 'surface')
+    return { x: point.x, z: point.z, sunk: layer === 'bed' }
+  }
+
+  point(x, y, water = true, plane = Infinity) {
     const b = this.canvas.getBoundingClientRect(),
       cam = this.camera
     aim
@@ -630,7 +654,7 @@ export class Lens {
     for (let i = 0; i < 16; i++) {
       const d = (lo + hi) / 2
       world.copy(cam.position).addScaledVector(aim, d)
-      const level = water ? waterAt(this.pool, world.x, world.z) : -Infinity
+      const level = water ? Math.min(plane, waterAt(this.pool, world.x, world.z)) : -Infinity
       if (world.y < Math.max(level < cam.position.y ? level : -Infinity, surface(world.x, world.z))) hi = d
       else lo = d
     }

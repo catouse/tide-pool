@@ -12,7 +12,7 @@ import { scour, settle } from './silt.js'
 import { swim } from './shoal.js'
 import { polyp, pulse } from './anemone.js'
 import { graze, grazing } from './grazing.js'
-import { driftFood, dropMeal, feed, feedingReach, gather, smells, washFood, withinReach, wrack } from './food.js'
+import { driftFood, dropMeal, feed, feedingReach, gather, smells, sweptFromGrip, washFood, withinReach, wrack } from './food.js'
 
 export const STEP = 1 / 60
 export const PERIOD = 144
@@ -416,7 +416,7 @@ function place(p, input) {
 export function act(p, input) {
   let result = true
   if (input.type === 'splash') disturb(p, input.x, input.z)
-  else if (input.type === 'feed') result = feed(p, input.x, input.z, input.sunk ? 'bed' : 'float')
+  else if (input.type === 'feed') result = feed(p, input.x, input.z, input.sunk ? 'bed' : 'float', input.y)
   else if (input.type === 'wave') result = breakWave(p, true)
   else if (input.type === 'stroke') {
     result = stroke(p, input)
@@ -1421,6 +1421,11 @@ function updateCrab(p, c) {
     case 'forage':
     case 'feed': {
       const f = p.food.find((item) => item.id === c.meal && item.bites)
+      if (f?.heldBy === c.id && sweptFromGrip(p, f)) {
+        release(p, c)
+        setState(c, 'hide', 1.46 + c.vigilance + 0.17 * c.profile)
+        break
+      }
       const swept = p.breaker && currentAt(p, c.x, c.z, drift).crest > 0.12
       if (f && !swept && (!f.heldBy || f.heldBy === c.id)) {
         if (c.state === 'forage' && (f.grounded || (c.tracking && smells(p, c, f)))) {

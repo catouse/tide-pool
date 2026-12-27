@@ -12,6 +12,42 @@ import { bite } from '../src/sim/food.js'
 const canvas = (width, height) => ({ getBoundingClientRect: () => ({ width, height, top: 0, left: 0 }) })
 const { cover } = createReef({})
 
+test('releasing kelp by a submerged fish lets a shoal tear it and pursue both pieces independently', () => {
+  const p = advanceSteps(createPool(27), 2950)
+  const lens = new Lens(p, canvas(1280, 720), cover)
+  assert.equal(lens.feedingLayer, 'surface')
+  lens.select('fish-1')
+  lens.update(0, true)
+  assert.equal(lens.feedingLayer, 'water')
+  const before = p.meals.fish
+  const f = act(p, { type: 'feed', ...lens.feedSite(390, 278) })
+  const point = new Vector3().copy(f).project(lens.camera)
+  assert.ok(Math.abs((1 + point.x) * 640 - 390) < 1 && Math.abs((1 - point.y) * 360 - 278) < 1)
+  assert.ok(!f.grounded && f.y < p.level - 0.25)
+  advanceSteps(p, 30)
+  const tip = byId(p, f.fragment)
+  assert.equal(f.nibbledBy, 'fish-1')
+  assert.ok(tip?.torn && tip.bites === 1 && f.bites === 1)
+  assert.notEqual(f.scent, tip.scent)
+  assert.ok(Math.hypot(tip.x - f.x, tip.z - f.z) > 0.16)
+  assert.ok(tip.y < f.y)
+  lens.select(tip.id)
+  lens.update(0, true)
+  for (let i = 0; i < 100 && (f.bites || tip.bites); i++) {
+    step(p)
+    lens.update(STEP)
+    if (!tip.bites && f.bites) assert.equal(lens.follow, f.id)
+  }
+  assert.equal(p.meals.fish - before, 3)
+  assert.equal(f.bites + tip.bites, 0)
+  assert.notEqual(f.nibbledBy, tip.nibbledBy)
+  assert.equal(lens.follow, p.finished.at(-1).eater)
+  lens.select('crab-1')
+  lens.update(0, true)
+  assert.equal(lens.feedingLayer, 'bed')
+  assert.ok(lens.feedSite(640, 360).sunk)
+})
+
 test('tap a moving strip, follow its last bite across slot reuse, then yield to the viewer', () => {
   for (const manual of [false, true]) {
     const p = createPool()

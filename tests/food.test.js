@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { act, advanceSteps, createPool, step, STEP } from '../src/sim/pool.js'
-import { bite, driftFood, MAX_FLAKES } from '../src/sim/food.js'
+import { bite, driftFood, MAX_FLAKES, peck } from '../src/sim/food.js'
 import { createFrame } from '../src/sim/frame.js'
 import { surface } from '../src/sim/habitat.js'
 import { exchanges } from '../src/sim/replay.js'
@@ -144,6 +144,40 @@ test('a startled anemone drops its catch, and retracted tentacles cannot reach f
   assert.equal(a.meal, null)
   assert.ok(a.open < 0.05)
   assert.equal(p.meals.anemone, 0)
+  balance(p)
+})
+
+test('a strong stroke across the held morsel frees only the remaining portions', () => {
+  for (const animal of ['crab', 'anemone']) {
+    const p = createPool()
+    const o = animal === 'crab' ? p.crabs[0] : p.anemones[0]
+    const f = o.shell ? serve(p, o) : act(p, { type: 'feed', x: o.x, z: o.z, y: o.y + o.r * 0.86 })
+    advanceSteps(p, o.shell ? 200 : 87)
+    assert.equal(f.heldBy, o.id)
+    assert.equal(f.bites, 2)
+    const stir = (dx) => act(p, { type: 'stroke', x: f.x, z: f.z, dx, dz: 0 })
+    assert.ok(stir(0.1))
+    step(p)
+    assert.equal(f.heldBy, o.id)
+    assert.ok(stir(0.45))
+    step(p)
+    assert.equal(f.heldBy, null)
+    assert.equal(o.meal, null)
+    assert.ok(o.shell ? o.state === 'hide' : o.retreat > 0)
+    assert.equal(f.bites, 2)
+    balance(p)
+  }
+})
+
+test('a crowded peck with no free slot keeps both remaining portions on the same blade', () => {
+  const p = createPool()
+  for (let i = 0; i < MAX_FLAKES; i++) act(p, { type: 'feed', x: 0, z: -1.2 })
+  const f = p.food[0]
+  Object.assign(p.fish[1], { x: f.x, y: f.y, z: f.z, chasing: f.id })
+  p.fish[0].yaw = f.yaw + Math.PI / 2
+  peck(p, f, p.fish[0])
+  assert.equal(f.bites, 2)
+  assert.equal(f.fragment, null)
   balance(p)
 })
 

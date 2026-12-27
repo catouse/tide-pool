@@ -147,7 +147,7 @@ function markup() {
           <dt>跟拍</dt><dd>点生物、空壳或藻片</dd>
           <dt>自然观察</dt><dd>按 A，拖动可接管</dd>
           <dt>挑选空壳</dt><dd>长按投放空壳，可拖入池中</dd>
-          <dt>投喂海藻</dt><dd>按 B 再点水面或沙地</dd>
+          <dt>投喂海藻</dt><dd>按 B 再点投放位置</dd>
           <dt>惊动寄居蟹</dt><dd>轻点它身旁的水面</dd>
           <dt>切换潮位</dt><dd>点潮汐曲线</dd>
           <dt>拨动水流</dt><dd>按住水面片刻再划动</dd>
@@ -185,6 +185,8 @@ function actionText(pool, c) {
   if (c.species === 'kelp') {
     if (c.heldBy?.startsWith('anemone-')) return '海葵卷住了藻片'
     if (c.heldBy) return '寄居蟹夹起了藻片'
+    if (c.torn) return c.grounded ? '撕下的碎藻落到了沙地上' : '小鱼撕下的碎藻随水漂走'
+    if (c.fragment && byId(pool, c.fragment)) return '小鱼争食，把藻片撕成了两块'
     if (c.nibbledBy?.startsWith('fish-'))
       return c.grounded ? '小鱼啄过，剩下的藻片落在池底' : '小鱼啄过，藻片还在漂'
     if (pool.fish.some((fish) => fish.chasing === c.id)) return '小鱼正游向藻片'
@@ -193,6 +195,7 @@ function actionText(pool, c) {
   }
   if (c.species === 'fish') {
     if (c.fear > 0.13) return '小鱼受惊，游离鱼群'
+    if (c.toreAt && pool.time - c.toreAt < 1.46) return '小鱼撕下了一块碎藻'
     if (c.chasing) return '小鱼追逐水中的藻片'
     if (pool.day < 0.36) return '小鱼在深水沟里聚拢'
     return pool.trend > 0 ? '小鱼随潮水游动' : '小鱼在水中结群'
@@ -354,12 +357,11 @@ export function createPanel(player) {
     sync()
   }
   function feedAt(at) {
-    const sunk = lens.closeUp > 0.55
-    const { x, z } = lens.point(at.x, at.y, !sunk)
-    if (act(pool, { type: 'feed', x, z, sunk })) {
+    const strip = act(pool, { type: 'feed', ...lens.feedSite(at.x, at.y) })
+    if (strip) {
       feeding = false
       player.invalidate()
-      if (player.paused) inform(sunk ? '已放下藻片，继续播放可观察觅食' : '继续播放后，藻片会随水漂动')
+      if (player.paused) inform(strip.grounded ? '藻片已放在沙上，继续播放看谁来吃' : '藻片已入水，继续播放看谁来吃')
     } else if (pool.food.every((f) => f.bites)) {
       feeding = false
       inform('池里的藻片够多了，等一会儿再投喂')
@@ -787,7 +789,8 @@ export function createPanel(player) {
     $('#select').hidden = !c?.shell
     if (c?.shell) write($('.subject b'), '寄居蟹 ' + pad(pool.crabs.indexOf(c) + 1))
     const subject = (replay?.ids.length > 1 || replay?.also) && c ? pad(pool.crabs.indexOf(c) + 1) + ' 号 · ' : ''
-    const instruction = lens.closeUp > 0.55 ? '点沙地放下藻片' : '点水面或沙地投下藻片'
+    const instruction = lens.feedingLayer === 'water' ? '点水中放开藻片' :
+      lens.feedingLayer === 'bed' ? '点沙地放下藻片' : '点水面或沙地投下藻片'
     const eater =
       lens.lastBite && c && (c.shell ? pad(pool.crabs.indexOf(c) + 1) + ' 号' : c.species === 'fish' ? '小鱼' : '海葵')
     const activity = eater ? eater + '吃掉了最后一口藻片' : c ? subject + actionText(pool, c) : ''

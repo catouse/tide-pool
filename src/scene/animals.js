@@ -180,11 +180,12 @@ export function createAnimals(pool, mat) {
     scraps.count = 0
     for (const f of p.food) {
       if (!f.bites) continue
-      const flutter = f.heldBy ? 0.65 : f.grounded ? 0 : 0.39 * Math.sin(4.2 * p.time + f.x)
+      const flutter = f.heldBy ? 0.65 : f.grounded ? 0 :
+        f.torn ? 0.72 * Math.sin(9.4 * (p.time - f.torn.time)) : 0.39 * Math.sin(4.2 * p.time + f.x)
       const size = 0.25 + 0.25 * f.bites
       turn.setFromEuler(tilt.set(flutter, f.yaw, flutter * 0.64))
       if (f.grounded && !f.heldBy) turn.premultiply(tiltAt(f.x, f.z, 0.096 * size, slope))
-      scraps.place(f.x, f.y, f.z, size, size, size, turn, f.push > 0.63 ? 0xffd490 : 0xffffff)
+      scraps.place(f.x, f.y, f.z, f.torn ? size * 0.69 : size, size, size, turn, f.push > 0.63 ? 0xffd490 : 0xffffff)
     }
     for (const f of p.castUp) {
       const lift = f.lift

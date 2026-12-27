@@ -1,5 +1,5 @@
 import { currentAt } from './current.js'
-import { ANEMONE_BITE_INTERVAL, bite } from './food.js'
+import { ANEMONE_BITE_INTERVAL, bite, sweptFromGrip } from './food.js'
 import { surface, waterAt } from './habitat.js'
 import { mix, smooth } from './math.js'
 
@@ -65,6 +65,7 @@ export function pulse(p, a, dt) {
     return
   }
   const f = p.food.find((item) => item.id === a.meal)
+  if (sweptFromGrip(p, f)) a.retreat = 1.72
   if (a.retreat || water <= a.y) {
     f.heldBy = null
     a.meal = null

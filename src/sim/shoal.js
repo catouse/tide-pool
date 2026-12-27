@@ -1,7 +1,7 @@
 import { angle, clamp, delta, distance, smooth } from './math.js'
 import { bed, clearOfRocks, hollowAt } from './habitat.js'
 import { currentAt } from './current.js'
-import { bite } from './food.js'
+import { peck } from './food.js'
 const drift = {}
 
 // The fish steer from one another's headings. Tiny differences in native
@@ -298,7 +298,7 @@ export function swim(p, f, i, shallows, dt) {
   if (food) {
     const gap = Math.hypot(f.x + 0.17 * sx - food.x, f.y - food.y, f.z + 0.17 * sz - food.z)
     if (gap < 0.064 + 0.017 * food.bites) {
-      bite(p, food, 'fish', f.id)
+      peck(p, food, f)
       f.fedUntil = p.time + 6.4 * f.size
       f.chasing = null
       f.beat += 0.65

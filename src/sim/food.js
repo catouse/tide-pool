@@ -1,4 +1,4 @@
-import { currentAt } from './current.js'
+import { currentAt, surfaceCurrent } from './current.js'
 import { bed, surface, waterAt } from './habitat.js'
 import { angle, distance, mix, randomStream, smooth, TAU } from './math.js'
 
@@ -27,7 +27,7 @@ export function wrack() {
 
 // A slot can be reused, but an animal following a washed-out scrap can never
 // acquire its replacement by accident. Food never consumes the walkers' RNG.
-export function feed(p, x, z, mode = 'float') {
+export function feed(p, x, z, mode = 'float', release) {
   const incoming = mode === 'wash'
   if (!Number.isFinite(x + z) || Math.abs(x) > 4.9 || z < -4.3 || z > 3.65) return false
   const f = p.food.find((item) => !item.bites)
@@ -46,10 +46,12 @@ export function feed(p, x, z, mode = 'float') {
     scent: incoming ? null : { x: 0, z: 0 },
     x,
     z,
-    y: mode === 'bed' ? y + 0.013 : Math.max(y + 0.013, water - 0.042),
+    y: mode === 'bed' ? y + 0.013 : Math.max(y + 0.013, Math.min(release ?? Infinity, water - 0.042)),
     yaw: TAU * random(),
     born: p.time,
     heldBy: null,
+    fragment: null,
+    torn: null,
     bites,
     grounded: mode === 'bed' || y + 0.06 >= water,
     buoyancy: incoming ? 2 + random() * 4 : mode === 'bed' ? 0 : 0.65,
@@ -81,8 +83,43 @@ export function bite(p, f, eater, id) {
     // Several simulation steps can pass between renders. Preserve the last
     // mouthful even if a new strip has already filled the same slot.
     if (p.finished.length === MAX_FLAKES) p.finished.shift()
-    p.finished.push({ id: f.id, eater: id })
+    const meal = { id: f.id, eater: id }
+    if (f.fragment || f.torn) meal.fragment = f.fragment ?? f.torn.from
+    p.finished.push(meal)
   }
+}
+
+// An intact blade can tear across the midrib during a crowded peck.
+// Split the two remaining mouthfuls, without minting a new food supply.
+// Washed-in strips are already torn and keep their original drift.
+export function peck(p, blade, fish) {
+  bite(p, blade, 'fish', fish.id)
+  if (blade.bites !== 2 || blade.push || Math.abs(Math.sin(fish.yaw - blade.yaw)) < 0.56) return
+  const crowd = p.fish.some((other) => other !== fish && other.chasing === blade.id &&
+    Math.hypot(other.x - blade.x, other.y - blade.y, other.z - blade.z) < 0.64)
+  if (!crowd) return
+  const tip = p.food.find((f) => !f.bites)
+  if (!tip) return
+  blade.bites--
+  const yaw = fish.yaw + 0.56 * Math.sign(Math.sin(blade.yaw - fish.yaw))
+  Object.assign(tip, {
+    ...blade,
+    id: blade.id + '-tip',
+    size: 0.57,
+    yaw,
+    buoyancy: 0,
+    scent: { x: 0, z: 0 },
+    torn: { from: blade.id, time: p.time, x: Math.sin(yaw), z: Math.cos(yaw) },
+  })
+  blade.fragment = tip.id
+  fish.toreAt = p.time
+}
+
+// The disturbance must reach the actual meal. A passing current or a
+// gentle nudge alone cannot take food out of a closed pincer or crown.
+export function sweptFromGrip(p, f) {
+  return f.heldBy && p.strokes.some((s) =>
+    p.time - s.time < 0.16 && Math.hypot(s.u, s.v) > 0.67 && distance(s, f) < 0.47)
 }
 
 export function dropMeal(p, c) {
@@ -172,7 +209,12 @@ export function driftFood(p, dt) {
       f.bites = 0
       continue
     }
-    currentAt(p, f.x, f.z, flow)
+    if (f.torn) {
+      surfaceCurrent(p, f.x, f.z, flow)
+      const kick = 0.82 * (1 - smooth(0, 0.57, p.time - f.torn.time))
+      flow.x += f.torn.x * kick
+      flow.z += f.torn.z * kick
+    } else currentAt(p, f.x, f.z, flow)
     const push = f.push * (1 - smooth(0, 5.7, age))
     const strength = Math.hypot(flow.x, flow.z)
     if (!f.scent && strength > 0.24 && p.strokes.some((s) => distance(s, f) < 0.82)) f.scent = { x: 0, z: 0 }
@@ -197,7 +239,7 @@ export function driftFood(p, dt) {
     const ground = (floor ?? surface(f.x, f.z)) + 0.013
     const lift = smooth(0.24, 1.08, strength)
     const float = age < f.buoyancy ? 1 : lift
-    const vy = -0.215 + float * 0.55 + 0.04 * Math.sin(4 * age)
+    const vy = (f.torn ? -0.38 : -0.215) + float * 0.55 + 0.04 * Math.sin(4 * age)
     const top = level - 0.039 + 0.012 * Math.sin(3.66 * p.time + 2 * f.x)
     f.y = Math.max(ground, Math.min(top, f.y + dt * vy))
     f.grounded = f.y <= ground + 0.001
