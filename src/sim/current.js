@@ -1,4 +1,4 @@
-import { bed, pocket, surface, waterAt } from './habitat.js'
+import { basins, bed, hollowAt, pocket, surface, waterAt } from './habitat.js'
 import { clamp, smooth } from './math.js'
 import { WIDTH, HEIGHT, GRAIN, swashAt, traceShore, updateSwash, drainShore } from './swash.js'
 
@@ -22,7 +22,8 @@ for (let j = 0; j < HEIGHT; j++)
     const k = (smooth(0.3, 0.95, Math.hypot(nx, nz)) * (dx * nx + dz * nz)) / (0.01 + nx * nx + nz * nz)
     dx -= nx * k
     dz -= nz * k
-    cells.push({ x, z, h, dx, dz, sand: h <= bed(x, z) + 0.002 })
+    const basin = basins.indexOf(hollowAt(x, z))
+    cells.push({ x, z, h, dx, dz, basin, sand: h <= bed(x, z) + 0.002 })
   }
 traceShore(cells, travel, normalZ)
 
@@ -67,8 +68,7 @@ export function waveFront(p, x) {
   return ((p.time - p.breaker.start) * travel - 6.5 - x * 0.42 - 0.055 * x * x) / normalZ
 }
 
-function sample(p, cell, x, z, out, bottom) {
-  const level = waterAt(p, x, z)
+function sample(p, cell, x, z, out, bottom, level = waterAt(p, x, z)) {
   const ground = cell.h + (p.sand[cell.index] - 128) * GRAIN
   const wet = smooth(-0.03, 0.1, level - ground)
   // A crest enters through the north inlet, fans out over the sand and
@@ -158,13 +158,14 @@ function shellWakes(p) {
 
 // Resolve the thin surface sheet separately from the bulk current that
 // pushes the shell. Split the head, then curl both streams back into its lee.
-function deflect(p, x, z, v, cell) {
+function deflect(p, x, z, v, cell, depth) {
+  let wet
   // Only the thin surface outflow carries drifting tips. A strip that
   // has settled in deep water and the school below it feel the bulk flow.
   if (p.breaker) {
     const out = p.breaker.runoff[cell.index]
     if (out && !pocket(p, x, z)) {
-      const wet = smooth(0, 0.045, waterAt(p, x, z) - surface(x, z, p))
+      wet = smooth(0, 0.045, depth ?? (waterAt(p, x, z) - surface(x, z, p)))
       const force = 0.41 * Math.min(1, out) * wet
       v.x = clamp(v.x - cell.dx * force, -1.65, 1.65)
       v.z = clamp(v.z - cell.dz * force, -1.65, 1.65)
@@ -175,7 +176,7 @@ function deflect(p, x, z, v, cell) {
     if (dx * dx + dz * dz > 11) continue
     const along = dx * e.u + dz * e.v, side = dx * e.v - dz * e.u
     const flank = Math.abs(side)
-    const wet = smooth(0, 0.045, waterAt(p, x, z) - surface(x, z, p))
+    wet ??= smooth(0, 0.045, depth ?? (waterAt(p, x, z) - surface(x, z, p)))
     const push = e.force * wet * (1 - smooth(0.92, 1.97, flank))
     const bow = 1 - smooth(0, 1.32, Math.abs(along + 0.66))
     const lee = 1 - smooth(0, 1.51, Math.abs(along - 1.54))
@@ -199,8 +200,19 @@ export function writeCurrent(p, bytes) {
   const v = {}
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i]
-    sample(p, c, c.x, c.z, v)
-    if (p.eddies.length || p.breaker) deflect(p, c.x, c.z, v, c)
+    // Each texel has a fixed basin and rock survey. Revisit the exact
+    // rock/sand boundary only where the sand has actually moved.
+    const inlet = p.breaker ? p.level + swashAt(p, c.x, c.z) : p.level
+    const level = c.basin < 0 ? inlet : Math.max(inlet, p.retained[c.basin])
+    const depth = level - c.h
+    const undisturbed = p.sand[i] === 128
+    if (undisturbed && depth <= -0.03) {
+      v.x = v.z = v.crest = 0
+    } else {
+      sample(p, c, c.x, c.z, v, false, level)
+      if (p.eddies.length || p.breaker?.runoff[i])
+        deflect(p, c.x, c.z, v, c, undisturbed ? depth : undefined)
+    }
     bytes[i * 4] = Math.round(128 + 76 * v.x)
     bytes[i * 4 + 1] = Math.round(128 + 76 * v.z)
     bytes[i * 4 + 2] = Math.round(255 * v.crest)

@@ -100,7 +100,7 @@ export function drainShore(p, cells, waterAt) {
       if (p.beach[i]) p.beach[i]--
       continue
     }
-    if (wave && i >= WIDTH && i % WIDTH && (i + 1) % WIDTH) {
+    if (wave && (back || p.swash[i * 4 + 3]) && i >= WIDTH && i % WIDTH && (i + 1) % WIDTH) {
       const flank = i - WIDTH + (c.dx > 0 ? -1 : 1)
       const j = cells[flank].gully < cells[i - WIDTH].gully ? flank : i - WIDTH
       // Water spilling over a bank carries its crest inland. Backwash cuts
@@ -125,6 +125,7 @@ export function drainShore(p, cells, waterAt) {
     // Drain towards the inlet. Carry the pulse out into the deeper
     // channel, losing speed at every row and stopping at exposed rock.
     for (let i = cells.length - 1; i >= WIDTH; i--) {
+      if (!wave.runoff[i] && !p.swash[4 * i + 2]) continue
       const c = cells[i]
       const head = p.swash[4 * i] / 510
       if (c.h + (p.sand[i] - 128) * GRAIN >= p.level + head) {
@@ -170,39 +171,47 @@ export function drainShore(p, cells, waterAt) {
 // These very same samples are uploaded for the water and sand shaders.
 export function updateSwash(p, cells) {
   const wave = p.breaker
-  if (!wave && !p.swash) return
   const fade = p.tick % 4 === 0
-  if (!wave && !fade) return
+  if (!wave) {
+    const map = p.swash
+    if (!map || !fade) return
+    // After the last sheet, only the wet stain needs to fade.
+    let left = false
+    for (let k = 0; k < map.length; k += 4) {
+      map[k] = map[k + 2] = map[k + 3] = 0
+      if (map[k + 1]) map[k + 1]--
+      if (map[k + 1]) left = true
+    }
+    if (!left) p.swash = null
+    return
+  }
   const map = (p.swash ??= new Uint8Array(cells.length * 4))
-  if (wave && p.sandTick && (!wave.path || p.sandTick === p.tick - 1)) spillPath(p, cells)
-  let left = false
+  if (p.sandTick && (!wave.path || p.sandTick === p.tick - 1)) spillPath(p, cells)
+  const { path, height, start } = wave
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i],
       k = 4 * i
-    let head = 0,
-      back = 0,
-      foam = 0
+    if (fade && map[k + 1]) map[k + 1]--
     const relief = (p.sand[i] - 128) * GRAIN
     const bank = c.h + relief - p.level
-    const sill = wave?.path?.[i] ?? c.sill
-    if (wave && bank > -0.14 && sill < p.level + wave.height) {
-      const t = p.time - wave.start - c.arrival - Math.max(0, bank) * 0.58 + 0.063 * c.gully - 5 * relief
-      const load = wave.height * clamp(0.83 + 0.17 * c.gully - 4 * relief)
-      const reach = smooth(-0.14, 0.018, bank) * smooth(-0.025, 0.045, p.level + load - sill)
-      const retreat = smooth(0.12, 1.43 + 0.8 * c.gully, t)
-      head = reach * load * smooth(-0.38, 0, t) * (1 - retreat)
-      const sheet = smooth(0, 0.054, head - bank) * reach
-      back = sheet * smooth(0.16, 0.68, t) * (1 - retreat) * (0.52 + 0.48 * c.gully)
-      foam = sheet * (1 - smooth(0.02, 0.72, t))
+    const sill = path ? path[i] : c.sill
+    if (bank <= -0.14 || sill >= p.level + height) {
+      map[k] = map[k + 2] = map[k + 3] = 0
+      continue
     }
-    if (fade && map[k + 1]) map[k + 1]--
+    const t = p.time - start - c.arrival - Math.max(0, bank) * 0.58 + 0.063 * c.gully - 5 * relief
+    const load = height * clamp(0.83 + 0.17 * c.gully - 4 * relief)
+    const reach = smooth(-0.14, 0.018, bank) * smooth(-0.025, 0.045, p.level + load - sill)
+    const retreat = smooth(0.12, 1.43 + 0.8 * c.gully, t)
+    const head = reach * load * smooth(-0.38, 0, t) * (1 - retreat)
+    const sheet = smooth(0, 0.054, head - bank) * reach
+    const back = sheet * smooth(0.16, 0.68, t) * (1 - retreat) * (0.52 + 0.48 * c.gully)
+    const foam = sheet * (1 - smooth(0.02, 0.72, t))
     if (head > 0.01 && head > bank) map[k + 1] = 255
     map[k] = Math.round(510 * head)
     map[k + 2] = Math.round(255 * back)
     map[k + 3] = Math.round(255 * foam)
-    if (map[k] || map[k + 1]) left = true
   }
-  if (!wave && !left) p.swash = null
 }
 
 // Match LINEAR sampling at texel centres, including clamped borders.

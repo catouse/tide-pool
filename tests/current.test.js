@@ -63,6 +63,31 @@ test('a breaker moves sand into shell wakes and changes where the next wave carr
   assert.ok(p.sand.every((n) => Math.abs(n - 128) < 9))
 })
 
+test('the packed current matches drifting food across dry banks, isolated pools and moving sand', () => {
+  const p = createPool()
+  p.level = 0.124
+  p.surge = 0
+  p.trend = -1
+  const bytes = new Uint8Array(WIDTH * HEIGHT * 4)
+  breakWave(p, true)
+  for (const tick of [1, 198, 252, 460]) {
+    while (p.tick < tick) {
+      p.time = ++p.tick / 60
+      updateCurrent(p)
+    }
+    writeCurrent(p, bytes)
+    for (let i = 0; i < p.sand.length; i++) {
+      const x = (i % WIDTH + 0.5 - WIDTH / 2) * 0.2
+      const z = (Math.floor(i / WIDTH) + 0.5 - HEIGHT / 2) * 0.2
+      const v = surfaceCurrent(p, x, z)
+      assert.equal(bytes[4 * i], Math.round(128 + 76 * v.x))
+      assert.equal(bytes[4 * i + 1], Math.round(128 + 76 * v.z))
+      assert.equal(bytes[4 * i + 2], Math.round(255 * v.crest))
+    }
+  }
+  assert.ok(p.sand.some((n) => n !== 128))
+})
+
 test('low tide runup crosses the lowest sill, then drains in streaks without lifting the entire tide', () => {
   const p = advanceSteps(createPool(), 6670)
   const still = advanceSteps(createPool(), 6670)
