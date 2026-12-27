@@ -167,6 +167,16 @@ function markup() {
 }
 
 function actionText(pool, c) {
+  if (c.species === 'shrimp') {
+    if (c.fear > 0.44) return '小虾受惊，弹尾后退'
+    if (c.state === 'enter') return '一只小虾随涨潮游进深沟'
+    if (c.state === 'shelter') return '小虾藏在岩缝里，探出长须'
+    if (c.state === 'emerge') return '小虾游出岩缝，贴近沙底'
+    if (c.state === 'pick') return c.pinch ? '小虾用前螯撕下碎藻' : '小虾游向沙底的碎藻'
+    if (c.state === 'chew') return '小虾把碎藻送到嘴边'
+    if (c.state === 'leave') return '潮水退去，小虾游回深沟'
+    return c.state === 'back' ? '小虾退回岩缝' : '小虾正在沙底找碎藻'
+  }
   if (c.species === 'star') {
     if (c.reach > 0.97) return '海星的腕尖贴上了贻贝'
     if (c.reach > 0.1) return c.withdrawing ? '贻贝合拢，海星收回腕足' : '海星正向贻贝伸出腕足'
@@ -185,6 +195,7 @@ function actionText(pool, c) {
     return open > 0.6 ? '贻贝张开一道缝，滤食水中的颗粒' : open > 0 ? '贻贝微微张开双壳' : '海星的腕尖碰到了贻贝'
   }
   if (c.species === 'kelp') {
+    if (c.id === pool.shrimp.meal) return pool.shrimp.pinch ? '小虾夹住了藻片边缘' : '小虾正游向藻片'
     if (c.heldBy?.startsWith('anemone-')) return '海葵卷住了藻片'
     if (c.heldBy) return '寄居蟹夹起了藻片'
     if (c.torn) return c.grounded ? '撕下的碎藻落到了沙地上' : '小鱼撕下的碎藻随水漂走'
@@ -193,6 +204,7 @@ function actionText(pool, c) {
       return c.grounded ? '小鱼啄过，剩下的藻片落在池底' : '小鱼啄过，藻片还在漂'
     if (pool.fish.some((fish) => fish.chasing === c.id)) return '小鱼正游向藻片'
     if (pool.crabs.some((crab) => crab.meal === c.id)) return '寄居蟹正在靠近藻片'
+    if (c.nibbledBy === pool.shrimp.id) return '小虾撕走了一口，剩下的藻片还在沙底'
     return c.grounded ? '藻片落在池底' : '藻片随水漂动'
   }
   if (c.species === 'fish') {
@@ -818,7 +830,8 @@ export function createPanel(player) {
     const instruction = lens.feedingLayer === 'water' ? '点水中放开藻片' :
       lens.feedingLayer === 'bed' ? '点沙地放下藻片' : '点水面或沙地投下藻片'
     const eater =
-      lens.lastBite && c && (c.shell ? pad(pool.crabs.indexOf(c) + 1) + ' 号' : c.species === 'fish' ? '小鱼' : '海葵')
+      lens.lastBite && c && (c.shell ? pad(pool.crabs.indexOf(c) + 1) + ' 号' :
+        c.species === 'fish' ? '小鱼' : c.species === 'shrimp' ? '小虾' : '海葵')
     const activity = eater ? eater + '吃掉了最后一口藻片' : c ? subject + actionText(pool, c) : ''
     const aim = placing && '点水面或沙地放下' + names[offerings[placing.style].kind]
     const text = notice || aim || (feeding ? instruction : activity)
@@ -865,7 +878,7 @@ export function createPanel(player) {
       return
     }
     const name = {
-      snail: '小螺', anemone: '海葵', fish: '小鱼', kelp: '跟拍藻片',
+      snail: '小螺', anemone: '海葵', fish: '小鱼', shrimp: '小虾', kelp: '跟拍藻片',
       star: '海星', mussel: '贻贝', urchin: '海胆',
     }[obj.species]
     write(hint, name ?? (obj.shell ? '寄居蟹 ' + pad(pool.crabs.indexOf(obj) + 1) : names[obj.kind] + ' · 空壳'))

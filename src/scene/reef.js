@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Float32BufferAttribute, Group, Ray, Vector3 } from 'three'
 import { surface } from '../sim/habitat.js'
+import { inCleft } from '../sim/shrimp.js'
 import { clamp, mix, randomStream, smooth, TAU } from '../sim/math.js'
 import { Patch } from './geometry.js'
 import { aperture, barnacles, crowns, feedingSites, mussels, spineResponse, starPose, stars, urchins } from '../sim/reef-life.js'
@@ -254,6 +255,7 @@ function shellBed(mat) {
 // crown. The edges can still brush the moving spines as the tide turns.
 const stations = [0.12, 0.32, 0.51, 0.72, 0.9, 1]
 function grazed(x, y, z) {
+  if (y < -0.1 && inCleft(x, z)) return true
   // Leave a gap above the valves visited by a star's sweeping arm.
   for (const m of feedingSites) {
     if (y > m.y && y < m.y + 0.58 && (x - m.x) ** 2 + (z - m.z) ** 2 < (0.18 + m.w) ** 2) return true

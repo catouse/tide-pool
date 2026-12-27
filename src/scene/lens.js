@@ -17,6 +17,17 @@ const shellRotation = new Euler()
 const tail = new Vector3()
 const nose = new Vector3()
 
+// A low swimmer can disappear behind the near edge of a shell even
+// when the ray to its centre clears the spire.
+function overShell(p, s, x, z, margin = 0) {
+  const dx = s.x - p.x, dz = s.z - p.z
+  const along = dx * x + dz * z, across = dx * z - dz * x
+  const radius = 0.49 * s.size + margin
+  if (along <= 0 || Math.abs(across) >= radius) return 0
+  const near = along - Math.sqrt(radius * radius - across * across)
+  return (s.y + 0.39 * s.size - p.y) / Math.max(0.015, near)
+}
+
 function rivalAt(pool, crab, shell) {
   if (!shell || crab.returning || crab.state === 'exchange') return
   return byId(pool, crab.rival) ?? pool.crabs.find((o) => o.rival === crab.id && o.watching === shell.id)
@@ -85,6 +96,7 @@ export class Lens {
     this.exchange = null
     this.factor = 1
     this.elevation = obj.species === 'fish' ? 0.65 : obj.species ? 0.94 : 0.71
+    if (obj.species === 'shrimp') this.elevation = 0.66
     if (obj.species === 'star') this.elevation = 1.05
     if (obj.species === 'mussel') this.elevation = 0.77
     this.heading = obj.species === 'kelp' ? this.yaw : this.clearAngle(obj.yaw, obj)
@@ -146,10 +158,15 @@ export class Lens {
       offsets.push(-0.96, 0.96, -1.4, 1.4)
     }
     // A gap down the centre alone can still hide the head and tail.
-    if (c.species === 'fish') {
+    const shrimp = c.species === 'shrimp'
+    const swimmer = c.species === 'fish' || shrimp
+    if (swimmer) {
       offsets.unshift(-1.36, 1.36, -2.25, 2.25)
-      for (const d of [-0.12 * c.size, 0.12 * c.size])
+      const length = shrimp ? 0.35 : 0.12
+      for (const d of [-length * c.size, length * c.size])
         points.push({ x: c.x + d * Math.sin(c.yaw), y: c.y, z: c.z + d * Math.cos(c.yaw) })
+      const scrap = byId(this.pool, c.meal)
+      if (scrap) points.push(scrap)
     }
     if (shell) points.push({ x: shell.x, y: bed(shell.x, shell.z) + 0.22 * shell.size, z: shell.z })
     let best = Infinity,
@@ -163,7 +180,7 @@ export class Lens {
         for (let d = 0.26 * c.size; d < 3.5 * c.size; d += 0.095) {
           slope = Math.max(slope, (this.cover(p.x + x * d, p.z + z * d) + 0.095 - p.y) / d)
         }
-        if (c.species === 'fish') {
+        if (swimmer) {
           for (const f of this.pool.fish) {
             if (f === c) continue
             const dx = f.x - p.x, dz = f.z - p.z
@@ -174,6 +191,9 @@ export class Lens {
         }
         // Treat neighbouring spires as foreground, but keep the shells
         // involved in this exchange in the composition.
+        if (shrimp) {
+          for (const s of this.pool.shells) slope = Math.max(slope, overShell(p, s, x, z))
+        }
         if (!shell) continue
         for (const s of this.pool.shells) {
           if (s.owner === c.id || s === shell || s.falling) continue
@@ -184,8 +204,8 @@ export class Lens {
           slope = Math.max(slope, (s.y + 0.39 * s.size - p.y) / along)
         }
       }
-      const deviation = c.species === 'fish' ? Math.abs(Math.abs(offset) - 1.36) : Math.abs(delta(offset, offsets[0]))
-      const score = Math.atan(slope) + 0.052 * deviation
+      const deviation = swimmer ? Math.abs(Math.abs(offset) - 1.36) : Math.abs(delta(offset, offsets[0]))
+      const score = Math.atan(slope) + (shrimp ? 0.12 : 0.052) * deviation
       if (score < best) {
         best = score
         heading = yaw
@@ -256,11 +276,23 @@ export class Lens {
       return this.compose()
     }
     const minnow = c.species === 'fish' && !this.scenic
+    const shrimp = c.species === 'shrimp'
     let span = (minnow ? 0.84 : 1.77) * c.size,
       context = 0
     if (!worn) {
       const raised = c.species === 'snail' || c.species === 'anemone' || c.species === 'urchin'
       this.target.set(c.x, c.y + (raised ? 0.238 * c.size : c.w ? 0.64 * c.w : 0), c.z)
+      if (shrimp) {
+        // Include both ends of the long antennae without chasing a
+        // reversing tail. Reframe once for the pinch at the food.
+        const strip = byId(this.pool, c.meal)
+        if (!this.manual && strip && this.probe !== strip.id) {
+          this.probe = strip.id
+          this.heading = this.clearAngle(bearing(c, strip), c)
+        }
+        if (strip) this.target.lerp(strip, 0.19)
+        span = 1.39 * c.size
+      }
       if (c.species === 'star' && c.probe) {
         if (!this.manual && c.probe.id !== this.probe) {
           this.probe = c.probe.id
@@ -392,7 +424,7 @@ export class Lens {
     this.target.y -= (0.023 + 0.047 * this.compact) * c.size
     const tangent = Math.tan((this.camera.fov * Math.PI) / 360)
     const ridge = this.scenic && c.species === 'snail' && !c.trip ? 1.69 : 0
-    const height = ((minnow ? 1.37 : 2.84) + ridge + 0.24 * turn + 0.79 * context + 1.04 * this.compact) * c.size + lift
+    const height = ((minnow ? 1.37 : shrimp ? 1.66 : 2.84) + ridge + 0.24 * turn + 0.79 * context + 1.04 * this.compact) * c.size + lift
     let framing = Math.max(height, span / (1.7 * tangent * this.camera.aspect) + 0.74 * lift, span * 0.85)
     if (lift) {
       // Fit the raised shell against the top of the frustum, including a
@@ -447,7 +479,8 @@ export class Lens {
       }
     }
     if (this.follow) this.compose()
-    const swimming = this.follow?.startsWith('fish-') && !this.scenic && !this.manual
+    const shrimp = this.follow === this.pool.shrimp?.id
+    const swimming = (this.follow?.startsWith('fish-') || shrimp) && !this.scenic && !this.manual
     const damping = snap ? 1 : 1 - Math.exp(-dt * (this.manual ? 17 : swimming ? 12 : 6.9))
     const flight = this.flight
     let elevation = this.elevation
@@ -481,6 +514,13 @@ export class Lens {
     const c = this.center
     const x = Math.sin(this.yaw),
       z = Math.cos(this.yaw)
+    // Keep the original side of the shot as the shrimp swims past a
+    // rolling shell. Reserve a little width for its trailing fan.
+    if (shrimp && !this.manual) {
+      let slope = 0
+      for (const s of this.pool.shells) slope = Math.max(slope, overShell(c, s, x, z, 0.14))
+      tilt = Math.max(tilt, Math.min(1.49, Math.atan(slope)))
+    }
     // Lift over the edge of the pool if the line of sight runs into a rock.
     if (this.follow || this.manual) {
       const heightAt = this.manual ? surface : this.cover
@@ -744,6 +784,12 @@ export class Lens {
     for (const c of this.pool.crabs) check(c.id, c.x, c.y + 0.21 * c.size, c.z, 0.57 * c.size, true)
     for (const s of this.pool.shells) check(s.owner ?? s.id, s.x, s.y, s.z, 0.48 * s.size, true)
     for (const f of this.pool.fish) check(f.id, f.x, f.y, f.z, 0.14 * f.size)
+    const shrimp = this.pool.shrimp
+    if (shrimp && shrimp.state !== 'away') {
+      for (const d of [-0.26, -0.08, 0.11])
+        check(shrimp.id, shrimp.x + d * shrimp.size * Math.sin(shrimp.yaw), shrimp.y,
+          shrimp.z + d * shrimp.size * Math.cos(shrimp.yaw), shrimp.size * 0.14)
+    }
     for (const s of this.pool.snails) check(s.id, s.x, s.y + 0.21 * s.size, s.z, 0.345 * s.size)
     for (const a of this.pool.anemones)
       check(a.id, a.x, a.y + a.r * (0.14 + 0.42 * a.open), a.z, a.r * (0.53 + 0.52 * a.open))

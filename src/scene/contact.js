@@ -53,7 +53,7 @@ function sandBanks(sand) {
 export function contacts(pool, shared, sand) {
   const side = 10,
     verts = (side + 1) ** 2
-  const count = MAX_SHELLS + pool.crabs.length * 5 + MAX_TRACKS
+  const count = MAX_SHELLS + pool.crabs.length * 5 + MAX_TRACKS + 3
   const positions = new BufferAttribute(new Float32Array(count * verts * 3), 3)
   const opacity = new BufferAttribute(new Float32Array(count * verts), 1)
   const indices = [],
@@ -228,6 +228,14 @@ export function contacts(pool, shared, sand) {
     if (drops.visible) drops.flush()
     index = 0
     for (const mark of p.tracks) track(mark, p.day)
+    const shrimp = p.shrimp
+    if (shrimp && shrimp.state !== 'away') {
+      const shadow = 0.34 * (1 - smooth(0.079, 0.22, shrimp.y - bed(shrimp.x, shrimp.z)))
+      for (let i = -1; i <= 1; i++) {
+        const d = i * 0.081
+        draw(shrimp.x + d * Math.sin(shrimp.yaw), shrimp.z + d * Math.cos(shrimp.yaw), 0.124, shadow)
+      }
+    }
     for (const s of p.shells) {
       const lift = (s.y - bed(s.x, s.z)) / s.size
       draw(s.x, s.z, s.size * 0.56, clamp(0.87 - lift, 0, 0.53))

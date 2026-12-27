@@ -78,7 +78,14 @@ function check(seed, mode) {
       fail('shell balance')
     if (p.arrivals > 3 + p.departures || new Set(p.shells.map((s) => s.id)).size !== p.shells.length)
       fail('shell supply')
-    const { supplied, lost, crab, fish, anemone } = p.meals
+    const visitor = p.shrimp
+    if (visitor.state !== 'away') {
+      position(visitor)
+      if (visitor.y + 0.055 > p.level || visitor.y < surface(visitor.x, visitor.z) + 0.043)
+        fail('shrimp outside the water', visitor)
+      if (visitor.pinch && !byId(p, visitor.meal)) fail('missing scrap', visitor)
+    }
+    const { supplied, lost, crab, fish, anemone, shrimp } = p.meals
     let remaining = 0
     for (const f of p.food) {
       if (f.bites < 0 || f.bites > 3 || !Number.isInteger(f.bites)) fail('invalid portion', f)
@@ -90,7 +97,7 @@ function check(seed, mode) {
         if (!f.bites || eater?.meal !== f.id) fail('lost food holder', f)
       }
     }
-    if (remaining + lost + crab + fish + anemone !== supplied) fail('food balance')
+    if (remaining + lost + crab + fish + anemone + shrimp !== supplied) fail('food balance')
     for (const a of p.anemones) {
       if (!(a.open >= 0 && a.open <= 1)) fail('anemone response', a)
     }
@@ -152,7 +159,8 @@ function check(seed, mode) {
     departures: p.departures,
     shells: p.shells.length,
     swaps: p.crabs.map((c) => c.swaps).join('/'),
-    bites: [p.meals.crab, p.meals.fish, p.meals.anemone].join('/'),
+    bites: [p.meals.crab, p.meals.fish, p.meals.anemone, p.meals.shrimp].join('/'),
+    visits: p.shrimp.visits,
     longestStop: longestStop.toFixed(1) + ' s',
   }
 }

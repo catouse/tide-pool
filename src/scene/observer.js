@@ -165,6 +165,10 @@ export class Observer {
     for (const s of p.snails) {
       if (s.trip && !s.trip.returning && s.active > 0.7 && distance(s, s.trip) < 0.24) prefer(s, 67)
     }
+    const shrimp = p.shrimp
+    if (shrimp.state === 'pick' || shrimp.state === 'chew') prefer(shrimp, 86)
+    else if (shrimp.state === 'emerge') prefer(shrimp, shrimp.leg === 4 ? 80 : 58)
+    else if (shrimp.state === 'search') prefer(shrimp, 58)
     const locked =
       subject &&
       (['dig', 'inspect', 'exchange', 'trial', 'feed'].includes(subject.state) ||

@@ -3,6 +3,7 @@ import { randomStream, TAU } from '../sim/math.js'
 import { Instances, Patch, pigment } from './geometry.js'
 import { surface } from '../sim/habitat.js'
 import { createSnails } from './snails.js'
+import { createShrimp } from './shrimp.js'
 import { MAX_WRACK } from '../sim/swash.js'
 
 // A folded strip of kelp, with a lighter midrib and a torn margin.
@@ -150,9 +151,10 @@ function tiltAt(x, z, r, out = new Quaternion()) {
   return out.setFromUnitVectors(up, normal.normalize())
 }
 
-export function createAnimals(pool, mat) {
+export function createAnimals(pool, mat, shared = {}) {
   const root = new Group()
   const snails = createSnails(mat)
+  const shrimp = createShrimp(shared)
   // Keep the same centres, tip locations and beat phases in the panorama.
   // Only the number of rings and faces changes on the way into a close-up.
   const detail = []
@@ -173,10 +175,11 @@ export function createAnimals(pool, mat) {
   })
   const origin = new Vector3(), inverse = new Quaternion()
   const normals = pool.anemones.map((a) => new Quaternion().setFromUnitVectors(up, normal.copy(a.axis)))
-  root.add(fish, scraps, snails.root, ...colonies)
+  root.add(fish, scraps, snails.root, ...colonies, shrimp.root)
   function update(p, closeUp = 1) {
     for (const { mesh, near, far } of detail) mesh.geometry = closeUp > 0.26 ? near : far
     snails.update(p)
+    shrimp.update(p)
     scraps.count = 0
     for (const f of p.food) {
       if (!f.bites) continue

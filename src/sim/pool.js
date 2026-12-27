@@ -13,6 +13,7 @@ import { swim } from './shoal.js'
 import { polyp, pulse } from './anemone.js'
 import { graze, grazing } from './grazing.js'
 import { growFilm } from './whorl.js'
+import { scavenge, scatter, shrimp } from './shrimp.js'
 import { driftFood, dropMeal, feed, feedingReach, gather, smells, sweptFromGrip, washFood, withinReach, wrack } from './food.js'
 
 export const STEP = 1 / 60
@@ -107,6 +108,7 @@ export function createPool(seed = 27) {
     ...makeCurrent(seed),
     ...wrack(),
     ...grazing(),
+    shrimp: shrimp(seed),
     fish: [],
   }
   pool.anemones = anemones.map((site, i) => polyp(site, i, pool.level))
@@ -178,6 +180,7 @@ export function createPool(seed = 27) {
 
 export function byId(pool, id) {
   if (typeof id !== 'string') return
+  if (id === pool.shrimp?.id) return pool.shrimp.state !== 'away' ? pool.shrimp : undefined
   if (id.startsWith('kelp-')) return pool.food.find((f) => f.id === id && f.bites)
   if (id.startsWith('fish-')) return pool.fish.find((f) => f.id === id)
   if (id.startsWith('snail-')) return pool.snails.find((s) => s.id === id)
@@ -277,6 +280,7 @@ function disturb(p, x, z) {
   for (const s of p.snails) {
     if (distance(s, pt) < 0.66) s.retreat = 3.3
   }
+  if (distance(p.shrimp, pt) < 0.78) scatter(p.shrimp)
   for (const f of p.fish) {
     if (distance(f, pt) > 2.3) continue
     f.fear = 1
@@ -1719,6 +1723,7 @@ export function step(p) {
   for (const c of p.crabs) updateCrab(p, c)
   looseShells(p)
   graze(p, STEP)
+  scavenge(p, STEP)
   // Allow a short swimming distance to reach the gully during a rapid ebb.
   const d = p.change
   const shallows = d

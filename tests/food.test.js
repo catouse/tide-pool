@@ -7,8 +7,8 @@ import { surface } from '../src/sim/habitat.js'
 import { exchanges } from '../src/sim/replay.js'
 
 function balance(p) {
-  const { supplied, lost, crab, fish, anemone } = p.meals
-  assert.equal(supplied, lost + crab + fish + anemone + p.food.reduce((sum, f) => sum + f.bites, 0))
+  const { supplied, lost, crab, fish, anemone, shrimp } = p.meals
+  assert.equal(supplied, lost + crab + fish + anemone + shrimp + p.food.reduce((sum, f) => sum + f.bites, 0))
 }
 
 function serve(p, c) {

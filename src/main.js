@@ -76,7 +76,7 @@ async function start() {
   const shells = createShells(ocean.shared)
   const crabs = createCrabs(view, mat, ocean.shared)
   const pickable = [crabs.root, shells.root]
-  const animals = createAnimals(view, mat)
+  const animals = createAnimals(view, mat, ocean.shared)
   ocean.scene.add(animals.root, shore, reef.root, shells.root, crabs.root)
   ocean.scene.onBeforeRender = coastVisibility(shore, reef.root)
   const grounding = contacts(view, ocean.shared, mat.sand)

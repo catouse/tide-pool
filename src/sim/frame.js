@@ -22,6 +22,7 @@ export function createFrame(pool) {
   view.fish = pool.fish.map((f) => track(f, [...xyz, 'yaw', 'beat', 'bank']))
   view.food = pool.food.map((f) => track(f, [...xyz, 'yaw']))
   view.snails = pool.snails.map((s) => track(s, [...xyz, 'yaw', 'active', 'reach']))
+  view.shrimp = track(pool.shrimp, [...xyz, 'yaw', 'beat', 'speed', 'flick', 'pinch', 'left', 'right'])
   view.anemones = pool.anemones.map((a) => track(a, ['open']))
   view.shells = []
   const shellStart = poses.length
@@ -56,7 +57,7 @@ export function createFrame(pool) {
       for (const key of keys) {
         const a = before[key],
           b = source[key]
-        if ((key === 'elapsed' && b < a) || before.id !== source.id) pose[key] = b
+        if (((key === 'elapsed' || key === 'pinch') && b < a) || before.id !== source.id) pose[key] = b
         else pose[key] = key === 'yaw' ? angle(a, b, t) : mix(a, b, t)
       }
     }

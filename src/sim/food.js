@@ -21,7 +21,7 @@ export function wrack() {
   return {
     food: Array.from({ length: MAX_FLAKES }, () => ({ id: null, x: 0, y: 0, z: 0, yaw: 0, bites: 0 })),
     finished: [],
-    meals: { supplied: 0, crab: 0, fish: 0, anemone: 0, lost: 0 },
+    meals: { supplied: 0, crab: 0, fish: 0, anemone: 0, shrimp: 0, lost: 0 },
   }
 }
 

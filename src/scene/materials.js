@@ -47,6 +47,10 @@ const vertex = /* glsl */ `
   #ifdef SHOAL
     uniform float beats[8], banks[8];
   #endif
+  #ifdef SHRIMP
+    attribute float joint;
+    uniform mat4 joints[SHRIMP];
+  #endif
   #ifdef SPINES
     uniform vec4 crowns[${urchins.length}];
     uniform vec3 spineShade[${urchins.length}];
@@ -68,6 +72,11 @@ const vertex = /* glsl */ `
   void main() {
     vec3 p = position;
     vec3 n = normal;
+    #ifdef SHRIMP
+      mat4 bone = joints[int(joint)];
+      p = (bone * vec4(p,1.)).xyz;
+      n = mat3(bone) * n;
+    #endif
     #ifdef MUSSEL
       int slot = int(valve.w);
       p += valve.xyz * gaps[slot / 4][slot % 4];
@@ -515,7 +524,8 @@ const solid = /* glsl */ `
 export function material(shared, body, extra = {}, defines = {}) {
   return new ShaderMaterial({
     // Deforming geometry uses the same vertex program for its silhouette.
-    allowOverride: !(defines.FRONDS || defines.SHOAL || defines.ANEMONE || defines.SPINES || defines.STAR || defines.MUSSEL),
+    allowOverride: !(defines.FRONDS || defines.SHOAL || defines.ANEMONE || defines.SPINES ||
+      defines.STAR || defines.MUSSEL || defines.SHRIMP),
     vertexShader: vertex,
     fragmentShader: common + body,
     side: DoubleSide,
