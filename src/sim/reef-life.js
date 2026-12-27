@@ -1,4 +1,4 @@
-import { bed, surface, rocks, rockRadius, waterAt, RIPPLE_SPEED } from './habitat.js'
+import { bed, surface, rocks, rockRadius, waterAt, waterPath, RIPPLE_SPEED } from './habitat.js'
 import { clamp, distance, mix, randomStream, smooth, TAU } from './math.js'
 import { sites } from './grazing.js'
 
@@ -186,7 +186,7 @@ export function disturbance(p, animal) {
     if (Math.abs(dx) > 0.94 || Math.abs(dz) > 0.94) continue
     const gap = Math.hypot(dx, dz)
     const age = p.time - hit.time - Math.max(0, gap - (animal.w ?? animal.r)) / RIPPLE_SPEED
-    if (age < 0 || gap > 0.94) continue
+    if (age < 0 || age > 1.7 || gap > 0.94 || (gap > (animal.w ?? animal.r) && !waterPath(p, hit, animal))) continue
     const force = hit.strength * (1 - smooth(0.29, 0.94, gap))
     response = Math.max(response, force * smooth(0, 0.11, age) * (1 - smooth(0.66, 1.7, age)))
   }

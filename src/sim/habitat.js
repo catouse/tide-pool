@@ -40,6 +40,28 @@ export function waterAt(p, x, z) {
   return level
 }
 
+// Zero denotes the open pool. A wave can reconnect an otherwise
+// isolated basin as soon as the sheet covers its retained water.
+export function pocket(p, x, z) {
+  if (p.level >= highestLip) return 0
+  const level = p.breaker ? p.level + swashAt(p, x, z) : p.level
+  for (let i = 0; i < basins.length; i++)
+    if (p.retained[i] > level && radius2(basins[i], x, z) < 1) return i + 1
+  return 0
+}
+
+// Trace a single crest only when it reaches the animal. Two points at
+// the same water level may still be separated by an exposed ridge.
+export function waterPath(p, from, to) {
+  if (pocket(p, from.x, from.z) !== pocket(p, to.x, to.z)) return false
+  const steps = Math.max(1, Math.ceil(Math.hypot(from.x - to.x, from.z - to.z) / 0.135))
+  for (let i = 1; i <= steps; i++) {
+    const x = mix(from.x, to.x, i / steps), z = mix(from.z, to.z, i / steps)
+    if (surface(x, z) >= waterAt(p, x, z)) return false
+  }
+  return true
+}
+
 // One world unit is 10 cm. The gully to the north-west holds water at low tide.
 export function bed(x, z) {
   const shelf = x * 0.61 + z * 0.86 + Math.sin(z * 1.4 + x * 0.6) * 0.33

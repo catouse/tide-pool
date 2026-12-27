@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { act, createPool, step, advanceSteps, STEP, tideHeight } from '../src/sim/pool.js'
 import { swim } from '../src/sim/shoal.js'
-import { bed, surface } from '../src/sim/habitat.js'
-import { distance, smooth } from '../src/sim/math.js'
+import { bed, surface, waterAt } from '../src/sim/habitat.js'
+import { delta, distance, smooth } from '../src/sim/math.js'
 
 function centre(p) {
   return {
@@ -21,6 +21,55 @@ test('sub-pixel steering noise cannot change who eats the incoming kelp', () => 
   assert.deepEqual(b.fish, a.fish)
   assert.deepEqual(b.meals, a.meals)
   assert.deepEqual(b.crabs, a.crabs)
+})
+
+test('tapping exposed rock above the low-water channel leaves the school undisturbed', () => {
+  const p = advanceSteps(createPool(), 6670)
+  const dry = { x: -3.7656, z: -1.6227 }
+  assert.ok(surface(dry.x, dry.z) > waterAt(p, dry.x, dry.z) + 0.45)
+  const before = structuredClone(p.fish)
+  act(p, { type: 'splash', ...dry })
+  assert.deepEqual(p.fish, before)
+  advanceSteps(p, 110)
+  assert.ok(p.fish.every((f) => !f.fear))
+  const snail = p.snails[0]
+  act(p, { type: 'splash', x: snail.x, z: snail.z })
+  assert.ok(snail.retreat > 0)
+})
+
+test('a tap travels to the school, the closest fish banks before accelerating and its neighbours follow', () => {
+  const p = createPool()
+  const at = { x: -1.78, z: -2.26 }
+  const yaw = p.fish.map((f) => f.yaw)
+  act(p, { type: 'splash', ...at })
+  assert.deepEqual(p.fish.map((f) => f.yaw), yaw)
+  const first = new Map()
+  let relay = false
+  for (let i = 0; i < 95; i++) {
+    step(p)
+    for (const [j, f] of p.fish.entries()) {
+      if (f.fear && !first.has(f.id)) first.set(f.id, i)
+      if (f.flight?.relay) relay = true
+      if (i < 12) assert.ok(Math.abs(delta(yaw[j], f.yaw)) < 0.32)
+      yaw[j] = f.yaw
+    }
+  }
+  assert.ok(first.size >= 5)
+  assert.ok(relay)
+  assert.ok(new Set(first.values()).size >= 4)
+  assert.ok(first.get('fish-0') < first.get('fish-3'))
+})
+
+test('a strong stroke splits nearby swimmers to opposite sides of the finger', () => {
+  const p = createPool()
+  p.fish.length = 2
+  const [left, right] = p.fish
+  const stroke = { type: 'stroke', x: -1.4, z: -2.5, dx: 0, dz: 0.4 }
+  for (const f of p.fish) Object.assign(f, { x: stroke.x + (f === left ? -0.16 : 0.16), z: stroke.z, yaw: 0 })
+  act(p, stroke)
+  advanceSteps(p, 12)
+  assert.ok(left.yaw < -0.8 && right.yaw > 0.8)
+  assert.ok(right.x - left.x > 0.54)
 })
 
 test('the shoal scatters from a splash and reforms over several seconds', () => {

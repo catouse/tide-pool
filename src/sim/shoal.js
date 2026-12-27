@@ -1,5 +1,5 @@
-import { angle, clamp, delta, distance, smooth } from './math.js'
-import { bed, clearOfRocks, highestLip, hollowAt } from './habitat.js'
+import { angle, bearing, clamp, delta, distance, smooth } from './math.js'
+import { bed, clearOfRocks, highestLip, hollowAt, waterPath } from './habitat.js'
 import { currentAt } from './current.js'
 import { peck } from './food.js'
 const drift = {}
@@ -25,7 +25,9 @@ function wake(p, f, x, z, dt) {
   if (f.wake && p.time - f.wake.start > 1.35) f.wake = null
   if (!f.wake) {
     const turn = Math.abs(pivot)
-    if (turn <= 0.2 || Math.hypot(f.x - x, f.z - z) <= 0.43 * dt) return
+    // The tail sweeps a wide arc while the head is still pivoting.
+    const sweep = f.flight ? 0.22 * f.size * turn : 0
+    if (turn <= 0.2 || Math.hypot(f.x - x, f.z - z, sweep) <= 0.43 * dt) return
     f.wake = { start: p.time, tick: p.tick, strength: 0.74 + 0.25 * smooth(0.2, 0.54, turn), trail: [] }
   }
   const w = f.wake
@@ -192,13 +194,29 @@ function spot(p, f, shallows) {
   return food
 }
 
+export function flee(p, f, source, force, relay = false) {
+  if (force < f.fear || (relay && f.flight)) return
+  f.flight = { time: p.time, heading: bearing(source, f), relay }
+  f.fear = force
+}
+
 export function swim(p, f, i, shallows, dt) {
   const fromX = f.x,
     fromZ = f.z
   if (p.breaker || p.strokes.length) {
     const v = currentAt(p, f.x, f.z, drift)
     f.fear = Math.max(f.fear, 0.68 * smooth(0.37, 1.1, Math.hypot(v.x, v.z)))
+    if (!f.flight && f.fear > 0.23) {
+      for (const s of p.strokes) {
+        if (p.time - s.time > 0.18 || distance(s, f) > 0.64 || !waterPath(p, s, f)) continue
+        // Split along the two flanks of the moving finger.
+        const side = Math.sign((f.x - s.x) * s.v - (f.z - s.z) * s.u) || (i % 2 ? 1 : -1)
+        flee(p, f, { x: f.x - side * s.v, z: f.z + side * s.u }, Math.max(f.fear, 0.76))
+        break
+      }
+    }
   }
+  if (f.flight && p.time - f.flight.time > 0.77) f.flight = null
   const t = p.time * 0.33,
     a = t + i * 0.36
   const ebb = 1 - smooth(0.19, 0.75, shallows)
@@ -217,6 +235,13 @@ export function swim(p, f, i, shallows, dt) {
   for (const other of p.fish) {
     if (other === f) continue
     const d = distance(f, other)
+    // A neighbour's burst is a weaker, one-hop cue. Never echo it back
+    // through the school or carry it over a dry sandbar.
+    if (!f.flight && d < 0.56 && other.flight && !other.flight.relay) {
+      const lag = p.time - other.flight.time
+      if (lag > 0.07 + 0.16 * d && lag < 0.21 && waterPath(p, other, f))
+        flee(p, f, other, 0.51, true)
+    }
     const room = food ? 0.23 : 0.26 + 0.06 * p.day
     if (d < room) {
       dx += (f.x - other.x) * (room - d) * 36
@@ -233,7 +258,15 @@ export function swim(p, f, i, shallows, dt) {
   const escape = 1 - smooth(0.27, 0.51, shallows - floorAhead)
   const retreat = escape * smooth(0.01, 0.28, p.level - shallows) * (1 - smooth(0.14, 0.36, shallows - floorAhead))
   const cruise = food ? 0.13 + 0.82 * chase : 0.36 + 0.19 * p.day
-  const speed = (cruise + f.fear * 1.1 + escape * 0.55 + 1.43 * retreat) * (0.84 + 0.16 * Math.sin(2.3 * a))
+  let burst = f.fear * 1.1
+  if (f.flight) {
+    const age = p.time - f.flight.time
+    const turn = delta(f.yaw, f.flight.heading)
+    const limit = dt * (f.flight.relay ? 8 : 14.6)
+    f.yaw += clamp(turn, -limit, limit) * (1 - smooth(0.24, 0.52, age))
+    burst = f.fear * 1.55 * smooth(0, 0.14, age)
+  }
+  const speed = (cruise + burst + escape * 0.55 + 1.43 * retreat) * (0.84 + 0.16 * Math.sin(2.3 * a))
   f.fear = Math.max(0, f.fear - dt * 0.85)
   f.beat += dt * speed * 18
   f.yaw = angle(f.yaw, Math.atan2(dx, dz), dt * (food ? 6.2 : 2.8) * (1 - f.fear))

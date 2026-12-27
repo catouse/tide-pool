@@ -1,4 +1,4 @@
-import { bed, surface, waterAt } from './habitat.js'
+import { bed, pocket, surface, waterAt } from './habitat.js'
 import { clamp, smooth } from './math.js'
 import { WIDTH, HEIGHT, swashAt, traceShore, updateSwash, drainShore } from './swash.js'
 
@@ -100,6 +100,7 @@ function sample(p, cell, x, z, out, bottom) {
     const t = p.time - s.time
     const r2 = (x - s.x - s.u * t * 0.38) ** 2 + (z - s.z - s.v * t * 0.38) ** 2
     const force = (1 - smooth(0.01, 0.49 + t * 0.4, r2)) * (1 - smooth(0.02, 1.65, t))
+    if (!force || pocket(p, s.x, s.z) !== pocket(p, x, z)) continue
     u += s.u * force
     v += s.v * force
   }

@@ -23,7 +23,7 @@ import {
 } from 'three'
 import { clamp, ease, mix, randomStream, smooth } from '../sim/math.js'
 import { WIDTH, HEIGHT, writeCurrent } from '../sim/current.js'
-import { basins, waterAt } from '../sim/habitat.js'
+import { basins, pocket, waterAt } from '../sim/habitat.js'
 import { localWater } from './materials.js'
 import { RIPPLE_SPEED } from '../sim/pool.js'
 import { shadeSpines } from './reef.js'
@@ -119,6 +119,7 @@ const ocean = /* glsl */ `
   uniform mat4 eye;
   uniform sampler2D colorMap, depthMap, grain, caustic, currentMap;
   uniform vec4 rings[6];
+  uniform float ringPocket[6], fingerPocket;
   uniform vec3 finger;
   uniform int ringCount;
 
@@ -182,7 +183,7 @@ const ocean = /* glsl */ `
     }
     return mix(sky,texture2D(colorMap,hit).rgb,weight);
   }
-  vec3 swells(vec2 p, float still, out float wake, out float crest) {
+  vec3 swells(vec2 p, float still, float basin, out float wake, out float crest) {
     vec3 jet=texture2D(currentMap, .5+p/vec2(${WIDTH / 5},${HEIGHT / 5})).rgb;
     vec2 velocity=(255.*jet.xy-128.)/76.;
     p-=.15*velocity;
@@ -202,7 +203,7 @@ const ocean = /* glsl */ `
     s.z+=crest*(1.76+.77*a.z);
     s *= 1.-.93*still;
     wake = 0.;
-    if (finger.z >= 0.) {
+    if (finger.z >= 0. && basin == fingerPocket) {
       vec2 dir = p - finger.xy;
       float r = max(.0001,length(dir));
       float down = exp(-r*r*63.) * smoothstep(.0,.12,finger.z);
@@ -215,6 +216,7 @@ const ocean = /* glsl */ `
     }
     for (int i=0; i<6; i++) {
       if (i>=ringCount) break;
+      if (basin != ringPocket[i]) continue;
       vec4 hit = rings[i];
       vec2 dir = p - hit.xy;
       float r = max(.0001,length(dir));
@@ -252,7 +254,14 @@ const ocean = /* glsl */ `
     float toWater = max(0., (from.y - level) / dy);
     vec2 hit = from.xz + ray.xz * toWater;
     float wake, crest;
-    vec3 wave = swells(hit,still,wake,crest);
+    float basin = 0.;
+    if (still > 0. && (ringCount > 0 || finger.z >= 0.)) {
+      for (int i=0; i<${basins.length}; i++) {
+        vec2 gap = (world.xz-basins[i].xy)*basins[i].zw;
+        if (dot(gap,gap) < 1.) basin = float(i+1);
+      }
+    }
+    vec3 wave = swells(hit,still,basin,wake,crest);
     float surface = level + wave.z * .051*(1.-.78*smoothstep(.01,.24,swash.r));
     float sub = surface - world.y;
     vec3 V = -normalize(ray);
@@ -430,6 +439,8 @@ export function createOcean(canvas) {
     depthMap: { value: color.depthTexture },
     caustic: { value: caustic.texture },
     rings: { value: Array.from({ length: 6 }, () => new Vector4()) },
+    ringPocket: { value: new Float32Array(6) },
+    fingerPocket: { value: 0 },
     ringCount: { value: 0 },
     finger: { value: new Vector3(0, 0, -1) },
     closeUp: { value: 0 },
@@ -490,9 +501,13 @@ export function createOcean(canvas) {
       shared.swimmers.value[i].set(f.x, f.y, f.z, 1 / f.size)
     }
     uniforms.finger.value.set(press?.x ?? 0, press?.z ?? 0, press?.age ?? -1)
+    uniforms.fingerPocket.value = press ? pocket(p, press.x, press.z) : 0
     uniforms.flow.value = clamp((p.surge || 0) * 540, -1, 1)
     uniforms.ringCount.value = p.ripples.length
-    p.ripples.forEach((r, i) => uniforms.rings.value[i].set(r.x, r.z, Math.max(0, p.time - r.time), r.strength))
+    p.ripples.forEach((r, i) => {
+      uniforms.rings.value[i].set(r.x, r.z, Math.max(0, p.time - r.time), r.strength)
+      uniforms.ringPocket.value[i] = pocket(p, r.x, r.z)
+    })
     for (let i = p.tracks.length - 1; i >= 0 && uniforms.ringCount.value < 6; i--) {
       const mark = p.tracks[i],
         age = p.time - mark.time
@@ -500,7 +515,9 @@ export function createOcean(canvas) {
       const depth = (waterAt(p, mark.x, mark.z) - mark.y) / mark.size
       if (age < 0 || depth <= 0 || depth > 0.115) continue
       const strength = 0.138 * mark.size * (1 - age / 0.51) * Math.sin((Math.PI * depth) / 0.115)
-      uniforms.rings.value[uniforms.ringCount.value++].set(mark.x, mark.z, age * 0.61, strength)
+      const index = uniforms.ringCount.value++
+      uniforms.rings.value[index].set(mark.x, mark.z, age * 0.61, strength)
+      uniforms.ringPocket.value[index] = pocket(p, mark.x, mark.z)
     }
     uniforms.from.value.copy(camera.position)
     uniforms.eye.value.copy(camera.matrixWorld)

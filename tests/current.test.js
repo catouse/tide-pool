@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createPool, act, advanceSteps, byId, step, tideHeight } from '../src/sim/pool.js'
 import { currentAt, surfaceCurrent, writeCurrent, WIDTH, HEIGHT } from '../src/sim/current.js'
 import { distance } from '../src/sim/math.js'
-import { basins, bed, clearOfRocks, dampRefuge, surface, waterAt } from '../src/sim/habitat.js'
+import { basins, bed, clearOfRocks, dampRefuge, pocket, surface, waterAt, waterPath } from '../src/sim/habitat.js'
 import { feed } from '../src/sim/food.js'
 import { MAX_PLUMES } from '../src/sim/silt.js'
 import { swashAt } from '../src/sim/swash.js'
@@ -342,6 +342,9 @@ test('receding tide leaves isolated, slowly draining water that can still be dis
   while (p.change) step(p)
   for (const b of basins) {
     const { x, z, w, d } = b
+    assert.equal(pocket(p, x, z), 1 + basins.indexOf(b))
+    assert.ok(waterPath(p, b, { x: x + 0.08, z }))
+    assert.ok(!waterPath(p, b, basins[(basins.indexOf(b) + 1) % basins.length]))
     const held = waterAt(p, x, z)
     assert.ok(held <= b.lip && held > bed(x, z) + 0.045)
     assert.ok(held > p.level)
@@ -356,7 +359,10 @@ test('receding tide leaves isolated, slowly draining water that can still be dis
   }
   act(p, { type: 'tide', phase: 0.5 })
   while (p.change) step(p)
-  for (const b of basins) assert.equal(waterAt(p, b.x, b.z), p.level)
+  for (const b of basins) {
+    assert.equal(waterAt(p, b.x, b.z), p.level)
+    assert.equal(pocket(p, b.x, b.z), 0)
+  }
 })
 
 test('runoff beads detach from wet rock and strike open water once', () => {

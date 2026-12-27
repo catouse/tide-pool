@@ -1,5 +1,5 @@
 import { angle, bearing, clamp, delta, distance, mix, randomStream, smooth, TAU } from './math.js'
-import { basins, bed, clearOfRocks, dampRefuge, surface, waterAt, RIPPLE_SPEED } from './habitat.js'
+import { basins, bed, clearOfRocks, dampRefuge, surface, waterAt, waterPath, RIPPLE_SPEED } from './habitat.js'
 import { creep, reefSubject, starTracks } from './reef-life.js'
 import { ledges, runoff } from './runoff.js'
 import {
@@ -9,7 +9,7 @@ import {
 import { makeCurrent, currentAt, updateCurrent, stroke, breakWave } from './current.js'
 import { swashAt } from './swash.js'
 import { scour, settle } from './silt.js'
-import { swim } from './shoal.js'
+import { flee, swim } from './shoal.js'
 import { polyp, pulse } from './anemone.js'
 import { graze, grazing } from './grazing.js'
 import { growFilm } from './whorl.js'
@@ -240,13 +240,7 @@ function sense(p, c, hit) {
   if (gap > (p.time - hit.time) * RIPPLE_SPEED) return
   hit.heard |= bit
   if (gap >= 1.48 || c.state === 'exchange') return
-  if (gap > 0) {
-    // An exposed ridge separates neighbouring pockets at low tide.
-    for (let t = 0.2; t <= 1; t += 0.2) {
-      const x = mix(hit.x, c.x, t), z = mix(hit.z, c.z, t)
-      if (surface(x, z) >= waterAt(p, x, z)) return
-    }
-  }
+  if (gap > 0 && !waterPath(p, hit, c)) return
   const force = 1 - smooth(0.05, 1.48, gap)
   if (force < 0.045) return
   const sensitivity = [0.53, 0.64, 0.39][c.profile]
@@ -267,25 +261,36 @@ function sense(p, c, hit) {
   setState(c, 'hide', 1.38 + 1.28 * alarm + 0.95 * c.vigilance + [0, -0.28, 0.47][c.profile])
 }
 
+function alarmFront(p, hit) {
+  const front = (p.time - hit.time) * RIPPLE_SPEED
+  if (front > 2.3) return
+  function reached(animal, radius, range) {
+    if (hit.touched[animal.id]) return false
+    const gap = distance(animal, hit)
+    if (gap > front + radius) return false
+    hit.touched[animal.id] = true
+    return gap < range && waterPath(p, hit, animal)
+  }
+  for (const a of p.anemones) if (reached(a, a.r, 0.93)) a.retreat = 2.2
+  for (const s of p.snails) if (reached(s, 0.22 * s.size, 0.66)) s.retreat = 3.3
+  if (p.shrimp.state !== 'away' && reached(p.shrimp, 0.12, 0.78)) scatter(p.shrimp)
+  for (const f of p.fish) {
+    if (reached(f, 0.16 + 0.21 * f.size, 2.3)) flee(p, f, hit, 1 - 0.81 * smooth(0.42, 2.3, distance(f, hit)))
+  }
+}
+
 function disturb(p, x, z) {
-  const pt = { x, z }
   const wet = surface(x, z) < waterAt(p, x, z)
   const hit = wet ? ripple(p, x, z, 1) : { x, z, time: p.time }
-  if (wet) scour(p, x, z, 0.62)
   hit.heard = 0
   for (const c of p.crabs) sense(p, c, hit)
-  for (const animal of p.anemones) {
-    if (distance(animal, pt) < 0.93) animal.retreat = 2.2
+  if (!wet) {
+    for (const s of p.snails) if (distance(s, hit) < 0.38) s.retreat = 1.8
+    return
   }
-  for (const s of p.snails) {
-    if (distance(s, pt) < 0.66) s.retreat = 3.3
-  }
-  if (distance(p.shrimp, pt) < 0.78) scatter(p.shrimp)
-  for (const f of p.fish) {
-    if (distance(f, pt) > 2.3) continue
-    f.fear = 1
-    f.yaw = bearing(pt, f)
-  }
+  scour(p, x, z, 0.62)
+  hit.touched = {}
+  alarmFront(p, hit)
 }
 
 // Test the swept path, allowing neighbours that start close together to separate.
@@ -1723,6 +1728,7 @@ function feet(pool, c, travelled, shell, target) {
 export function step(p) {
   p.time = ++p.tick * STEP
   environment(p)
+  for (const hit of p.ripples) if (hit.touched) alarmFront(p, hit)
   creep(p, STEP)
   driftFood(p, STEP)
   for (const a of p.anemones) pulse(p, a, STEP)

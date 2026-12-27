@@ -1,5 +1,5 @@
 import { currentAt, surfaceCurrent } from './current.js'
-import { bed, surface, waterAt } from './habitat.js'
+import { bed, surface, waterAt, waterPath } from './habitat.js'
 import { angle, distance, mix, randomStream, smooth, TAU } from './math.js'
 
 export const MAX_FLAKES = 12
@@ -119,7 +119,7 @@ export function peck(p, blade, fish) {
 // gentle nudge alone cannot take food out of a closed pincer or crown.
 export function sweptFromGrip(p, f) {
   return f.heldBy && p.strokes.some((s) =>
-    p.time - s.time < 0.16 && Math.hypot(s.u, s.v) > 0.67 && distance(s, f) < 0.47)
+    p.time - s.time < 0.16 && Math.hypot(s.u, s.v) > 0.67 && distance(s, f) < 0.47 && waterPath(p, s, f))
 }
 
 export function dropMeal(p, c) {

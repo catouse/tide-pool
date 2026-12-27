@@ -1,5 +1,5 @@
 import { bearing, clamp, delta, distance, smooth } from './math.js'
-import { surface } from './habitat.js'
+import { surface, waterPath } from './habitat.js'
 import { currentAt } from './current.js'
 import { bite } from './food.js'
 
@@ -128,7 +128,7 @@ export function scavenge(p, dt) {
     const previous = s.state === 'back' ? s.leg : s.state === 'emerge' ? s.leg - 1 : s.leg === 4 ? 4 : 0
     go(s, 'leave', previous)
   }
-  if (p.strokes.some((a) => p.time - a.time < 0.12 && distance(a, s) < 0.58 && Math.hypot(a.u, a.v) > 0.48))
+  if (p.strokes.some((a) => p.time - a.time < 0.12 && distance(a, s) < 0.58 && Math.hypot(a.u, a.v) > 0.48 && waterPath(p, a, s)))
     scatter(s)
   s.fear = Math.max(0, s.fear - dt * 0.64)
   s.flick = smooth(0.71, 0.93, s.fear) * (1 - smooth(0.95, 1, s.fear))
